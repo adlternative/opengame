@@ -261,6 +261,159 @@ export function compatibleImageResolutions(model: Model, aspectRatio: unknown, h
   return [...new Set(envelope.profiles.filter(p => p.aspect_ratio === aspectRatio).map(p => p.resolution))];
 }
 
+export type CompactImageResolutionGroup = {
+  resolutions: string[];
+  resolutionsTotal?: number;
+  aspectRatios: string[];
+  aspectRatiosTotal?: number;
+};
+
+export type CompactModelParameterField = {
+  key: string;
+  kind: GenerationOption['kind'];
+  default?: string | number | boolean;
+  min?: number;
+  max?: number;
+  choices?: Array<string | number>;
+  choicesTotal?: number;
+};
+
+export type CompactModelParameterSummary = {
+  operation: 'generate' | 'edit';
+  fields: CompactModelParameterField[];
+  resolutionGroups?: CompactImageResolutionGroup[];
+  resolutionGroupsTotal?: number;
+  editFields?: CompactModelParameterField[];
+  editResolutionGroups?: CompactImageResolutionGroup[];
+};
+
+const COMPACT_DEFAULT_CHOICES_CAP = 12;
+const COMPACT_DEFAULT_MAX_GROUPS = 4;
+const COMPACT_DEFAULT_MAX_RATIOS_PER_GROUP = 8;
+const COMPACT_DEFAULT_MAX_RESOLUTIONS_PER_GROUP = 6;
+
+/**
+ * Canonical, bounded grouping of aspect_ratio -> valid resolutions when a model's published image profiles
+ * are asymmetric (not a full Cartesian product). Returns undefined for uniform/symmetric models.
+ */
+export function compactImageProfileConstraints(
+  model: Model,
+  hasInputImage = false,
+  options?: { maxGroups?: number; maxRatiosPerGroup?: number; maxResolutionsPerGroup?: number },
+): { groups: CompactImageResolutionGroup[]; groupsTotal: number } | undefined {
+  const envelope = publishedImageProfiles(model, hasInputImage);
+  if (!envelope?.profiles.length) return undefined;
+  const byRatio = new Map<string, Set<string>>();
+  const allResolutions = new Set<string>();
+  for (const profile of envelope.profiles) {
+    allResolutions.add(profile.resolution);
+    const set = byRatio.get(profile.aspect_ratio) ?? new Set<string>();
+    set.add(profile.resolution);
+    byRatio.set(profile.aspect_ratio, set);
+  }
+  if (allResolutions.size <= 1) return undefined;
+  const asymmetric = [...byRatio.values()].some(set => set.size !== allResolutions.size);
+  if (!asymmetric) return undefined;
+
+  // Canonicalize each resolution set (sorted, deduplicated) before grouping so identical sets always collapse.
+  const grouped = new Map<string, { resolutions: string[]; aspectRatios: string[] }>();
+  for (const [ratio, resSet] of byRatio.entries()) {
+    const resolutions = [...resSet].sort((a, b) => a.localeCompare(b));
+    const key = resolutions.join('|');
+    const bucket = grouped.get(key) ?? { resolutions, aspectRatios: [] };
+    bucket.aspectRatios.push(ratio);
+    grouped.set(key, bucket);
+  }
+  const maxGroups = options?.maxGroups ?? COMPACT_DEFAULT_MAX_GROUPS;
+  const maxRatiosPerGroup = options?.maxRatiosPerGroup ?? COMPACT_DEFAULT_MAX_RATIOS_PER_GROUP;
+  const maxResolutionsPerGroup = options?.maxResolutionsPerGroup ?? COMPACT_DEFAULT_MAX_RESOLUTIONS_PER_GROUP;
+  const allGroups = [...grouped.values()].map(bucket => ({
+    resolutions: bucket.resolutions.slice(0, maxResolutionsPerGroup),
+    ...(bucket.resolutions.length > maxResolutionsPerGroup ? { resolutionsTotal: bucket.resolutions.length } : {}),
+    aspectRatios: bucket.aspectRatios.slice(0, maxRatiosPerGroup),
+    ...(bucket.aspectRatios.length > maxRatiosPerGroup ? { aspectRatiosTotal: bucket.aspectRatios.length } : {}),
+  }));
+  return {
+    groups: allGroups.slice(0, maxGroups),
+    groupsTotal: allGroups.length,
+  };
+}
+
+function compactFieldsFromSchema(schema: GenerationOptions, maxChoices: number): CompactModelParameterField[] {
+  return schema.fields.map(field => {
+    const entry: CompactModelParameterField = {
+      key: field.key,
+      kind: field.kind,
+    };
+    if (field.default !== undefined) entry.default = field.default;
+    if (field.min !== undefined) entry.min = field.min;
+    if (field.max !== undefined) entry.max = field.max;
+    if (Array.isArray(field.choices) && field.choices.length > 0) {
+      const values = field.choices.map(c => (c && typeof c === 'object' ? c.value : c)) as Array<string | number>;
+      entry.choices = values.slice(0, maxChoices);
+      if (values.length > maxChoices) entry.choicesTotal = values.length;
+    }
+    return entry;
+  });
+}
+
+/**
+ * Single source of truth for compact, operation-aware model parameter discovery shared by MCP media_use and capability_discover.
+ */
+export function compactModelParameterSummary(
+  model: Model | undefined,
+  options?: {
+    hasInputImage?: boolean;
+    includeEditDiff?: boolean;
+    maxChoices?: number;
+    maxGroups?: number;
+    maxRatiosPerGroup?: number;
+    maxResolutionsPerGroup?: number;
+  },
+): CompactModelParameterSummary | undefined {
+  if (!model) return undefined;
+  const hasInputImage = Boolean(options?.hasInputImage);
+  const built = generationOptions(model, hasInputImage);
+  const schema = built?.fields?.length ? built : model.generationOptions;
+  if (!schema?.fields?.length) return undefined;
+  const maxChoices = options?.maxChoices ?? COMPACT_DEFAULT_CHOICES_CAP;
+  const fields = compactFieldsFromSchema(schema, maxChoices);
+  const constraintOpts = {
+    maxGroups: options?.maxGroups ?? COMPACT_DEFAULT_MAX_GROUPS,
+    maxRatiosPerGroup: options?.maxRatiosPerGroup ?? COMPACT_DEFAULT_MAX_RATIOS_PER_GROUP,
+    maxResolutionsPerGroup: options?.maxResolutionsPerGroup ?? COMPACT_DEFAULT_MAX_RESOLUTIONS_PER_GROUP,
+  };
+  const primaryConstraints = compactImageProfileConstraints(model, hasInputImage, constraintOpts);
+  let editFields: CompactModelParameterField[] | undefined;
+  let editResolutionGroups: CompactImageResolutionGroup[] | undefined;
+  if (!hasInputImage && options?.includeEditDiff) {
+    const editBuilt = generationOptions(model, true);
+    if (editBuilt?.fields?.length) {
+      const candidateEditFields = compactFieldsFromSchema(editBuilt, maxChoices);
+      if (JSON.stringify(candidateEditFields) !== JSON.stringify(fields)) {
+        editFields = candidateEditFields;
+      }
+    }
+    const editConstraints = compactImageProfileConstraints(model, true, constraintOpts);
+    if (editConstraints && JSON.stringify(editConstraints.groups) !== JSON.stringify(primaryConstraints?.groups ?? [])) {
+      editResolutionGroups = editConstraints.groups;
+    } else if (!editConstraints && primaryConstraints && publishedImageProfiles(model, true)) {
+      // Generation has asymmetric constraints while edits allow every combination: emit [] explicitly so callers see constraint removal.
+      editResolutionGroups = [];
+    }
+  }
+  return {
+    operation: hasInputImage ? 'edit' : 'generate',
+    fields,
+    ...(primaryConstraints ? { resolutionGroups: primaryConstraints.groups } : {}),
+    ...(primaryConstraints && primaryConstraints.groupsTotal > primaryConstraints.groups.length
+      ? { resolutionGroupsTotal: primaryConstraints.groupsTotal }
+      : {}),
+    ...(editFields ? { editFields } : {}),
+    ...(editResolutionGroups ? { editResolutionGroups } : {}),
+  };
+}
+
 function hasMultiRatioProfiles(imageProfiles: PublishedImageProfiles | undefined): boolean {
   return Boolean(imageProfiles && new Set(imageProfiles.profiles.map(p => p.aspect_ratio)).size > 1);
 }

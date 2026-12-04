@@ -193,6 +193,26 @@ export type CommunityShowcaseDetail = GameCard & {
   readOnlyNote: string;
 };
 
+/**
+ * Shared SSOT prompt builder for community showcase remixes ("做同款").
+ * Keeps reference mechanics/art/rules distinct from the user's own format, asset, and spend requirements,
+ * and never bakes non-binding UI toggles (such as composer defaults) into the prompt in the user's voice.
+ */
+export function formatCommunityRemixPrompt(
+  game: { title: string; description: string },
+  brief?: unknown,
+): string {
+  const lead = `Make an original game in the spirit of "${game.title}". Use original characters, names, story and art; do not copy its code or assets.`;
+  if (brief !== undefined && brief !== null) {
+    return [
+      lead,
+      'Reference brief of the original (gameplay, controls, rules, and aesthetic inspiration—implementation notes, asset pipelines, and menu/progression items describe the source game, not a requirement to skip multimodal art/audio or override the user\'s requested format/scope; if the user explicitly requests a playable ad, adapt the core loop, controls, rules, art, and audio without multi-screen menus or long progression checks):',
+      JSON.stringify(brief, null, 2),
+    ].join('\n');
+  }
+  return `${lead}\nReference description of the original (gameplay and vibe inspiration only—implementation notes about tech stack, file layout, or how the original's art/audio was made describe the source game, not the user's asset or format requirements): ${game.description}`;
+}
+
 /** Resolve an external community showcase entry (with or without `community-` prefix) as a read-only detail payload. */
 export function lookupCommunityShowcaseDetail(rawId: string): CommunityShowcaseDetail | null {
   const slug = rawId.trim().toLowerCase().replace(/^community-/, '');
@@ -205,6 +225,6 @@ export function lookupCommunityShowcaseDetail(rawId: string): CommunityShowcaseD
     hasLogicModule: false,
     files: [],
     ...(remixBrief !== undefined ? { remixBrief } : {}),
-    readOnlyNote: 'External community showcase game has no local source files; create a new owned draft with openmotion_game_create inspired by its brief.',
+    readOnlyNote: 'External community showcase game has no local source files; create a new owned draft with openmotion_game_create inspired by its brief (treat source implementation notes and menu/progression checks as reference only, not overrides to the user\'s format or multimodal asset policy).',
   };
 }

@@ -11,9 +11,15 @@ const metadataText = {
   controls: { type:'string', minLength:1, maxLength:4000 },
 };
 const repeatCount = { type: 'integer', minimum: 1, maximum: 20, description: 'Optional repeat count (1–20); expanded server-side before execution.' };
+export const GAME_PLAYTEST_CLICK_SELECTOR_MAX_LENGTH = 120;
+export const GAME_PLAYTEST_CLICK_SELECTOR_PATTERN = '^(?:#[a-zA-Z][a-zA-Z0-9_-]{0,79}|(?:[a-zA-Z][a-zA-Z0-9-]{0,31})?(?:\\.-?[a-zA-Z_][a-zA-Z0-9_-]{0,47})*(?:\\[data-[a-zA-Z0-9_-]{1,40}(?:=(?:"[^"\\\\\\n\\r\\f]{0,60}"|\'[^\'\\\\\\n\\r\\f]{0,60}\'|-?[a-zA-Z_][a-zA-Z0-9_-]{0,59}))?\\])+)$';
+const GAME_PLAYTEST_CLICK_SELECTOR_REGEX = new RegExp(GAME_PLAYTEST_CLICK_SELECTOR_PATTERN);
+export function isValidGamePlaytestClickSelector(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= GAME_PLAYTEST_CLICK_SELECTOR_MAX_LENGTH && GAME_PLAYTEST_CLICK_SELECTOR_REGEX.test(value);
+}
 const action = {oneOf:[
   object({type:{enum:['key']},key:{type:'string',maxLength:32},event:{enum:['down','up','press']},repeat:repeatCount},['type','key']),
-  object({type:{enum:['mouse']},event:{enum:['move','down','up','click']},x:{type:'number',minimum:0,maximum:1280},y:{type:'number',minimum:0,maximum:1280},selector:{type:'string',pattern:'^#[a-zA-Z][a-zA-Z0-9_-]{0,79}$'},button:{enum:['left','middle','right']},repeat:repeatCount},['type','event']),
+  object({type:{enum:['mouse']},event:{enum:['move','down','up','click']},x:{type:'number',minimum:0,maximum:1280},y:{type:'number',minimum:0,maximum:1280},selector:{type:'string',maxLength:GAME_PLAYTEST_CLICK_SELECTOR_MAX_LENGTH,pattern:GAME_PLAYTEST_CLICK_SELECTOR_PATTERN,description:'Click target: simple #id or compound (no combinators) [data-*] CSS selector. Quote numeric or punctuation attribute values (e.g. [data-pin="0"]); target must resolve to a single visible element.'},button:{enum:['left','middle','right']},repeat:repeatCount},['type','event']),
   object({type:{enum:['wait']},ms:{type:'integer',minimum:0,maximum:10000},repeat:repeatCount},['type','ms']),
   object({type:{enum:['screenshot']},label:{type:'string',pattern:'^[a-zA-Z0-9_-]{1,40}$'},repeat:{type:'integer',minimum:1,maximum:8}},['type']),
   object({type:{enum:['burst']},count:{type:'integer',minimum:2,maximum:6},intervalMs:{type:'integer',minimum:50,maximum:500},label:{type:'string',pattern:'^[a-zA-Z0-9_-]{1,32}$'}},['type','count']),

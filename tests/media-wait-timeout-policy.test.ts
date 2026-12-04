@@ -974,6 +974,284 @@ test('MCP model & capability discovery stays compact (<3K tokens / <12 KB) even 
   assert.ok(mcpCapDescribeBytes < 12_000, `Expected compact MCP capability describe < 12KB, got ${mcpCapDescribeBytes} bytes`);
 }));
 
+test('MCP capability_discover surfaces structured supportedParameters hints on MCP only (never GUI) for models like seedream-5.0-flash', t => fixture(async store => {
+  const gateway = gatewayFor(store);
+  t.after(() => gateway.close());
+  gateway.options.detect = async () => [];
+  t.mock.method(gateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  t.mock.method(gateway.account, 'mediaModels', async () => [{
+    id: 'account:seedream-5.0-flash',
+    provider: 'account',
+    modelId: 'seedream-5.0-flash',
+    label: 'Seedream 5.0 Flash',
+    modality: 'image',
+    mode: 'text-to-image',
+    available: true,
+    source: 'live',
+  } as Model]);
+
+  const mcpCapList = await capabilityDiscover(store, { action: 'list', modality: 'image' }, undefined, 'mcp') as any;
+  const t2iCap = mcpCapList.capabilities.find((c: any) => c.id === 'text-to-image');
+  assert.equal(t2iCap?.recommendedModel, 'account:seedream-5.0-flash');
+  assert.equal(t2iCap?.recommendedModelParameters?.operation, 'generate');
+  assert.deepEqual(t2iCap?.recommendedModelParameters?.fields?.[0]?.choices, ['1K', '1.5K', '2K']);
+
+  const guiCapList = await capabilityDiscover(store, { action: 'list', modality: 'image' }, undefined, 'gui') as any;
+  const guiT2i = guiCapList.capabilities.find((c: any) => c.id === 'text-to-image');
+  assert.equal('recommendedModelParameters' in guiT2i, false);
+
+  const mcpCapDescribe = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image' }, undefined, 'mcp') as any;
+  const seedream = mcpCapDescribe.capability.compatibleModels.find((m: any) => m.id === 'account:seedream-5.0-flash');
+  assert.equal(seedream?.supportedParameters?.operation, 'generate');
+  assert.deepEqual(seedream?.supportedParameters?.fields?.[0]?.choices, ['1K', '1.5K', '2K']);
+  assert.ok(Buffer.byteLength(JSON.stringify(mcpCapDescribe), 'utf8') < 12_000);
+}));
+
+test('MCP discovery is operation-aware (referenceCount), canonicalizes asymmetric resolutionGroups, and stays <12KB on worst-case profiled catalogs', t => fixture(async store => {
+  const gateway = gatewayFor(store);
+  t.after(() => gateway.close());
+  gateway.options.detect = async () => [];
+  t.mock.method(gateway.account, 'summary', async () => ({ state: 'signed-in', plan: 'plus', billingUnavailable: false }));
+  const asymmetricModel = {
+    id: 'account:gpt-image-2',
+    provider: 'account',
+    modelId: 'gpt-image-2',
+    label: 'GPT Image 2',
+    modality: 'image',
+    mode: 'text-to-image',
+    supportsImageReference: true,
+    maxInputImages: 4,
+    available: true,
+    source: 'live',
+    nativeOptions: {
+      profiles: {
+        generations: {
+          default: { aspect_ratio: '1:1', resolution: '1K' },
+          profiles: [
+            // Deliberately unsorted resolution order to verify canonical grouping
+            { aspect_ratio: '1:1', resolution: '2K' },
+            { aspect_ratio: '1:1', resolution: '1K' },
+            { aspect_ratio: '4:3', resolution: '1K' },
+            { aspect_ratio: '4:3', resolution: '2K' },
+            { aspect_ratio: '16:9', resolution: '2K' },
+            { aspect_ratio: '9:16', resolution: '2K' },
+          ],
+        },
+        edits: {
+          default: { aspect_ratio: '1:1', resolution: '1K' },
+          profiles: [
+            { aspect_ratio: '1:1', resolution: '1K' },
+            { aspect_ratio: '1:1', resolution: '2K' },
+            { aspect_ratio: '9:16', resolution: '1K' },
+          ],
+        },
+      },
+    },
+  } as unknown as Model;
+  t.mock.method(gateway.account, 'mediaModels', async () => [asymmetricModel]);
+
+  // Raw media_use models exposes generate resolutionGroups AND editResolutionGroups when edits differ
+  const mcpModels = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  const modelEntry = mcpModels.catalogs[0].models.find((m: any) => m.id === 'account:gpt-image-2');
+  assert.equal(modelEntry?.generationOptions?.operation, 'generate');
+  assert.deepEqual(modelEntry?.generationOptions?.resolutionGroups, [
+    { resolutions: ['1K', '2K'], aspectRatios: ['1:1', '4:3'] },
+    { resolutions: ['2K'], aspectRatios: ['16:9', '9:16'] },
+  ]);
+  assert.deepEqual(modelEntry?.generationOptions?.editResolutionGroups, [
+    { resolutions: ['1K', '2K'], aspectRatios: ['1:1'] },
+    { resolutions: ['1K'], aspectRatios: ['9:16'] },
+  ]);
+
+  // capability_discover describe with referenceCount=0 uses generations profiles
+  const genDescribe = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image' }, undefined, 'mcp') as any;
+  const genModel = genDescribe.capability.compatibleModels.find((m: any) => m.id === 'account:gpt-image-2');
+  assert.equal(genModel?.supportedParameters?.operation, 'generate');
+  assert.deepEqual(genModel?.supportedParameters?.resolutionGroups, [
+    { resolutions: ['1K', '2K'], aspectRatios: ['1:1', '4:3'] },
+    { resolutions: ['2K'], aspectRatios: ['16:9', '9:16'] },
+  ]);
+
+  // capability_discover describe with referenceCount=1 switches to edit profiles
+  const editDescribe = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image', referenceCount: 1 }, undefined, 'mcp') as any;
+  const editModel = editDescribe.capability.compatibleModels.find((m: any) => m.id === 'account:gpt-image-2');
+  assert.equal(editModel?.supportedParameters?.operation, 'edit');
+  assert.deepEqual(editModel?.supportedParameters?.resolutionGroups, [
+    { resolutions: ['1K', '2K'], aspectRatios: ['1:1'] },
+    { resolutions: ['1K'], aspectRatios: ['9:16'] },
+  ]);
+
+  // Worst-case asymmetric catalog: 20 models x 32 ratios x varying resolutions stays strictly < 12 KB on BOTH surfaces
+  const worstCaseModels: Model[] = Array.from({ length: 20 }, (_, mIdx) => {
+    const profiles = Array.from({ length: 32 }, (__, rIdx) => {
+      const ratio = `${rIdx + 1}:10`;
+      const resList = rIdx % 3 === 0 ? ['1K', '2K', '4K'] : rIdx % 3 === 1 ? ['2K', '4K'] : ['2K'];
+      return resList.map(resolution => ({ aspect_ratio: ratio, resolution }));
+    }).flat();
+    return {
+      id: `account:wide-profile-model-${mIdx}`,
+      provider: 'account',
+      modelId: `wide-profile-model-${mIdx}`,
+      label: `Wide Profile Model ${mIdx}`,
+      modality: 'image',
+      mode: 'text-to-image',
+      description: 'High-resolution profiled image generator with many aspect ratio combinations.',
+      available: true,
+      source: 'live',
+      nativeOptions: {
+        profiles: { generations: { default: { aspect_ratio: '1:10', resolution: '2K' }, profiles } },
+      },
+    } as unknown as Model;
+  });
+  t.mock.method(gateway.account, 'mediaModels', async () => worstCaseModels);
+
+  const bigModels = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  const bigModelsBytes = Buffer.byteLength(JSON.stringify(bigModels), 'utf8');
+  assert.ok(bigModelsBytes < 12_000, `Expected worst-case profiled MCP models < 12KB, got ${bigModelsBytes} bytes`);
+  assert.equal(bigModels.catalogs[0].hasMore, true);
+
+  const bigDescribe = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image' }, undefined, 'mcp') as any;
+  const bigDescribeBytes = Buffer.byteLength(JSON.stringify(bigDescribe), 'utf8');
+  assert.ok(bigDescribeBytes < 12_000, `Expected worst-case profiled MCP describe < 12KB, got ${bigDescribeBytes} bytes`);
+  assert.equal(bigDescribe.capability.hasMoreModels, true);
+
+  // Multi-page pagination on trimmed 40-model catalog advances monotonically through every unique model without looping
+  const fortyModels: Model[] = Array.from({ length: 40 }, (_, mIdx) => ({
+    ...worstCaseModels[mIdx % worstCaseModels.length],
+    id: `account:paged-profile-${mIdx}`,
+    modelId: `paged-profile-${mIdx}`,
+    label: `Paged Profile ${mIdx}`,
+  }));
+  t.mock.method(gateway.account, 'mediaModels', async () => fortyModels);
+  const seenIds = new Set<string>();
+  let cursor: number | null = 0;
+  let pagesWalked = 0;
+  while (cursor !== null && pagesWalked < 20) {
+    pagesWalked++;
+    const pageResp = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image', offset: cursor }, undefined, undefined, { channel: 'mcp' }) as any;
+    assert.ok(Buffer.byteLength(JSON.stringify(pageResp), 'utf8') < 12_000);
+    const cat = pageResp.catalogs[0];
+    for (const m of cat.models) seenIds.add(m.id);
+    if (cat.nextOffset !== null && cat.nextOffset !== undefined) {
+      assert.ok(cat.nextOffset > cursor, `Expected nextOffset (${cat.nextOffset}) > cursor (${cursor})`);
+      cursor = cat.nextOffset;
+    } else {
+      cursor = null;
+    }
+  }
+  assert.equal(cursor, null, 'Expected pagination to terminate cleanly');
+  assert.equal(seenIds.size, 40, `Expected all 40 unique models across trimmed pages, got ${seenIds.size}`);
+
+  // Reference-count recommendation consistency + symmetric edit diff + Kernel v2 schema acceptance
+  const noRefModel = {
+    id: 'account:noref',
+    provider: 'account',
+    modelId: 'noref',
+    label: 'No Ref Model',
+    modality: 'image',
+    mode: 'text-to-image',
+    supportsImageReference: false,
+    available: true,
+    source: 'live',
+  } as unknown as Model;
+  const symmetricDiffModel = {
+    id: 'account:withref',
+    provider: 'account',
+    modelId: 'withref',
+    label: 'With Ref Model',
+    modality: 'image',
+    mode: 'text-to-image',
+    supportsImageReference: true,
+    maxInputImages: 4,
+    available: true,
+    source: 'live',
+    nativeOptions: {
+      profiles: {
+        generations: { default: { aspect_ratio: '1:1', resolution: '1K' }, profiles: [{ aspect_ratio: '1:1', resolution: '1K' }] },
+        edits: { default: { aspect_ratio: '9:16', resolution: '2K' }, profiles: [{ aspect_ratio: '9:16', resolution: '2K' }] },
+      },
+    },
+  } as unknown as Model;
+  t.mock.method(gateway.account, 'mediaModels', async () => [noRefModel, symmetricDiffModel]);
+
+  const refDescribe = await capabilityDiscover(store, { action: 'describe', capabilityId: 'text-to-image', referenceCount: 2 }, undefined, 'mcp') as any;
+  assert.equal(refDescribe.capability.recommendedModel, 'account:withref');
+  assert.equal(refDescribe.capability.compatibleModelCount, 1);
+  assert.equal(refDescribe.capability.recommendedModelParameters?.operation, 'edit');
+  assert.deepEqual(refDescribe.capability.compatibleModels.map((m: any) => m.id), ['account:withref']);
+
+  const symModels = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  const withRefEntry = symModels.catalogs[0].models.find((m: any) => m.id === 'account:withref');
+  assert.ok(Array.isArray(withRefEntry?.generationOptions?.editFields), 'Expected editFields on symmetric edit diff');
+  const editRatio = withRefEntry.generationOptions.editFields.find((f: any) => f.key === 'aspect_ratio');
+  assert.deepEqual(editRatio?.choices, ['9:16']);
+
+  // Verify Kernel v2 opendesign_discover schema accepts referenceCount
+  const { OPENDESIGN_KERNEL_TOOLS } = await import('../shared/opendesign-kernel-tools.ts');
+  const discoverTool = OPENDESIGN_KERNEL_TOOLS.find(tool => tool.name === 'opendesign_discover') as any;
+  assert.ok(discoverTool?.inputSchema?.properties?.referenceCount, 'Expected opendesign_discover inputSchema to include referenceCount');
+
+  // describe rejects out-of-range referenceCount (e.g., referenceCount=0 on image-edit which requires >=1)
+  await assert.rejects(
+    () => capabilityDiscover(store, { action: 'describe', capabilityId: 'image-edit', referenceCount: 0 }, undefined, 'mcp'),
+    /referenceCount must be an integer between/,
+  );
+
+  // Asymmetric generate + symmetric edit emits explicit empty editResolutionGroups: []
+  const editUnrestrictedModel = {
+    id: 'account:unrestricted-edit',
+    provider: 'account',
+    modelId: 'unrestricted-edit',
+    label: 'Unrestricted Edit',
+    modality: 'image',
+    mode: 'text-to-image',
+    supportsImageReference: true,
+    available: true,
+    source: 'live',
+    nativeOptions: {
+      profiles: {
+        generations: {
+          default: { aspect_ratio: '1:1', resolution: '1K' },
+          profiles: [
+            { aspect_ratio: '1:1', resolution: '1K' },
+            { aspect_ratio: '1:1', resolution: '2K' },
+            { aspect_ratio: '9:16', resolution: '2K' },
+          ],
+        },
+        edits: {
+          default: { aspect_ratio: '1:1', resolution: '1K' },
+          profiles: [
+            { aspect_ratio: '1:1', resolution: '1K' },
+            { aspect_ratio: '1:1', resolution: '2K' },
+            { aspect_ratio: '9:16', resolution: '1K' },
+            { aspect_ratio: '9:16', resolution: '2K' },
+          ],
+        },
+      },
+    },
+  } as unknown as Model;
+  // Single pathological model with 13,000-char defaults stays < 12 KB
+  const hugeDefaultsModel = {
+    id: 'account:huge-defaults',
+    provider: 'account',
+    modelId: 'huge-defaults',
+    label: 'Huge Defaults',
+    modality: 'image',
+    mode: 'text-to-image',
+    available: true,
+    source: 'live',
+    defaults: { negative_prompt: 'x'.repeat(13_000) },
+  } as unknown as Model;
+  t.mock.method(gateway.account, 'mediaModels', async () => [editUnrestrictedModel]);
+  const unresResp = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  const unresEntry = unresResp.catalogs[0].models.find((m: any) => m.id === 'account:unrestricted-edit');
+  assert.deepEqual(unresEntry?.generationOptions?.editResolutionGroups, []);
+
+  t.mock.method(gateway.account, 'mediaModels', async () => [hugeDefaultsModel]);
+  const hugeResp = await mediaUse(store, { action: 'models', provider: 'account', modality: 'image' }, undefined, undefined, { channel: 'mcp' }) as any;
+  assert.ok(Buffer.byteLength(JSON.stringify(hugeResp), 'utf8') < 12_000, 'Expected oversized single model with 13KB defaults to stay <12KB');
+}));
+
 test('Single-owner prompt slimming removes cross-layer contradictions and keeps key reference docs below truncation budgets', async () => {
   // Super Agent prompts do not double-inject gameAssetInstructions and carry Codex code-mode wait_all / timeout guidance
   for (const [label, prompt] of [

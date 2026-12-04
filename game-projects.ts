@@ -33,7 +33,7 @@ import { auditOriginalRemake, renderAuditMarkdown } from './scripts/audit-origin
 import { escapeHtml } from './shared/scenario-content.ts';
 import { compareGameCatalogOrder, formatGameBriefPrompt, gameAssetInstructions, gameGenreLabels, gameGenres, gameStyles, gameSettings, hasOriginalRemakeIntent, isListedGameTemplate, isReadyBuiltInTemplate, stripGameBriefPromptSuffixes, type GameBrief, type GameCard, type GameCatalog, type GameCatalogIssue, type GameComplianceAuditSummary, type GameCreated, type GameEditableKind, type GameGenre, type GameHandoff, type GameRemixOptions, type GameSetting, type GameStyle, type RoomServerMessage, type GameTrailer, type GameTrailerStatus } from './shared/game-contract.ts';
 import { sanitizeExternalMcpOrigin, type ExternalMcpOrigin } from './shared/external-mcp-origin.ts';
-import { isGameCatalogListId, normalizePlaytestActions, normalizePlaytestScripts, PLAYTEST_VALID_ACTION_EXAMPLE } from './shared/game-tools.ts';
+import { isGameCatalogListId, isValidGamePlaytestClickSelector, normalizePlaytestActions, normalizePlaytestScripts, PLAYTEST_VALID_ACTION_EXAMPLE } from './shared/game-tools.ts';
 import { isGameTuningFilePath } from './shared/game-tuning.ts';
 import { GameTuningError, gameTuningStoreFor } from './gateway/game-tuning.ts';
 import { lookupCommunityShowcaseDetail } from './shared/community-games.ts';
@@ -1273,7 +1273,11 @@ export function validateGameScript(
       if (typeof a.key !== 'string' || !/^(?:[a-zA-Z0-9]|Arrow(?:Up|Down|Left|Right)|Enter|Escape|Tab|Space|Shift|Control)$/.test(a.key) || !['down','up','press'].includes(a.event ?? 'press')) throw invalid('Invalid scripted key');
     } else if (a.type === 'mouse') {
       if (!['move','down','up','click'].includes(a.event) || !['left','middle','right'].includes(a.button ?? 'left')) throw invalid('Invalid scripted mouse action');
-      if (a.selector !== undefined) { if (a.event !== 'click' || typeof a.selector !== 'string' || !/^#[a-zA-Z][\w-]{0,79}$/.test(a.selector)) throw invalid('Click selectors must be simple element ids'); }
+      if (a.selector !== undefined) {
+        if (a.event !== 'click' || !isValidGamePlaytestClickSelector(a.selector)) {
+          throw invalid('Click selectors must be a simple #id or valid compound (no combinators) [data-*] CSS selector; quote numeric or punctuation attribute values (e.g. [data-pin="0"])');
+        }
+      }
       else if (![a.x,a.y].every(Number.isFinite) || a.x < 0 || a.x > viewport.width || a.y < 0 || a.y > viewport.height) throw invalid(`Mouse coordinates must be inside ${viewport.width}x${viewport.height}`);
     } else if (a.type === 'wait') {
       if (!Number.isInteger(a.ms) || a.ms < 0 || a.ms > 10000) throw invalid('Each wait must be 0–10000 ms');
@@ -4560,7 +4564,70 @@ server.listen(port, '127.0.0.1', () => {
             }
           }
           else if(a.type==='key'){const key=(a.key==='Space'?'Space':a.key) as KeyInput;if(a.event==='down')await page.keyboard.down(key);else if(a.event==='up')await page.keyboard.up(key);else await page.keyboard.press(key);}
-          else if(a.selector)await page.click(a.selector,{button:a.button??'left'});
+          else if(a.selector){
+            let handles: ElementHandle<Element>[] = [];
+            try {
+              handles = await page.$$(a.selector);
+            } catch (selectorErr) {
+              reports[clientIndex].consoleErrors.push(`Input script: invalid click selector ${JSON.stringify(a.selector)}: ${String(selectorErr)}`);
+              continue;
+            }
+            try {
+              const visibleHits: Array<{ handle: ElementHandle<Element>; x: number; y: number }> = [];
+              const renderedCount = (await Promise.all(handles.map(handle => handle.evaluate((el) => {
+                if (!(el instanceof Element)) return false;
+                if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return false;
+                const style = window.getComputedStyle(el);
+                if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none' || Number.parseFloat(style.opacity) === 0) return false;
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+              }).catch(() => false)))).filter(Boolean).length;
+              for (const handle of handles) {
+                const hitPoint = await handle.evaluate((el, allowScroll) => {
+                  if (!(el instanceof Element)) return null;
+                  if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return null;
+                  const style = window.getComputedStyle(el);
+                  if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none' || Number.parseFloat(style.opacity) === 0) return null;
+                  const tryHit = () => {
+                    const r = el.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0) return null;
+                    const left = Math.max(0, r.left);
+                    const top = Math.max(0, r.top);
+                    const right = Math.min(window.innerWidth, r.right);
+                    const bottom = Math.min(window.innerHeight, r.bottom);
+                    if (right <= left || bottom <= top) return null;
+                    const x = (left + right) / 2;
+                    const y = (top + bottom) / 2;
+                    const hit = document.elementFromPoint(x, y);
+                    return hit && (hit === el || el.contains(hit)) ? { x, y } : null;
+                  };
+                  const initial = tryHit();
+                  if (initial) return initial;
+                  if (!allowScroll) return null;
+                  el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+                  return tryHit();
+                }, renderedCount === 1).catch(() => null);
+                if (hitPoint) visibleHits.push({ handle, x: hitPoint.x, y: hitPoint.y });
+              }
+              if (handles.length === 0) {
+                reports[clientIndex].consoleErrors.push(`Input script: click selector ${JSON.stringify(a.selector)} matched 0 elements`);
+                continue;
+              }
+              if (visibleHits.length === 0) {
+                reports[clientIndex].consoleErrors.push(`Input script: click selector ${JSON.stringify(a.selector)} matched ${handles.length} element(s), none visible/enabled`);
+                continue;
+              }
+              if (visibleHits.length > 1) {
+                reports[clientIndex].consoleErrors.push(`Input script: click selector ${JSON.stringify(a.selector)} matched ${visibleHits.length} visible elements (ambiguous; use a unique #id or [data-*] selector)`);
+                continue;
+              }
+              await page.mouse.click(visibleHits[0].x, visibleHits[0].y, { button: a.button ?? 'left' });
+            } catch (clickErr) {
+              reports[clientIndex].consoleErrors.push(`Input script: click selector ${JSON.stringify(a.selector)} failed: ${String(clickErr)}`);
+            } finally {
+              await Promise.all(handles.map(handle => handle.dispose().catch(() => {})));
+            }
+          }
           else {await page.mouse.move(a.x!,a.y!);if(a.event==='click')await page.mouse.click(a.x!,a.y!,{button:a.button??'left'});else if(a.event==='down')await page.mouse.down({button:a.button??'left'});else if(a.event==='up')await page.mouse.up({button:a.button??'left'});}
         }
       };

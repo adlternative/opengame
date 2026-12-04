@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CURATED_TOP_EARNING_ORDER } from '../../../../shared/game-contract';
 import { trailerProjectHref } from './GameStudio';
-import { bundledGames, isLocalOnly, isTopEarningGame, needsGameService, TOP_EARNING_TAG } from './gameCatalog';
+import { bundledGames, communityGames, communityRemixPrompt, isLocalOnly, isTopEarningGame, needsGameService, TOP_EARNING_TAG } from './gameCatalog';
 
 describe('trailerProjectHref', () => {
   it('routes to the canonical /editor/:projectId URL instead of reusing the Game Studio pathname', () => {
@@ -84,5 +84,26 @@ describe('gameCatalog multi-file detection and internal tags', () => {
     expect(new Set(CURATED_TOP_EARNING_ORDER).size).toBe(CURATED_TOP_EARNING_ORDER.length);
     const topIds = bundledGames.filter(isTopEarningGame).map(game => game.id);
     expect(topIds.slice(0, CURATED_TOP_EARNING_ORDER.length)).toEqual([...CURATED_TOP_EARNING_ORDER]);
+  });
+
+  it('frames community remix briefs and descriptions as source inspiration without baking non-binding UI format toggles', () => {
+    const turboKart = communityGames.find(g => g.id === 'community-turbo-kart');
+    expect(turboKart).toBeDefined();
+    const briefPrompt = communityRemixPrompt(turboKart!);
+    // Default community remix must never force a playable-ad rewrite in the user's voice (composer toggle is non-binding)
+    expect(briefPrompt).not.toContain('Make an original 30–60s portrait playable-ad');
+    expect(briefPrompt).toContain('"rules"');
+    expect(briefPrompt).toContain('describe the source game, not a requirement to skip multimodal art/audio');
+
+    // Unseen synthetic card with conflicting procedural/single-file description notes
+    const unseenCard = {
+      ...turboKart!,
+      id: 'community-unseen-synth-test',
+      title: 'Unseen Synth Arena',
+      description: 'All models, sound, and textures generated from scratch in a single zero-dependency bundle.',
+    };
+    const unseenPrompt = communityRemixPrompt(unseenCard);
+    expect(unseenPrompt).toContain('implementation notes about tech stack, file layout, or how the original\'s art/audio was made describe the source game');
+    expect(unseenPrompt).toContain(unseenCard.description);
   });
 });

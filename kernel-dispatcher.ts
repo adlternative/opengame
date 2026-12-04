@@ -306,6 +306,7 @@ export async function dispatchKernelTool(
             ...(args.options ? { options: args.options } : {}),
             ...(args.parameters ? { parameters: args.parameters } : {}),
             ...(args.model ? { model: args.model } : {}),
+            ...(args.referenceCount !== undefined ? { referenceCount: args.referenceCount } : {}),
             ...(args.includeComingSoon !== undefined ? { includeComingSoon: args.includeComingSoon } : {}),
           },
           tracking,

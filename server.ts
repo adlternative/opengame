@@ -1766,8 +1766,12 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         const refresh = url.searchParams.get('refresh') === 'true';
         const offsetParam = url.searchParams.get('offset');
         const limitParam = url.searchParams.get('limit');
+        const refCountParam = url.searchParams.get('referenceCount');
         const offset = offsetParam !== null ? Number(offsetParam) : undefined;
         const limit = limitParam !== null ? Number(limitParam) : undefined;
+        const referenceCount = refCountParam === null
+          ? undefined
+          : (/^\d+$/.test(refCountParam) ? Number.parseInt(refCountParam, 10) : Number.NaN);
         if (action === 'catalog') {
           if (refresh) await syncCapabilityRemoteConfig(store).catch(() => {});
           return json(res, 200, { capabilities: await loadCapabilityCatalog(store) });
@@ -1778,9 +1782,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           await capabilityDiscover(
             store,
             action === 'quote' && capabilityId
-              ? { action: 'quote', capabilityId, model: url.searchParams.get('model') ?? undefined }
+              ? { action: 'quote', capabilityId, model: url.searchParams.get('model') ?? undefined, ...(referenceCount !== undefined ? { referenceCount } : {}) }
               : capabilityId
-                ? { action: 'describe', capabilityId, refresh }
+                ? { action: 'describe', capabilityId, refresh, ...(referenceCount !== undefined ? { referenceCount } : {}) }
                 : { action: 'list', modality, includeComingSoon, refresh, ...(offset !== undefined ? { offset } : {}), ...(limit !== undefined ? { limit } : {}) },
             context.tracking,
             'gui',
