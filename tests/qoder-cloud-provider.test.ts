@@ -430,6 +430,17 @@ test('Qoder Cloud provider carries conversation history on model switch and igno
     assert.match(msgText, /User: Create level 1 of neon pinball/);
     assert.match(msgText, /Assistant: GOT:LEVEL_1_BUILT/);
     assert.match(msgText, /Add level 2 boss/);
+
+    // A second model switch (auto -> fast) must preserve accumulated history from session 1 + session 2.
+    await runTurn({ runId: 'run_4', model: 'fast', threadId: threads[2], prompt: 'Polish final victory screen' });
+    assert.equal(threads[3], 'sess_mock_3');
+    const sess3UserMsg = mock.stats().postedEvents.find(
+      item => item.sessionId === 'sess_mock_3' && item.event?.type === 'user.message',
+    );
+    const msg3Text = sess3UserMsg?.event?.content?.[0]?.text || '';
+    assert.match(msg3Text, /User: Create level 1 of neon pinball/);
+    assert.match(msg3Text, /User: Add level 2 boss/);
+    assert.match(msg3Text, /Polish final victory screen/);
   } finally {
     await mock.close();
   }
