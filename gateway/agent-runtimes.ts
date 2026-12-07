@@ -400,6 +400,7 @@ export class AgentRuntimeRegistry {
       authType: service.authType,
       headerName: service.headerName,
       secret: service.secret,
+      protocol: service.protocol,
       enabled: service.enabled,
       agents: service.agents,
     };
