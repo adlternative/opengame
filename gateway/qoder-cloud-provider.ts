@@ -21,8 +21,21 @@ export const QODER_CLOUD_PROTOCOL = 'qoder-cloud-v1';
 const PROBE_TIMEOUT_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_SSE_RESUMES = 15;
+const MAX_TOOL_RESULT_POST_ATTEMPTS = 3;
 const MAX_SSE_BUFFER_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MODEL = 'auto';
+
+class FatalRunError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'FatalRunError';
+  }
+}
+
+function isRetryableStatus(status: unknown): boolean {
+  if (typeof status !== 'number') return true;
+  return status === 408 || status === 429 || status >= 500;
+}
 
 const SYSTEM_PROMPT_PREFIX = [
   'You are Qoder Cloud Agent operating inside OpenGame Studio.',
@@ -30,10 +43,12 @@ const SYSTEM_PROMPT_PREFIX = [
   'When finishing a game project, call opendesign_project_write(action="set_status", studio="game", status="ready") and opendesign_present so the Studio preview opens automatically.',
 ].join('\n');
 
-// Per-process cache keyed by `${endpoint}|${cacheKey}` so repeated turns reuse
-// the same QCA agent & environment without redundant list/create calls.
+// Per-process cache keyed by `${endpoint}|${authHash}` so repeated turns reuse
+// the same QCA agent & environment without redundant list/create calls, and
+// track each session's model/tool signature to reconcile mid-chat changes.
 const agentCache = new Map<string, string>();
 const envCache = new Map<string, string>();
+const sessionConfigCache = new Map<string, string>();
 
 const QODER_CLOUD_HOSTS = new Set(['openapi.qoder.sh', 'openapi.qoder.com.cn']);
 
@@ -196,6 +211,50 @@ function buildQcaTools(dynamicTools: AgentDynamicToolDef[]): any[] {
   return [{ type: 'agent_toolset_20260401' }];
 }
 
+function computeAgentSpec(
+  scope: string,
+  model: string,
+  dynamicTools: AgentDynamicToolDef[],
+): { effectiveModel: string; name: string; signature: string } {
+  const effectiveModel = (model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
+  const toolSig = createHash('sha256')
+    .update(JSON.stringify(dynamicTools.map(t => [t.name, t.inputSchema])))
+    .digest('hex')
+    .slice(0, 10);
+  const name = `opengame-${effectiveModel.replace(/[^a-z0-9._-]/gi, '-').slice(0, 24)}-${toolSig}`;
+  return { effectiveModel, name, signature: `${scope}|${name}` };
+}
+
+async function postToolResultsWithRetry(
+  endpoint: string,
+  sessionId: string,
+  headers: Record<string, string>,
+  events: any[],
+  signal: AbortSignal,
+): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= MAX_TOOL_RESULT_POST_ATTEMPTS; attempt += 1) {
+    try {
+      await qcaJson(`${endpoint}/sessions/${encodeURIComponent(sessionId)}/events`, {
+        method: 'POST',
+        headers,
+        signal,
+        body: { events },
+      });
+      return;
+    } catch (error) {
+      lastError = error;
+      const status = (error as { status?: number })?.status;
+      if (signal.aborted || !isRetryableStatus(status) || attempt >= MAX_TOOL_RESULT_POST_ATTEMPTS) {
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 250 * attempt));
+    }
+  }
+  const detail = lastError instanceof Error ? lastError.message : String(lastError || 'unknown error');
+  throw new FatalRunError(`Failed to deliver tool results to Qoder Cloud: ${detail}`, { cause: lastError });
+}
+
 async function ensureAgent(
   endpoint: string,
   scope: string,
@@ -204,13 +263,7 @@ async function ensureAgent(
   dynamicTools: AgentDynamicToolDef[],
   signal: AbortSignal,
 ): Promise<string> {
-  const effectiveModel = (model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
-  const toolSig = createHash('sha256')
-    .update(JSON.stringify(dynamicTools.map(t => [t.name, t.inputSchema])))
-    .digest('hex')
-    .slice(0, 10);
-  const name = `opengame-${effectiveModel.replace(/[^a-z0-9._-]/gi, '-').slice(0, 24)}-${toolSig}`;
-  const cacheKey = `${scope}|${name}`;
+  const { effectiveModel, name, signature: cacheKey } = computeAgentSpec(scope, model, dynamicTools);
   const cached = agentCache.get(cacheKey);
   if (cached) return cached;
 
@@ -357,6 +410,15 @@ export async function executeQoderCloudRun(
   try {
     let isFresh = false;
     const scope = cacheScope(endpoint, config.secret);
+    const desiredSpec = computeAgentSpec(scope, dispatch.model || DEFAULT_MODEL, dispatch.dynamicTools || []);
+    if (sessionId) {
+      const existingSig = sessionConfigCache.get(sessionId);
+      if (existingSig && existingSig !== desiredSpec.signature) {
+        // Model or dynamic tools changed mid-conversation: start a fresh QCA
+        // session so the updated agent configuration takes effect.
+        sessionId = '';
+      }
+    }
     if (!sessionId) {
       const [envId, agentId] = await Promise.all([
         ensureEnvironment(endpoint, scope, jsonHeaders, controller.signal),
@@ -378,6 +440,7 @@ export async function executeQoderCloudRun(
       if (!sessionId) throw new Error('Failed to create Qoder Cloud session');
       isFresh = true;
     }
+    sessionConfigCache.set(sessionId, desiredSpec.signature);
 
     await handlers.onEvent({ type: 'thread.started', threadId: sessionId });
     await handlers.onEvent({
@@ -428,35 +491,39 @@ export async function executeQoderCloudRun(
       const reqHeaders: Record<string, string> = { ...sseHeaders };
       if (lastEventId) reqHeaders['Last-Event-ID'] = lastEventId;
 
-      const streamRes = await fetch(
-        `${endpoint}/sessions/${encodeURIComponent(sessionId)}/events`,
-        {
-          method: 'GET',
-          headers: reqHeaders,
-          signal: controller.signal,
-        },
-      );
-      if (!streamRes.ok || !streamRes.body) {
-        const detail = await streamRes.text().catch(() => '');
-        throw new Error(detail || `Qoder Cloud SSE failed (${streamRes.status})`);
-      }
-
       try {
+        const streamRes = await fetch(
+          `${endpoint}/sessions/${encodeURIComponent(sessionId)}/events`,
+          {
+            method: 'GET',
+            headers: reqHeaders,
+            signal: controller.signal,
+          },
+        );
+        if (!streamRes.ok || !streamRes.body) {
+          const detail = await streamRes.text().catch(() => '');
+          const message = detail || `Qoder Cloud SSE failed (${streamRes.status})`;
+          if (!isRetryableStatus(streamRes.status)) {
+            throw new FatalRunError(message);
+          }
+          throw Object.assign(new Error(message), { status: streamRes.status });
+        }
+
         await consumeResumableQcaSse(streamRes.body, async (sseId, _eventType, dataText) => {
-          if (sseId) lastEventId = sseId;
           let ev: any;
           try {
             ev = JSON.parse(dataText);
           } catch {
+            if (sseId) lastEventId = sseId;
             return false;
           }
           const evId = typeof ev?.id === 'string' ? ev.id : '';
-          if (evId) {
-            if (seenEventIds.has(evId)) return false;
-            seenEventIds.add(evId);
-            if (!sseId) lastEventId = evId;
+          if (evId && seenEventIds.has(evId)) {
+            if (sseId) lastEventId = sseId;
+            return false;
           }
 
+          let stopStream = false;
           switch (ev?.type) {
             case 'agent.thinking': {
               const text =
@@ -468,7 +535,7 @@ export async function executeQoderCloudRun(
               if (text) {
                 await handlers.onEvent({ type: 'reasoning.complete', messageId: evId || undefined, text });
               }
-              return false;
+              break;
             }
             case 'agent.message': {
               const text = Array.isArray(ev.content)
@@ -477,7 +544,7 @@ export async function executeQoderCloudRun(
               if (text) {
                 await handlers.onEvent({ type: 'message.complete', messageId: evId || undefined, text });
               }
-              return false;
+              break;
             }
             case 'span.model_request_end': {
               const u = ev.model_usage;
@@ -495,7 +562,7 @@ export async function executeQoderCloudRun(
                   },
                 });
               }
-              return false;
+              break;
             }
             case 'agent.tool_use': {
               const callId = evId || `tool_${randomUUID().slice(0, 8)}`;
@@ -503,7 +570,7 @@ export async function executeQoderCloudRun(
               const args = ev.input && typeof ev.input === 'object' ? ev.input : {};
               internalTools.set(callId, { name, args, startedAt: Date.now() });
               await handlers.onEvent({ type: 'tool.started', callId, tool: name, args });
-              return false;
+              break;
             }
             case 'agent.tool_result': {
               const callId = String(ev.tool_use_id || evId || '');
@@ -521,7 +588,7 @@ export async function executeQoderCloudRun(
                 output: truncateRunes(out, 2400),
                 durationMs: prev ? Date.now() - prev.startedAt : undefined,
               });
-              return false;
+              break;
             }
             case 'agent.custom_tool_use': {
               if (evId) {
@@ -530,13 +597,14 @@ export async function executeQoderCloudRun(
                   input: ev.input && typeof ev.input === 'object' ? ev.input : {},
                 });
               }
-              return false;
+              break;
             }
             case 'session.error': {
               sawTerminal = true;
               const msg = ev?.error?.message || ev?.message || truncateRunes(dataText, 400);
               await handlers.onEvent({ type: 'turn.failed', error: String(msg) });
-              return true;
+              stopStream = true;
+              break;
             }
             case 'session.status_idle': {
               const stopType = ev?.stop_reason?.type || '';
@@ -544,20 +612,36 @@ export async function executeQoderCloudRun(
                 const ids: string[] = Array.isArray(ev?.stop_reason?.event_ids)
                   ? ev.stop_reason.event_ids
                   : [];
-                const pending = ids.filter(id => !processedUseIds.has(id) && customUses.has(id));
-                if (!pending.length) return false;
+                if (!ids.length) {
+                  throw new FatalRunError('Qoder Cloud requested action without any tool call event_ids');
+                }
+                const unprocessed = ids.filter(id => !processedUseIds.has(id));
+                if (!unprocessed.length) {
+                  break;
+                }
+                const missing = unprocessed.filter(id => !customUses.has(id));
+                if (missing.length) {
+                  throw new FatalRunError(
+                    `Qoder Cloud requested action for unknown tool call id(s): ${missing.join(', ')}`,
+                  );
+                }
 
                 const resultEvents: any[] = [];
-                for (const useId of pending) {
+                for (const useId of unprocessed) {
                   const use = customUses.get(useId)!;
-                  processedUseIds.add(useId);
                   const callId = `qca_${randomUUID().slice(0, 8)}`;
-                  const res = await handlers.onToolCall({
-                    runId: dispatch.runId,
-                    callId,
-                    tool: use.name,
-                    arguments: use.input,
-                  });
+                  let res: AgentToolCallResponse;
+                  try {
+                    res = await handlers.onToolCall({
+                      runId: dispatch.runId,
+                      callId,
+                      tool: use.name,
+                      arguments: use.input,
+                    });
+                  } catch (toolErr) {
+                    const msg = toolErr instanceof Error ? toolErr.message : String(toolErr || 'Tool execution failed');
+                    throw new FatalRunError(`Tool "${use.name}" execution failed: ${msg}`, { cause: toolErr });
+                  }
                   const content: any[] = [];
                   for (const item of res.contentItems || []) {
                     if (item.type === 'inputText' && item.text) {
@@ -584,30 +668,36 @@ export async function executeQoderCloudRun(
                 }
 
                 if (!handlers.signal.aborted && resultEvents.length) {
-                  await qcaJson(`${endpoint}/sessions/${encodeURIComponent(sessionId)}/events`, {
-                    method: 'POST',
-                    headers: jsonHeaders,
-                    signal: controller.signal,
-                    body: { events: resultEvents },
-                  });
+                  await postToolResultsWithRetry(endpoint, sessionId, jsonHeaders, resultEvents, controller.signal);
+                  for (const useId of unprocessed) {
+                    processedUseIds.add(useId);
+                  }
                   await handlers.onEvent({
                     type: 'status.update',
                     phase: 'thinking',
                     label: 'Qoder Cloud Agent is continuing',
                   });
                 }
-                return false;
+                break;
               }
 
               sawTerminal = true;
               await handlers.onEvent({ type: 'turn.completed' });
-              return true;
+              stopStream = true;
+              break;
             }
             default:
-              return false;
+              break;
           }
+
+          // Commit cursor & deduplication only after the event has been fully handled.
+          if (evId) seenEventIds.add(evId);
+          if (sseId) lastEventId = sseId;
+          else if (evId) lastEventId = evId;
+          return stopStream;
         });
       } catch (streamErr) {
+        if (streamErr instanceof FatalRunError) throw streamErr;
         if (handlers.signal.aborted || sawTerminal) throw streamErr;
         if (resumes >= MAX_SSE_RESUMES) throw streamErr;
       }
