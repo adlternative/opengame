@@ -297,15 +297,28 @@ async function ensureAgent(
   return agentId;
 }
 
-function extractEventText(ev: any): string {
-  if (!Array.isArray(ev?.content)) return '';
-  return ev.content
+function truncateTailRunes(text: string, maxRunes: number): string {
+  const chars = Array.from(text);
+  return chars.length <= maxRunes ? text : chars.slice(chars.length - maxRunes).join('');
+}
+
+function extractEventText(ev: any): { priorHistory: string; body: string } {
+  if (!Array.isArray(ev?.content)) return { priorHistory: '', body: '' };
+  const raw = ev.content
     .map((c: any) => (typeof c?.text === 'string' ? c.text : ''))
     .filter(Boolean)
     .join('\n')
-    .replace(/<instructions>[\s\S]*?<\/instructions>\s*/g, '')
-    .replace(/<conversation-history>[\s\S]*?<\/conversation-history>\s*/g, '')
-    .trim();
+    .replace(/<instructions>[\s\S]*?<\/instructions>\s*/g, '');
+
+  let priorHistory = '';
+  const historyMatch = raw.match(/<conversation-history>([\s\S]*?)<\/conversation-history>/);
+  if (historyMatch) {
+    priorHistory = historyMatch[1]
+      .replace(/^\s*This conversation continues in a new Qoder Cloud session[^\n]*\n?/, '')
+      .trim();
+  }
+  const body = raw.replace(/<conversation-history>[\s\S]*?<\/conversation-history>\s*/g, '').trim();
+  return { priorHistory, body };
 }
 
 async function fetchSessionHistoryDigest(
@@ -320,18 +333,20 @@ async function fetchSessionHistoryDigest(
       { headers, signal },
     );
     const items: any[] = Array.isArray(res?.data) ? [...res.data].reverse() : [];
-    const lines: string[] = [];
+    const chunks: string[] = [];
     for (const ev of items) {
       if (ev?.type === 'user.message') {
-        const text = extractEventText(ev);
-        if (text) lines.push(`User: ${truncateRunes(text, 1200)}`);
+        const { priorHistory, body } = extractEventText(ev);
+        if (priorHistory) chunks.push(priorHistory);
+        if (body) chunks.push(`User: ${truncateRunes(body, 1200)}`);
       } else if (ev?.type === 'agent.message') {
-        const text = extractEventText(ev);
-        if (text) lines.push(`Assistant: ${truncateRunes(text, 1200)}`);
+        const { body } = extractEventText(ev);
+        if (body) chunks.push(`Assistant: ${truncateRunes(body, 1200)}`);
       }
     }
-    if (!lines.length) return '';
-    return truncateRunes(lines.join('\n\n'), 12_000);
+    if (!chunks.length) return '';
+    // Keep the most recent turns when the accumulated history exceeds the budget.
+    return truncateTailRunes(chunks.join('\n\n'), 12_000);
   } catch {
     return '';
   }
