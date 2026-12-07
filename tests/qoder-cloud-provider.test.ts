@@ -5,7 +5,11 @@ import {
   executeRemoteServiceRun,
   probeRemoteAgentService,
 } from '../gateway/agent-service-adapter.ts';
-import { QODER_CLOUD_PROTOCOL } from '../gateway/qoder-cloud-provider.ts';
+import {
+  QODER_CLOUD_PROTOCOL,
+  isQoderCloudEndpoint,
+  resolveQoderCloudEndpoint,
+} from '../gateway/qoder-cloud-provider.ts';
 import type { AgentRunEvent } from '../shared/agent-runtimes.ts';
 
 function startMockQcaServer() {
@@ -114,6 +118,19 @@ function startMockQcaServer() {
     });
   });
 }
+
+test('Qoder Cloud endpoint detection supports both Global and CN origins with or without /api/v1/cloud', () => {
+  assert.equal(isQoderCloudEndpoint('https://openapi.qoder.sh'), true);
+  assert.equal(isQoderCloudEndpoint('https://openapi.qoder.sh/api/v1/cloud'), true);
+  assert.equal(isQoderCloudEndpoint('https://openapi.qoder.com.cn'), true);
+  assert.equal(isQoderCloudEndpoint('https://openapi.qoder.com.cn/api/v1/cloud'), true);
+  assert.equal(isQoderCloudEndpoint('https://custom.example.com/api/v1/cloud'), true);
+  assert.equal(isQoderCloudEndpoint('https://example.com/openmotion'), false);
+
+  assert.equal(resolveQoderCloudEndpoint('https://openapi.qoder.sh'), 'https://openapi.qoder.sh/api/v1/cloud');
+  assert.equal(resolveQoderCloudEndpoint('https://openapi.qoder.com.cn/'), 'https://openapi.qoder.com.cn/api/v1/cloud');
+  assert.equal(resolveQoderCloudEndpoint('https://openapi.qoder.com.cn/api/v1/cloud'), 'https://openapi.qoder.com.cn/api/v1/cloud');
+});
 
 test('Qoder Cloud native provider probes models, resumes SSE after disconnect, and executes custom tools', async () => {
   const mock = await startMockQcaServer();
