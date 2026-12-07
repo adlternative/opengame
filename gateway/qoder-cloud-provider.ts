@@ -35,14 +35,27 @@ const SYSTEM_PROMPT_PREFIX = [
 const agentCache = new Map<string, string>();
 const envCache = new Map<string, string>();
 
+const QODER_CLOUD_HOSTS = new Set(['openapi.qoder.sh', 'openapi.qoder.com.cn']);
+
 export function isQoderCloudEndpoint(endpoint: string): boolean {
   try {
     const url = new URL(endpoint);
     const path = url.pathname.replace(/\/+$/, '');
-    return path.endsWith('/api/v1/cloud');
+    if (path.endsWith('/api/v1/cloud')) return true;
+    return QODER_CLOUD_HOSTS.has(url.hostname.toLowerCase()) && path === '';
   } catch {
     return false;
   }
+}
+
+export function resolveQoderCloudEndpoint(endpoint: string): string {
+  const clean = validateServiceEndpoint(endpoint);
+  const url = new URL(clean);
+  const path = url.pathname.replace(/\/+$/, '');
+  if (path === '' && QODER_CLOUD_HOSTS.has(url.hostname.toLowerCase())) {
+    return `${url.origin}/api/v1/cloud`;
+  }
+  return clean;
 }
 
 function cacheScope(endpoint: string, secret?: string): string {
@@ -83,7 +96,7 @@ async function qcaJson<T = any>(
 export async function probeQoderCloudService(
   config: RemoteServiceConnectionConfig,
 ): Promise<AgentServiceProbeResult> {
-  const endpoint = validateServiceEndpoint(config.endpoint);
+  const endpoint = resolveQoderCloudEndpoint(config.endpoint);
   const headers = buildServiceHeaders(config.authType, config.secret, config.headerName, {
     Accept: 'application/json',
   });
@@ -308,7 +321,7 @@ export async function executeQoderCloudRun(
     signal: AbortSignal;
   },
 ): Promise<void> {
-  const endpoint = validateServiceEndpoint(config.endpoint);
+  const endpoint = resolveQoderCloudEndpoint(config.endpoint);
   const jsonHeaders = buildServiceHeaders(config.authType, config.secret, config.headerName, {
     'Content-Type': 'application/json',
     Accept: 'application/json',
