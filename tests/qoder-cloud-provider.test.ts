@@ -20,7 +20,8 @@ type MockOptions = {
 };
 
 function startMockQcaServer(options: MockOptions = {}) {
-  const postedEvents: any[] = [];
+  const postedEvents: Array<{ sessionId: string; event: any }> = [];
+  const sessionEvents = new Map<string, any[]>();
   const createdSessions: Array<{ id: string; agentId: string }> = [];
   const createdAgents: Array<{ id: string; model: string }> = [];
   let sseConnections = 0;
@@ -83,6 +84,7 @@ function startMockQcaServer(options: MockOptions = {}) {
 
     const eventsMatch = url.pathname.match(/^\/api\/v1\/cloud\/sessions\/(sess_mock_\d+)\/events$/);
     if (req.method === 'POST' && eventsMatch) {
+      const targetSessionId = eventsMatch[1];
       const toolResult = (body.events || []).find((e: any) => e.type === 'user.custom_tool_result');
       if (toolResult) {
         toolResultPostAttempts += 1;
@@ -94,22 +96,31 @@ function startMockQcaServer(options: MockOptions = {}) {
         }
       }
 
-      for (const ev of body.events || []) postedEvents.push(ev);
+      const list = sessionEvents.get(targetSessionId) || [];
+      for (const ev of body.events || []) {
+        postedEvents.push({ sessionId: targetSessionId, event: ev });
+        list.push(ev);
+      }
+      sessionEvents.set(targetSessionId, list);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ data: body.events || [] }));
 
       if (toolResult && activeRes && !activeRes.writableEnded) {
         const text = toolResult.content?.[0]?.text || '';
-        activeRes.write(`id: 30\nevent: agent.message\ndata: ${JSON.stringify({ id: 'evt_30', type: 'agent.message', content: [{ type: 'text', text: `GOT:${text}` }] })}\n\n`);
+        const assistantEv = { id: 'evt_30', type: 'agent.message', content: [{ type: 'text', text: `GOT:${text}` }] };
+        list.push(assistantEv);
+        activeRes.write(`id: 30\nevent: agent.message\ndata: ${JSON.stringify(assistantEv)}\n\n`);
         activeRes.write(`id: 31\nevent: session.status_idle\ndata: ${JSON.stringify({ id: 'evt_31', type: 'session.status_idle', stop_reason: { type: 'end_turn' } })}\n\n`);
         activeRes.end();
       }
       return;
     }
     if (req.method === 'GET' && eventsMatch) {
+      const targetSessionId = eventsMatch[1];
       if (url.searchParams.get('order') === 'desc') {
+        const history = [...(sessionEvents.get(targetSessionId) || [])].reverse();
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ data: [] }));
+        res.end(JSON.stringify({ data: history }));
         return;
       }
       sseConnections += 1;
@@ -370,33 +381,55 @@ test('Qoder Cloud provider retries transient 503 SSE connection failures and fai
   }
 });
 
-test('Qoder Cloud provider creates a fresh session when model changes mid-conversation', async () => {
+test('Qoder Cloud provider carries conversation history on model switch and ignores mcp__ tools in signature', async () => {
   const mock = await startMockQcaServer({ failSseStatuses: [] });
   try {
     const threads: string[] = [];
-    const runWithModel = async (model: string, threadId?: string) => {
+    const runTurn = async (overrides: Record<string, unknown>) => {
       await executeRemoteServiceRun(
         { endpoint: mock.endpoint, authType: 'bearer', secret: 'pt-test-secret', protocol: QODER_CLOUD_PROTOCOL },
-        sampleDispatch({ runId: `run_${model}`, model, ...(threadId ? { threadId } : {}) }),
+        sampleDispatch(overrides),
         {
           onEvent: ev => {
             if (ev.type === 'thread.started') threads.push(ev.threadId);
           },
-          onToolCall: async () => ({ ok: true, contentItems: [{ type: 'inputText', text: 'OK' }] }),
+          onToolCall: async () => ({ ok: true, contentItems: [{ type: 'inputText', text: 'LEVEL_1_BUILT' }] }),
           signal: new AbortController().signal,
         },
       );
     };
 
-    await runWithModel('fast');
+    await runTurn({ runId: 'run_1', model: 'fast', prompt: 'Create level 1 of neon pinball' });
     assert.equal(threads[0], 'sess_mock_1');
-    // Switching model mid-conversation should open a fresh session with the new model agent.
-    await runWithModel('auto', threads[0]);
-    assert.equal(threads[1], 'sess_mock_2');
+
+    // Adding an unregistered mcp__ tool with the same model should reuse sess_mock_1.
+    await runTurn({
+      runId: 'run_2',
+      model: 'fast',
+      threadId: threads[0],
+      prompt: 'Tune bumper bounce',
+      dynamicTools: [
+        ...sampleDispatch().dynamicTools,
+        { type: 'function', name: 'mcp__local_ignored', description: 'Ignored MCP tool', inputSchema: {} },
+      ],
+    });
+    assert.equal(threads[1], 'sess_mock_1', 'mcp__ tools should not trigger a session reset');
+
+    // Switching model mid-conversation opens a fresh session and carries prior turns.
+    await runTurn({ runId: 'run_3', model: 'auto', threadId: threads[1], prompt: 'Add level 2 boss' });
+    assert.equal(threads[2], 'sess_mock_2');
     assert.deepEqual(
       mock.stats().createdAgents.map(a => a.model),
       ['fast', 'auto'],
     );
+    const sess2UserMsg = mock.stats().postedEvents.find(
+      item => item.sessionId === 'sess_mock_2' && item.event?.type === 'user.message',
+    );
+    const msgText = sess2UserMsg?.event?.content?.[0]?.text || '';
+    assert.match(msgText, /<conversation-history>/);
+    assert.match(msgText, /User: Create level 1 of neon pinball/);
+    assert.match(msgText, /Assistant: GOT:LEVEL_1_BUILT/);
+    assert.match(msgText, /Add level 2 boss/);
   } finally {
     await mock.close();
   }

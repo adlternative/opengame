@@ -194,19 +194,19 @@ async function ensureEnvironment(
   return envId;
 }
 
+function filterRegistrableTools(dynamicTools: AgentDynamicToolDef[]): AgentDynamicToolDef[] {
+  return (dynamicTools || []).filter(t => Boolean(t?.name) && !t.name.startsWith('mcp__'));
+}
+
 function buildQcaTools(dynamicTools: AgentDynamicToolDef[]): any[] {
-  const custom: any[] = [];
-  for (const t of dynamicTools || []) {
-    if (!t?.name || t.name.startsWith('mcp__')) continue;
-    custom.push({
-      type: 'custom',
-      name: t.name,
-      description: truncateRunes(t.description || t.name, 4000),
-      input_schema: t.inputSchema && Object.keys(t.inputSchema).length
-        ? t.inputSchema
-        : { type: 'object', properties: {} },
-    });
-  }
+  const custom = filterRegistrableTools(dynamicTools).map(t => ({
+    type: 'custom',
+    name: t.name,
+    description: truncateRunes(t.description || t.name, 4000),
+    input_schema: t.inputSchema && Object.keys(t.inputSchema).length
+      ? t.inputSchema
+      : { type: 'object', properties: {} },
+  }));
   if (custom.length > 0) return custom;
   return [{ type: 'agent_toolset_20260401' }];
 }
@@ -217,8 +217,9 @@ function computeAgentSpec(
   dynamicTools: AgentDynamicToolDef[],
 ): { effectiveModel: string; name: string; signature: string } {
   const effectiveModel = (model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
+  const registrable = filterRegistrableTools(dynamicTools);
   const toolSig = createHash('sha256')
-    .update(JSON.stringify(dynamicTools.map(t => [t.name, t.inputSchema])))
+    .update(JSON.stringify(registrable.map(t => [t.name, t.inputSchema])))
     .digest('hex')
     .slice(0, 10);
   const name = `opengame-${effectiveModel.replace(/[^a-z0-9._-]/gi, '-').slice(0, 24)}-${toolSig}`;
@@ -296,10 +297,55 @@ async function ensureAgent(
   return agentId;
 }
 
-function buildPromptText(dispatch: AgentRunDispatch, isFresh: boolean): string {
+function extractEventText(ev: any): string {
+  if (!Array.isArray(ev?.content)) return '';
+  return ev.content
+    .map((c: any) => (typeof c?.text === 'string' ? c.text : ''))
+    .filter(Boolean)
+    .join('\n')
+    .replace(/<instructions>[\s\S]*?<\/instructions>\s*/g, '')
+    .replace(/<conversation-history>[\s\S]*?<\/conversation-history>\s*/g, '')
+    .trim();
+}
+
+async function fetchSessionHistoryDigest(
+  endpoint: string,
+  previousSessionId: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<string> {
+  try {
+    const res = await qcaJson<any>(
+      `${endpoint}/sessions/${encodeURIComponent(previousSessionId)}/events?limit=50&order=desc`,
+      { headers, signal },
+    );
+    const items: any[] = Array.isArray(res?.data) ? [...res.data].reverse() : [];
+    const lines: string[] = [];
+    for (const ev of items) {
+      if (ev?.type === 'user.message') {
+        const text = extractEventText(ev);
+        if (text) lines.push(`User: ${truncateRunes(text, 1200)}`);
+      } else if (ev?.type === 'agent.message') {
+        const text = extractEventText(ev);
+        if (text) lines.push(`Assistant: ${truncateRunes(text, 1200)}`);
+      }
+    }
+    if (!lines.length) return '';
+    return truncateRunes(lines.join('\n\n'), 12_000);
+  } catch {
+    return '';
+  }
+}
+
+function buildPromptText(dispatch: AgentRunDispatch, isFresh: boolean, historyDigest = ''): string {
   const parts: string[] = [];
   if (isFresh && dispatch.instructions?.trim()) {
     parts.push(`<instructions>\n${dispatch.instructions.trim()}\n</instructions>`);
+  }
+  if (isFresh && historyDigest.trim()) {
+    parts.push(
+      `<conversation-history>\nThis conversation continues in a new Qoder Cloud session after a model or tool configuration change. Earlier messages:\n${historyDigest.trim()}\n</conversation-history>`,
+    );
   }
   if (dispatch.prompt?.trim()) {
     parts.push(dispatch.prompt.trim());
@@ -409,13 +455,17 @@ export async function executeQoderCloudRun(
 
   try {
     let isFresh = false;
+    let historyDigest = '';
     const scope = cacheScope(endpoint, config.secret);
     const desiredSpec = computeAgentSpec(scope, dispatch.model || DEFAULT_MODEL, dispatch.dynamicTools || []);
     if (sessionId) {
       const existingSig = sessionConfigCache.get(sessionId);
       if (existingSig && existingSig !== desiredSpec.signature) {
-        // Model or dynamic tools changed mid-conversation: start a fresh QCA
-        // session so the updated agent configuration takes effect.
+        // Model or dynamic tools changed mid-conversation: carry prior turns into
+        // a fresh QCA session so the updated agent configuration takes effect
+        // without losing conversation context.
+        const previousSessionId = sessionId;
+        historyDigest = await fetchSessionHistoryDigest(endpoint, previousSessionId, jsonHeaders, controller.signal);
         sessionId = '';
       }
     }
@@ -473,7 +523,7 @@ export async function executeQoderCloudRun(
         events: [
           {
             type: 'user.message',
-            content: [{ type: 'text', text: buildPromptText(dispatch, isFresh) }],
+            content: [{ type: 'text', text: buildPromptText(dispatch, isFresh, historyDigest) }],
           },
         ],
       },
