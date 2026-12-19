@@ -27,6 +27,7 @@ import type {
   V2Studio,
   V2WorkType,
 } from '../../../tracking/v2/enums.ts';
+import { policyRejectionFailure, type PolicyRejectionPhase } from '../../../tracking/v2/policy-rejection.ts';
 
 export interface PilotMediaBoundProject {
   readonly projectId: string;
@@ -57,6 +58,8 @@ export interface PilotMediaGenerationInput {
   readonly touchedGameIds?: ReadonlySet<string>;
   readonly touchedMotionIds?: ReadonlySet<string>;
   readonly touchedDesignIds?: ReadonlySet<string>;
+  /** Previously observed model IDs keyed by Pilot jobId / requestId so later poll reads preserve model identity. */
+  readonly knownModelsByJobId?: ReadonlyMap<string, string>;
 }
 
 const PILOT_BUILTIN_MEDIA_TOOLS = new Set([
@@ -91,31 +94,91 @@ function readString(obj: Record<string, unknown> | null, key: string): string | 
   return typeof val === 'string' && val.trim() ? val.trim() : undefined;
 }
 
+const THREE_D_CAPABILITY_IDS = new Set(['3d-asset', '3d-world']);
+const VIDEO_CAPABILITY_IDS = new Set([
+  'text-to-video',
+  'image-to-video',
+  'camera-control',
+  'multi-shot',
+  'native-audio',
+  'start-end-frames',
+  'omni-reference',
+  'video-edit',
+  'video-extend',
+  'video-upscale-4k',
+  'motion-control',
+  'lipsync',
+  'digital-human',
+]);
+const AUDIO_CAPABILITY_IDS = new Set([
+  'music',
+  'sound-effects',
+  'speech',
+  'voice-clone',
+  'voice-changer',
+  'dubbing',
+  'stems',
+  'audio-speech',
+  'audio-music',
+  'audio-sound-effects',
+]);
+const IMAGE_CAPABILITY_IDS = new Set([
+  'text-to-image',
+  'image-edit',
+  'remove-background',
+  'image-blend',
+  'relight',
+  'character',
+  'shot-image',
+  'inpainting',
+  'expand-image',
+  'upscale-4k',
+  'batch-set',
+  'image-layers',
+]);
+
 function modalityFromCapabilityId(capabilityId: string | undefined): V2Modality | null {
   if (!capabilityId) return null;
-  const lower = capabilityId.toLowerCase();
-  if (lower === 'asr-transcribe' || lower.includes('transcribe')) return null;
-  if (lower.includes('3d') || lower.includes('world') || lower.includes('mesh') || lower.includes('rig')) {
+  const normalized = capabilityId.trim().toLowerCase().replace(/_/g, '-');
+  if (!normalized) return null;
+  if (normalized === 'asr-transcribe' || normalized.includes('transcribe')) return null;
+  if (THREE_D_CAPABILITY_IDS.has(normalized)) return '3d';
+  if (VIDEO_CAPABILITY_IDS.has(normalized)) return 'video';
+  if (AUDIO_CAPABILITY_IDS.has(normalized)) return 'audio';
+  if (IMAGE_CAPABILITY_IDS.has(normalized)) return 'image';
+  if (
+    normalized.includes('3d') ||
+    normalized.includes('world') ||
+    normalized.includes('mesh') ||
+    normalized.includes('rig')
+  ) {
     return '3d';
   }
   if (
-    lower.includes('audio') ||
-    lower.includes('music') ||
-    lower.includes('speech') ||
-    lower.includes('sound') ||
-    lower.includes('sfx') ||
-    lower.includes('tts')
+    normalized.includes('native-audio') ||
+    normalized.includes('video') ||
+    normalized.includes('motion')
+  ) {
+    return 'video';
+  }
+  if (
+    normalized.includes('audio') ||
+    normalized.includes('music') ||
+    normalized.includes('speech') ||
+    normalized.includes('sound') ||
+    normalized.includes('sfx') ||
+    normalized.includes('tts') ||
+    normalized.includes('voice')
   ) {
     return 'audio';
   }
-  if (lower.includes('video') || lower.includes('motion')) return 'video';
   if (
-    lower.includes('image') ||
-    lower.includes('img') ||
-    lower.includes('sprite') ||
-    lower.includes('texture') ||
-    lower.includes('cutout') ||
-    lower.includes('upscale')
+    normalized.includes('image') ||
+    normalized.includes('img') ||
+    normalized.includes('sprite') ||
+    normalized.includes('texture') ||
+    normalized.includes('cutout') ||
+    normalized.includes('upscale')
   ) {
     return 'image';
   }
@@ -145,7 +208,9 @@ function resolveModalityAndCapability(
 
   if (rawKind === 'image') return { modality: 'image', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
   if (rawKind === 'video') return { modality: 'video', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
-  if (rawKind === '3d') return { modality: '3d', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  if (rawKind === '3d' || rawKind === '3d_generations' || rawKind === 'world_generations') {
+    return { modality: '3d', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
+  }
   if (rawKind === 'audio') return { modality: 'audio', ...(explicitCapability ? { capabilityId: explicitCapability } : {}) };
   if (rawKind === 'audio_speech' || rawKind === 'audio_music' || rawKind === 'audio_sound_effects') {
     return { modality: 'audio', capabilityId: explicitCapability ?? rawKind };
@@ -188,13 +253,96 @@ function resolveModalityAndCapability(
   return null;
 }
 
+function readKnownModelString(obj: Record<string, unknown> | null): string | undefined {
+  if (!obj) return undefined;
+  const directKeys = [
+    'model',
+    'modelId',
+    'model_id',
+    'resolvedModel',
+    'resolved_model',
+    'selectedModel',
+    'selected_model',
+    'providerModel',
+    'provider_model',
+  ];
+  for (const key of directKeys) {
+    const val = readString(obj, key);
+    if (val && val.toLowerCase() !== 'unknown') return val;
+  }
+  const nestedKeys = ['executor', 'request', 'input', 'parameters', 'options', 'metadata', 'quote', 'details'];
+  for (const nestedKey of nestedKeys) {
+    const nested = asRecord(obj[nestedKey]);
+    if (!nested) continue;
+    for (const key of directKeys) {
+      const val = readString(nested, key);
+      if (val && val.toLowerCase() !== 'unknown') return val;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Remember model identities observed on `opendesign_capability_run` / `opendesign_job_read` /
+ * `opendesign_job_write` tool calls so subsequent terminal polls preserve `model_id` instead of
+ * falling back to `unknown` (OPEND-7004).
+ */
+export function recordPilotMediaJobModels(input: {
+  tool: string;
+  args?: Record<string, unknown>;
+  output?: unknown;
+  map: Map<string, string>;
+}): void {
+  if (!PILOT_BUILTIN_MEDIA_TOOLS.has(input.tool)) return;
+  const args = asRecord(input.args);
+  const outputObj = parseJsonRecordIfText(input.output);
+  const argsModel = readKnownModelString(args);
+  const topModel = readKnownModelString(outputObj) ?? argsModel;
+
+  const remember = (id: string | undefined, model: string | undefined) => {
+    if (!id || !model) return;
+    const cleanId = id.trim();
+    const cleanModel = model.trim();
+    if (!cleanId || !cleanModel || cleanModel.toLowerCase() === 'unknown') return;
+    input.map.set(cleanId, cleanModel);
+  };
+
+  if (input.tool === 'opendesign_capability_run') {
+    remember(readString(args, 'requestId'), topModel);
+    remember(readString(outputObj, 'jobId') ?? readString(outputObj, 'id'), topModel);
+  }
+  const singleJob = asRecord(outputObj?.job);
+  if (singleJob) {
+    const jobModel = readKnownModelString(singleJob) ?? topModel;
+    remember(readString(singleJob, 'id') ?? readString(singleJob, 'jobId'), jobModel);
+    remember(readString(singleJob, 'requestId'), jobModel);
+  }
+  if (Array.isArray(outputObj?.jobs)) {
+    for (const item of outputObj.jobs) {
+      const rec = asRecord(item);
+      if (!rec) continue;
+      const jobModel = readKnownModelString(rec) ?? (input.tool === 'opendesign_capability_run' ? argsModel : undefined);
+      remember(readString(rec, 'id') ?? readString(rec, 'jobId'), jobModel);
+      remember(readString(rec, 'requestId'), jobModel);
+    }
+  }
+}
+
 function splitPilotModelIdentity(rawModel: string | undefined): {
   modelProvider: string;
   modelId: string;
 } {
   const safe = rawModel ? sanitizeV2ShortText(rawModel, 128) : undefined;
-  if (!safe) {
+  if (!safe || safe.toLowerCase() === 'unknown') {
     return { modelProvider: 'amr_media', modelId: 'unknown' };
+  }
+  const colonIdx = safe.indexOf(':');
+  if (colonIdx > 0 && colonIdx < safe.length - 1 && !safe.includes('/')) {
+    const prefix = safe.slice(0, colonIdx).toLowerCase();
+    const bare = safe.slice(colonIdx + 1).trim();
+    if ((prefix === 'opendesign' || prefix === 'account') && bare) {
+      return { modelProvider: 'amr_media', modelId: bare };
+    }
   }
   const slashIdx = safe.indexOf('/');
   if (slashIdx > 0 && slashIdx < safe.length - 1) {
@@ -248,6 +396,7 @@ function extractPilotUpstreamErrorCode(
 function classifyPilotMediaFailure(
   outputObj: Record<string, unknown> | null,
   rawErrorText: string,
+  policyPhase: PolicyRejectionPhase = 'result',
 ): {
   outcome: V2Outcome;
   failureStage?: V2GenerationFailureStage;
@@ -330,23 +479,17 @@ function classifyPilotMediaFailure(
   }
 
   if (
-    explicitCategory === 'content_policy_violation' ||
-    lower.includes('content_policy') ||
-    lower.includes('safety policy')
-  ) {
-    return {
-      outcome: 'failure',
-      failureStage: 'upstream',
-      failureCode: 'policy_blocked',
-      failureCategory: 'policy',
-    };
-  }
-
-  if (
     explicitCategory === 'invalid_parameters' ||
+    explicitCategory === 'invalid_request' ||
+    explicitCategory === 'invalid_input' ||
     explicitCode === 'invalid_request' ||
     explicitCode === 'invalid_parameters' ||
+    explicitCode === 'invalid_filename' ||
+    explicitCode === 'invalid_argument' ||
+    explicitCode === 'reference_image_not_found' ||
     lower.includes('invalid_parameters') ||
+    lower.includes('reference_image_not_found') ||
+    lower.includes('invalid_filename') ||
     lower.includes('parameter validation failed')
   ) {
     return {
@@ -356,6 +499,9 @@ function classifyPilotMediaFailure(
       failureCategory: 'product',
     };
   }
+
+  const policyCode = policyRejectionFailure({ codes: [explicitCode, explicitCategory], text: rawErrorText, phase: policyPhase });
+  if (policyCode) return { outcome: 'failure', failureStage: 'upstream', failureCode: policyCode, failureCategory: 'policy' };
 
   if (
     explicitCode === 'tier_limit_exceeded' ||
@@ -593,11 +739,20 @@ function buildGenerationFinishedEvent(
   const resolvedModality = resolveModalityAndCapability(params.args, params.record, params.rawErrorText);
   if (!resolvedModality) return null;
 
+  const lookupJobIds = [
+    readString(params.record, 'id'),
+    readString(params.record, 'jobId'),
+    readString(params.record, 'requestId'),
+    readString(params.args, 'jobId'),
+    readString(params.args, 'requestId'),
+  ].filter((value): value is string => Boolean(value));
+  const rememberedModel = input.knownModelsByJobId
+    ? lookupJobIds.map((id) => input.knownModelsByJobId!.get(id)).find((value): value is string => Boolean(value))
+    : undefined;
   const { modelProvider, modelId } = splitPilotModelIdentity(
-    readString(params.record, 'model') ??
-      readString(params.record, 'modelId') ??
-      readString(params.args, 'model') ??
-      readString(params.args, 'modelId'),
+    readKnownModelString(params.record) ??
+      readKnownModelString(params.args) ??
+      rememberedModel,
   );
   const workCtx = resolvePilotMediaWorkContext(params.args, params.record, input);
   const safeWorkId = workCtx.workId ? sanitizeV2EntityId(workCtx.workId) : undefined;
@@ -768,7 +923,8 @@ export function extractPilotMediaGenerationEvents(
       generationKey: `job:${rawJobId}`,
       args,
       record: outputObj,
-      outcomeInfo: classifyPilotMediaFailure(outputObj, rawErrorText),
+      // No job was created, so a content-policy refusal here rejected the input.
+      outcomeInfo: classifyPilotMediaFailure(outputObj, rawErrorText, 'submit'),
       rawErrorText,
       durationMs: input.durationMs,
     });

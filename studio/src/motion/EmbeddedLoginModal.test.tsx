@@ -3,6 +3,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
+import type { UseMotionGoogleOneTapOptions } from './googleOneTap';
 import { armGuestStudioAutoSubmit, clearAuthPendingDraft, hasPendingGuestStudioAutoSubmit, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 
 const confirmed = vi.hoisted(() => vi.fn(async () => ({ state: 'signed-in' })));
@@ -11,12 +12,13 @@ vi.mock('./AccountSettings', () => ({
   useAccountSummary: () => ({ account: { state: 'signed-out' }, error: false }),
   buildLoginUrl: () => '/auth/login?returnTo=%2Fexplore',
 }));
-vi.mock('./googleOneTap', () => ({ MotionGoogleOneTap: () => null }));
+const google = vi.hoisted(() => vi.fn());
+vi.mock('./googleOneTap', () => ({ MotionGoogleOneTap: (props: UseMotionGoogleOneTapOptions) => { google(props); return null; } }));
 
 let host: HTMLElement;
 let root: Root;
 let fetcher: ReturnType<typeof vi.fn>;
-const defaultBegin = { providers: ['email', 'github', 'apple'], turnstile: { enabled: false }, attemptId: 'fixture-attempt', embeddedEmailEnabled: true };
+const defaultBegin = { forgotPasswordUrl: 'https://accounts.example.test/cloud/forgot-password', providers: ['email', 'github', 'apple'], turnstile: { enabled: false }, attemptId: 'fixture-attempt', embeddedEmailEnabled: true };
 
 beforeEach(() => {
   host = document.createElement('div');
@@ -30,20 +32,28 @@ beforeEach(() => {
   });
   vi.stubGlobal('fetch', fetcher);
   confirmed.mockClear();
+  google.mockClear();
 });
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   clearAuthPendingDraft();
 });
 
 async function render(props: Partial<ComponentProps<typeof EmbeddedLoginModal>> = {}) {
   await act(async () => root.render(<EmbeddedLoginModal open mode="guest" hookId="header_signin" onClose={() => {}} {...props} />));
 }
-async function fill(name: string, value: string) {
+async function fill(name: 'email' | 'password' | 'otp' | 'name', value: string) {
   await act(async () => {
-    const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+    const selector = {
+      email: 'input[autocomplete="email"]',
+      password: 'input[autocomplete="current-password"], input[autocomplete="new-password"]',
+      otp: 'input[autocomplete="one-time-code"]',
+      name: 'input[autocomplete="nickname"]',
+    }[name];
+    const input = host.querySelector<HTMLInputElement>(selector)!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
@@ -59,8 +69,15 @@ it('confirms the server session, restores the draft, and never invokes a saved s
   armGuestStudioAutoSubmit('image/fixture');
   await render({ onCompleted, onAuthSuccess, onBeforeAuthRedirect, pendingRedirectDraft: { action: 'create_game', instruction: 'Draft game' } });
   expect(hasPendingGuestStudioAutoSubmit('image/fixture')).toBe(false);
-  expect(host.textContent).toContain('GitHub · Opens provider page');
-  expect(host.textContent).toContain('Apple · Opens provider page');
+  for (const provider of ['GitHub', 'Apple']) {
+    const button = host.querySelector(`[data-auth-provider="${provider.toLowerCase()}"]`);
+    expect(button?.textContent).toBe(`Continue with ${provider}`);
+    const describedById = button?.getAttribute('aria-describedby');
+    const description = (describedById ? host.querySelector(`#${CSS.escape(describedById)}`)?.textContent : null)
+      ?? button?.getAttribute('aria-description');
+    expect(description).toContain('opens hosted sign-in');
+  }
+  expect(host.textContent).toContain("After signing in you'll return to the page you came from.");
   await fill('email', 'fixture@example.test');
   await submit();
   await fill('password', 'fixture-password');
@@ -130,7 +147,64 @@ it('preserves an unrelated authoring draft over a hosted game interaction withou
   }
 });
 
+it('adds only a forgot-password link after the first rejected password and keeps the existing hosted fallback', async () => {
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  const beforeRedirect = vi.fn();
+  try {
+    await render({ returnTo: '/explore', onBeforeAuthRedirect: beforeRedirect,
+      pendingRedirectDraft: { action: 'create_game', instruction: 'Keep my draft' } });
+    await fill('email', 'fixture@example.test');
+    await submit();
+    const forgot = () => host.querySelector<HTMLAnchorElement>('form a');
+    const hosted = () => [...host.querySelectorAll('button')].filter(button => button.textContent === 'Continue on OpenDesign');
+    expect(forgot()).toBeNull();
+    expect(hosted()).toHaveLength(1);
+    await fill('password', 'fixture-password');
+    fetcher.mockResolvedValueOnce(Response.json({ code: 'INVALID_EMAIL_OR_PASSWORD' }, { status: 401 }));
+    await submit();
+    // The error copy and the hosted fallback are unchanged; the only addition is the reset link.
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Incorrect password.');
+    expect(host.textContent).not.toContain('Try another way');
+    expect(host.querySelector<HTMLInputElement>('input[autocomplete="current-password"]')?.value).toBe('');
+    expect(forgot()?.textContent).toBe('Forgot password?');
+    expect(forgot()?.href).toBe(defaultBegin.forgotPasswordUrl);
+    expect(forgot()?.target).toBe('_blank');
+    expect(forgot()?.rel).toContain('noreferrer');
+    expect(hosted()).toHaveLength(1);
+    expect(host.querySelector('[data-auth-provider]')).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/auth/embedded/begin', '/auth/embedded/start', '/auth/embedded/password']);
+    await act(async () => { hosted()[0]!.click(); hosted()[0]!.click(); });
+    expect(beforeRedirect).toHaveBeenCalledOnce();
+    expect(assign).toHaveBeenCalledExactlyOnceWith('/auth/login?returnTo=%2Fexplore');
+    expect(readAuthPendingDraft()).toMatchObject({ action: 'create_game', instruction: 'Keep my draft', returnTo: '/explore' });
+    expect(readAuthPendingDraft()?.autoResume).toBeFalsy();
+    expect(host.querySelector('input[autocomplete="current-password"]')).toBeNull();
+    expect(confirmed).not.toHaveBeenCalled();
+  } finally {
+    assign.mockRestore();
+  }
+});
+
+it('clears the forgot-password link on edit and keeps rate limits distinct from credential errors', async () => {
+  await render();
+  await fill('email', 'fixture@example.test');
+  await submit();
+  await fill('password', 'fixture-password');
+  fetcher.mockResolvedValueOnce(Response.json({ code: 'INVALID_EMAIL_OR_PASSWORD' }, { status: 401 }));
+  await submit();
+  expect(host.querySelector('form a')?.textContent).toBe('Forgot password?');
+  await fill('password', 'fixture-retry');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector('form a')).toBeNull();
+  fetcher.mockResolvedValueOnce(Response.json({ code: 'RATE_LIMITED', retryAfterSeconds: 60 }, { status: 429 }));
+  await submit();
+  expect(host.textContent).toContain('Too many attempts. Try again later.');
+  expect(host.querySelector('form a')).toBeNull();
+});
+
 it('keeps the modal open for an invalid code, supports registration and displays rate limits', async () => {
+  vi.useFakeTimers();
   let attempts = 0;
   fetcher.mockImplementation(async (url: string) => {
     if (url.endsWith('/begin')) return Response.json(defaultBegin);
@@ -145,8 +219,13 @@ it('keeps the modal open for an invalid code, supports registration and displays
   await render({ onCompleted });
   await fill('email', 'fixture@example.test');
   await submit();
-  await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === 'Resend code')!.click(); });
-  expect(host.textContent).toContain('Please wait before requesting another code.');
+  const resend = () => [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith('Resend'))!;
+  expect(resend().disabled).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+  expect(resend().disabled).toBe(false);
+  await act(async () => { resend().click(); });
+  expect(host.textContent).toContain('Too many requests. Please wait and try again.');
+  expect(resend().disabled).toBe(true);
   await fill('otp', '000000');
   await submit();
   expect(host.textContent).toContain('Incorrect verification code.');
@@ -178,4 +257,205 @@ it('does not begin a closed controlled modal, and cancels the attempt when open 
   await render({ open: false });
   expect(fetcher.mock.calls.some(([url]) => url === '/auth/embedded/cancel')).toBe(true);
   expect(host.querySelector('dialog')).toBeNull();
+});
+
+it('retains the hosted Google button until the explicit provider is ready and restores it after an error', async () => {
+  vi.stubGlobal('IdentityCredential', class {});
+  fetcher.mockImplementation(async (url: string) => url.endsWith('/begin')
+    ? Response.json({ ...defaultBegin, providers: ['email', 'google'] })
+    : new Response(null, { status: 204 }));
+  await render();
+  const fallback = () => host.querySelector('[data-auth-provider="google"]');
+  expect(fallback()).not.toBeNull();
+  const props = google.mock.lastCall![0] as UseMotionGoogleOneTapOptions;
+  expect(props.explicitButton).toBe(host.querySelector('.om-embedded-auth-google'));
+  await act(async () => { props.onButtonReady?.(); });
+  expect(fallback()).toBeNull();
+  await act(async () => { props.onError?.('Provider unavailable'); });
+  expect(fallback()).not.toBeNull();
+  expect(host.querySelector('.om-embedded-auth-google')).toBeNull();
+});
+
+it('restarts a consumed BFF attempt after a service failure without replaying the request', async () => {
+  let begins = 0;
+  fetcher.mockImplementation(async (url: string) => {
+    if (url.endsWith('/begin')) return Response.json({ ...defaultBegin, attemptId: 'fixture-' + ++begins });
+    if (url.endsWith('/start')) return Response.json({ code: 'EMAIL_DELIVERY_UNAVAILABLE' }, { status: 503 });
+    return new Response(null, { status: 204 });
+  });
+  await render();
+  await fill('email', 'fixture@example.test');
+  await submit();
+  expect(host.textContent).toContain('Verification code delivery is temporarily unavailable');
+  expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+  await submit();
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/start'))).toHaveLength(1);
+  await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === 'Start again')!.click(); });
+  expect(begins).toBe(2);
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith('/cancel'))).toBe(true);
+  expect(host.querySelector<HTMLInputElement>('input[type="email"]')?.value).toBe('');
+});
+
+it('keeps email sign-in with a missing required site key on the hosted page', async () => {
+  fetcher.mockImplementation(async (url: string) => url.endsWith('/begin')
+    ? Response.json({ ...defaultBegin, embeddedEmailEnabled: false, turnstile: { enabled: true } })
+    : new Response(null, { status: 204 }));
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  try {
+    await render();
+    expect(host.querySelector('input[type="email"]')).toBeNull();
+    const notice = host.querySelector('.om-auth-notice');
+    expect(notice?.textContent).toBe('Email sign-in continues on OpenDesign.');
+    expect(host.querySelector('.om-auth-heading')?.nextElementSibling).toBe(notice);
+    await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent === 'Continue on OpenDesign')!.click(); });
+    expect(assign).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls.some(([url]) => url.endsWith('/start'))).toBe(false);
+  } finally {
+    assign.mockRestore();
+  }
+});
+
+it('requires a fresh challenge for email start and each password attempt, and ignores callbacks from removed widgets', async () => {
+  type Widget = { callback: (token: string) => void; 'expired-callback': () => void; 'error-callback': () => void };
+  const widgets: Widget[] = [];
+  const remove = vi.fn();
+  vi.stubGlobal('turnstile', {
+    render: (_node: HTMLElement, options: Widget) => {
+      widgets.push(options);
+      return String(widgets.length);
+    }, remove,
+  });
+  let passwords = 0;
+  fetcher.mockImplementation(async (url: string) => {
+    if (url.endsWith('/begin')) return Response.json({ ...defaultBegin, turnstile: { enabled: true, siteKey: 'fixture-site' } });
+    if (url.endsWith('/start')) return Response.json({ kind: 'password' });
+    if (url.endsWith('/password')) return ++passwords === 1
+      ? Response.json({ code: 'TURNSTILE_FAILED' }, { status: 403 })
+      : Response.json({ authenticated: true });
+    return new Response(null, { status: 204 });
+  });
+  const onCompleted = vi.fn();
+  const sent = (action: string) => fetcher.mock.calls.filter(([url]) => url.endsWith('/' + action));
+  await render({ onCompleted });
+  expect(widgets[0]).toMatchObject({ sitekey: 'fixture-site', action: 'embedded_email', appearance: 'always' });
+  await fill('email', 'fixture@example.test');
+  await submit();
+  expect(sent('start')).toHaveLength(0);
+  await act(async () => { widgets[0].callback('fixture-expired'); widgets[0]['expired-callback'](); });
+  await submit();
+  expect(sent('start')).toHaveLength(0);
+  await act(async () => { widgets[0].callback('fixture-start'); });
+  await submit();
+  expect(JSON.parse(sent('start')[0][1].body)).toMatchObject({ turnstileToken: 'fixture-start' });
+  expect(remove).toHaveBeenCalledWith('1');
+  expect(widgets.at(-1)).toMatchObject({ appearance: 'interaction-only' });
+  await fill('password', 'fixture-password');
+  await act(async () => { widgets[0].callback('fixture-stale'); });
+  await submit();
+  expect(sent('password')).toHaveLength(0);
+  await act(async () => { widgets.at(-1)!.callback('fixture-first-password'); });
+  await submit();
+  expect(onCompleted).not.toHaveBeenCalled();
+  expect(JSON.parse(sent('password')[0][1].body)).toMatchObject({ turnstileToken: 'fixture-first-password' });
+  await submit();
+  expect(sent('password')).toHaveLength(1);
+  await act(async () => { widgets.at(-1)!.callback('fixture-second-password'); });
+  await submit();
+  expect(JSON.parse(sent('password')[1][1].body)).toMatchObject({ turnstileToken: 'fixture-second-password' });
+  expect(confirmed).toHaveBeenCalledTimes(1);
+  expect(onCompleted).toHaveBeenCalledTimes(1);
+});
+
+it('requires a new challenge on registration resend but not on OTP verification or completion', async () => {
+  vi.useFakeTimers();
+  type Widget = { callback: (token: string) => void };
+  const widgets: Widget[] = [];
+  vi.stubGlobal('turnstile', {
+    render: (_node: HTMLElement, options: Widget) => { widgets.push(options); return String(widgets.length); },
+    remove: vi.fn(),
+  });
+  fetcher.mockImplementation(async (url: string) => {
+    if (url.endsWith('/begin')) return Response.json({ ...defaultBegin, turnstile: { enabled: true, siteKey: 'fixture-site' } });
+    if (url.endsWith('/start') || url.endsWith('/resend')) return Response.json({ kind: 'register' });
+    if (url.endsWith('/verify')) return Response.json({ stage: 'profile', needsName: true });
+    return Response.json({ authenticated: true });
+  });
+  await render();
+  await fill('email', 'fixture@example.test');
+  await act(async () => { widgets.at(-1)!.callback('fixture-start'); });
+  await submit();
+  await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+  const resend = () => [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith('Resend'))!;
+  expect(resend().disabled).toBe(true);
+  await act(async () => { widgets.at(-1)!.callback('fixture-resend'); });
+  await act(async () => { resend().click(); });
+  const request = fetcher.mock.calls.find(([url]) => url.endsWith('/resend'));
+  expect(JSON.parse(request![1].body)).toEqual({ locale: 'en', turnstileToken: 'fixture-resend' });
+  await fill('otp', '123456');
+  await submit();
+  await fill('name', 'Fixture');
+  await fill('password', 'fixture-password');
+  await submit();
+  for (const action of ['verify', 'complete']) {
+    const call = fetcher.mock.calls.find(([url]) => url.endsWith('/' + action));
+    expect(JSON.parse(call![1].body)).not.toHaveProperty('turnstileToken');
+  }
+  expect(confirmed).toHaveBeenCalledTimes(1);
+});
+
+it('keeps challenge failure fail-closed and removes the widget when the modal closes', async () => {
+  let widget: { 'error-callback': () => void; callback: (token: string) => void } | undefined;
+  const remove = vi.fn();
+  vi.stubGlobal('turnstile', { render: (_node: HTMLElement, options: typeof widget) => { widget = options; return 'fixture'; }, remove });
+  fetcher.mockImplementation(async (url: string) => url.endsWith('/begin')
+    ? Response.json({ ...defaultBegin, turnstile: { enabled: true, siteKey: 'fixture-site' } })
+    : new Response(null, { status: 204 }));
+  await render();
+  await fill('email', 'fixture@example.test');
+  await act(async () => { widget!.callback('fixture-invalidated'); widget!['error-callback'](); });
+  expect(host.textContent).toContain('Sign-in failed.');
+  await submit();
+  expect(fetcher.mock.calls.some(([url]) => url.endsWith('/start'))).toBe(false);
+  await render({ open: false });
+  expect(remove).toHaveBeenCalledWith('fixture');
+});
+
+it('orders only configured providers as on hosted login and preserves Google hosted fallback', async () => {
+  fetcher.mockImplementation(async (url: string) => url.endsWith('/begin')
+    ? Response.json({ ...defaultBegin, providers: ['github', 'email', 'google'] })
+    : new Response(null, { status: 204 }));
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  try {
+    await render();
+    const providers = [...host.querySelectorAll<HTMLButtonElement>('[data-auth-provider]')];
+    expect(providers.map(button => button.dataset.authProvider)).toEqual(['google', 'github']);
+    expect(providers[0].textContent).toBe('Continue with Google');
+    const describedById = providers[0].getAttribute('aria-describedby');
+    const description = (describedById ? host.querySelector(`#${CSS.escape(describedById)}`)?.textContent : null)
+      ?? providers[0].getAttribute('aria-description');
+    expect(description).toContain('opens hosted sign-in');
+    await act(async () => { providers[0].click(); });
+    expect(assign).toHaveBeenCalledOnce();
+  } finally {
+    assign.mockRestore();
+  }
+});
+
+it('keeps the static collage and usable form if the showcase decode times out', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('960px'), addEventListener() {}, removeEventListener() {},
+  }));
+  const decode = vi.spyOn(HTMLImageElement.prototype, 'decode').mockImplementation(() => new Promise(() => {}));
+  try {
+    await render();
+    expect(host.querySelector('.om-auth-stage')).toBeTruthy();
+    expect(host.querySelector('.om-auth-art img')).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15001); });
+    expect(host.querySelector('.om-auth-stage')).toBeNull();
+    expect(host.querySelectorAll('.om-auth-art img')).toHaveLength(9);
+    expect(host.querySelector('input[type="email"]')).toBeTruthy();
+  } finally {
+    decode.mockRestore();
+  }
 });

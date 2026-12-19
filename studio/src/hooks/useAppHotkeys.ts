@@ -261,7 +261,6 @@ export function useAppHotkeys({
     dispatchPlainKey(event, key, cb);
   }, [projectId]);
 
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     window.addEventListener("keydown", handleAppKeyDown, true);
     return () => window.removeEventListener("keydown", handleAppKeyDown, true);

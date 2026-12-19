@@ -475,7 +475,7 @@ describe('ArtifactDeliverableCard', () => {
 
     // Audio row shows compact BGM badge and cleaned model tooltip without raw account: prefix
     const audioMain = container.querySelector<HTMLButtonElement>('.om-sa-audio-row .om-sa-audio-main')!;
-    expect(audioMain.title).toContain('Eleven Music v2');
+    expect(audioMain.title).toContain('ElevenLabs Music v2');
     expect(container.textContent).not.toContain('account:');
 
     // Audio plays inline without invoking onOpenArtifactId

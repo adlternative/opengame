@@ -199,7 +199,6 @@ export function useServerConnection(resolvedProjectId?: string): ServerConnectio
     };
   });
 
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     // The workspace validates navigation and remounts this editor per project.
     if (resolvedProjectId) return;

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { installMotionLane } from '../utils/motionLaneTestUtils';
+import { safeLocalStorage } from '../utils/safeStorage';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const env = vi.hoisted(() => ({ cloud: true, desktop: false }));
@@ -6,6 +8,8 @@ vi.mock('./entitlementModalBus', () => ({ isCloudWebMode: () => env.cloud }));
 vi.mock('../utils/platformHost', () => ({ isDesktopApp: () => env.desktop }));
 
 import {
+  beginLaneLogout,
+  finishLaneLogout,
   isOdSilentSignInOptedOut,
   isOdSilentSignInPending,
   markOdSilentSignInResolved,
@@ -116,4 +120,32 @@ it('loads a hidden frame and settles on load or after the timeout, removing the 
   document.body.querySelector('iframe')!.dispatchEvent(new Event('load'));
   expect(await loaded).toBe(true);
   expect(document.body.querySelector('iframe')).toBeNull();
+});
+
+it('leaves the lane pending marker untouched on other hosts', () => {
+  safeLocalStorage()!.setItem('ogsd.logoutPending.v1', 'pending');
+  expect(beginLaneLogout()).toBeNull();
+  expect(isOdSilentSignInOptedOut()).toBe(false);
+});
+
+it('does not clear a newer logout from another tab or auto-login with inaccessible storage', () => {
+  installMotionLane();
+  vi.stubGlobal('location', new URL('https://game-ogsd.example.test/'));
+  try {
+    const first = beginLaneLogout();
+    const next = JSON.stringify({ from: 'motion', revision: crypto.randomUUID(), startedAt: Date.now() });
+    safeLocalStorage()!.setItem('ogsd.logoutPending.v1', next);
+    finishLaneLogout(first);
+    expect(safeLocalStorage()!.getItem('ogsd.logoutPending.v1')).toBe(next);
+    resetOdSilentSignInAfterSignIn();
+    expect(isOdSilentSignInOptedOut()).toBe(true);
+    safeLocalStorage()!.removeItem('ogsd.logoutPending.v1');
+    resetOdSilentSignInAfterSignIn();
+    expect(isOdSilentSignInOptedOut()).toBe(false);
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('Storage unavailable'); });
+    expect(isOdSilentSignInOptedOut()).toBe(true);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });

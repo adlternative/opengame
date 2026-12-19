@@ -1,10 +1,9 @@
+import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
+  useCallback, useEffect, useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,6 +19,7 @@ import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAssetPreview } from '../motion/ModelAssetPreview';
+import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { useModelThumbnail } from '../motion/modelThumbnail';
 import { deterministicWaveform, resampleWaveform } from '../motion/soundPresets';
 import {
@@ -125,11 +125,18 @@ export function formatLiveMediaStageLabel(
     case 'submitting':
       base = job.modality === '3d' ? t('Starting 3D model…') : t('Starting generation…');
       break;
+    case 'queued_concurrency':
+      base = t('Queued · waiting for slot…');
+      break;
     case 'queued_busy':
-      base = t('Service busy · retrying automatically…');
+      base = job.queueReason === 'concurrency_limit'
+        ? t('Queued · waiting for slot…')
+        : t('Service busy · retrying automatically…');
       break;
     case 'queued':
-      base = t('Queued…');
+      base = job.queueReason === 'concurrency_limit'
+        ? t('Queued · waiting for slot…')
+        : t('Queued…');
       break;
     case 'base':
       base = t('Building 3D mesh…');
@@ -973,6 +980,7 @@ export function SupportingAssetLightbox({
   onOpenInAssets,
 }: SupportingAssetLightboxProps) {
   const { t } = useI18n();
+  const portalContainer = useStudioPortalContainer();
   const [downloadBusy, setDownloadBusy] = useState(false);
 
   const currentIdx = artifact ? siblings.findIndex(item => item.id === artifact.id) : -1;
@@ -1056,7 +1064,7 @@ export function SupportingAssetLightbox({
 
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
-      <Dialog.Portal>
+      <Dialog.Portal container={portalContainer}>
         <Dialog.Backdrop forceRender className="om-sa-lightbox-backdrop" />
         <Dialog.Popup
           data-feedback-modal
@@ -1564,6 +1572,7 @@ function resolveArtifactForLiveJob(
 export type LiveMediaShelfProps = {
   jobs: readonly SuperAgentLiveMediaJob[];
   artifacts: readonly SuperAgentArtifact[];
+  studioId?: string;
   onOpenArtifactId: (artifactId: string) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
@@ -1578,6 +1587,7 @@ export type LiveMediaShelfProps = {
 export function LiveMediaShelf({
   jobs,
   artifacts,
+  studioId,
   onOpenArtifactId,
   onNotify,
   onOpenInAssets,
@@ -1681,6 +1691,8 @@ export function LiveMediaShelf({
       role="region"
       aria-label={t('Live media generation')}
     >
+      <ConcurrencyQueueUpgradeBar jobs={jobs} pageName="creative_studio" studioId={studioId} />
+
       {showFilterBar && (
         <ModalityFilterBar activeFilter={activeFilter} tabs={filterTabs} onSelect={setActiveFilter} />
       )}

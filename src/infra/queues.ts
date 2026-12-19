@@ -447,7 +447,7 @@ export class QueueService {
               (validated as RenderExportPayloadMap['render_thumbnail']).projectId,
               (validated as RenderExportPayloadMap['render_thumbnail']).cacheKey,
             )
-          : name === 'game_trailer_record'
+          : (name === 'game_trailer_record' || name === 'game_trailer_scoped')
             ? gameTrailerRecordJobId((validated as RenderExportPayloadMap['game_trailer_record']).runId)
             : buildCatalogFilmstripJobId(
                 (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).formatVersion,
@@ -457,7 +457,7 @@ export class QueueService {
     // filmstrip pre-baking lowest priority (10) so queued user work is always dequeued ahead
     // of waiting bakes (active multi-scene bakes also cooperatively yield between compositions).
     const defaultPriority =
-      name === 'export_render' ? 1 : name === 'render_thumbnail' || name === 'game_trailer_record' ? 5 : 10;
+      name === 'export_render' ? 1 : name === 'render_thumbnail' || (name === 'game_trailer_record' || name === 'game_trailer_scoped') ? 5 : 10;
     const jobId = options?.jobId ?? defaultJobId;
     // Allow explicit re-enqueue after a completed/failed catalog filmstrip job expires cooldown,
     // while preserving active/waiting deduplication.
@@ -543,6 +543,37 @@ export class QueueService {
     }
     await this.mediaIngestEvents.events.waitUntilReady();
     return (await job.waitUntilFinished(this.mediaIngestEvents.events, ttlMs)) as T;
+  }
+
+  async shelfIndexPayload(jobId: string): Promise<MediaIngestPayloadMap['shelf_index'] | undefined> {
+    const job = await this.mediaIngest.getJob(jobId);
+    if (job?.name !== 'shelf_index') return undefined;
+    const parsed = mediaIngestJobSchemas.shelf_index.safeParse(extractTraceCarrier(job.data).payload);
+    return parsed.success ? parsed.data : undefined;
+  }
+
+  /** Inspect a retained index job without waiting, clearing it, or exposing worker errors. */
+  async shelfIndexState(jobId: string): Promise<
+    | 'pending' | 'worker_failed' | 'not_media' | 'deleted' | 'version_unavailable' | undefined
+    | { assetId: string; versionId: string }
+  > {
+    const job = await this.mediaIngest.getJob(jobId);
+    if (!job || job.name !== 'shelf_index') return undefined;
+    const state = await job.getState();
+    if (state === 'failed') return 'worker_failed';
+    const result = job.returnvalue;
+    if (state !== 'completed' || !result) return 'pending';
+    if (result.status === 'skipped') {
+      const reason = result.reason;
+      if (reason === 'superseded' || reason === 'same_content') return 'version_unavailable';
+      if (reason === 'not_media' || reason === 'deleted') return reason;
+    }
+    // Expose only the version written or reused at this path. Availability still requires a library lookup.
+    if ((result.status === 'indexed' || (result.status === 'skipped' && result.reason === 'unchanged'))
+      && typeof result.assetId === 'string' && typeof result.versionId === 'string') {
+      return { assetId: result.assetId, versionId: result.versionId };
+    }
+    return 'pending';
   }
 
   /** Removes a finished media-ingest job so the next enqueue with its jobId runs again. */

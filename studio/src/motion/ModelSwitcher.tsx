@@ -79,7 +79,7 @@ function ModelChoices({ capability, close, openSettings }: { capability?: ModelK
       ? 'No media models available yet. Check your OpenDesign plan or sync models in Settings.'
       : 'No enabled models. Refresh the OpenDesign model catalog in Settings.'
       : 'No enabled models. Connect a provider or sync its models.')}</div>}</div>}
-    {(openSettings || directory.data?.defaults[kind]) && <div className="om-settings-row om-selection-footer">{openSettings && <Button variant="ghost" className="om-button h-auto" onClick={() => { close(); openSettings(); }}><RemixIcon name="settings-3-line" size={15} />{t(cloud ? 'Model gateway' : 'Manage providers')}</Button>}{directory.data?.defaults[kind] && <Button variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void choose(null)}>{t('Reset default')}</Button>}</div>}
+    {(openSettings || directory.data?.defaults[kind]) && <div className="om-settings-row om-selection-footer">{openSettings && <Button variant="ghost" className="om-button h-auto" onClick={() => { close(); openSettings(); }}><RemixIcon name="settings-3-line" size={15} />{t(cloud ? 'Model settings' : 'Manage providers')}</Button>}{directory.data?.defaults[kind] && <Button variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void choose(null)}>{t('Reset default')}</Button>}</div>}
     <StudioToastViewport {...toast} /></>}
   </>;
 }

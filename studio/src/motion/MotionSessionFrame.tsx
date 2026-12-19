@@ -11,6 +11,7 @@ import { usePlayerStore } from '../player/store/playerStore';
 import { sessionPath, workspacePresentation } from '../../../shared/workspace-url';
 import { artifactViewers } from '../../../shared/session';
 import { ArtifactViewActive } from './ArtifactViewState';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from './swrCache';
 
 export function MotionSessionFrame({ children, sessionId, projectId }: { children: ReactNode; sessionId: string; projectId?: string }) {
   const { workspace } = useWorkspaceChrome();
@@ -41,14 +42,18 @@ function SessionBrowser({ children, sessionId, projectId, artifacts }: { childre
   useEffect(() => {
     if (!editorVisible && usePlayerStore.getState().isPlaying) usePlayerStore.getState().requestPlayback(false);
   }, [editorVisible]);
-  const dispatch = useCallback((action: BrowserAction) => setState(previous => {
-    const next = browserReducer(previous, action);
-    if (!presentation.embedded) { try { localStorage.setItem(browserKey(sessionId), JSON.stringify(next)); } catch {} }
-    return next;
-  }), [sessionId, presentation.embedded]);
+  const dispatch = useCallback((action: BrowserAction) => {
+    const storageEpoch = getPrivateStorageEpoch();
+    setState(previous => {
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return previous;
+      const next = browserReducer(previous, action);
+      if (!presentation.embedded) { try { localStorage.setItem(browserKey(sessionId), JSON.stringify(next)); } catch {} }
+      return next;
+    });
+  }, [sessionId, presentation.embedded]);
   useEffect(() => {
     const url = new URL(location.href); if (url.searchParams.has('openArtifact')) { url.searchParams.delete('openArtifact'); history.replaceState(null, '', url); }
-    if (!presentation.embedded) { try { localStorage.setItem(browserKey(sessionId), JSON.stringify(state)); } catch {} }
+    if (!presentation.embedded && isCurrentPrivateStorageEpoch(getPrivateStorageEpoch())) { try { localStorage.setItem(browserKey(sessionId), JSON.stringify(state)); } catch {} }
     try { sessionStorage.removeItem(`opendesign.session-error:${sessionId}`); } catch {}
     // Initial state is captured once per session; later actions persist before any navigation.
   }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -79,15 +84,17 @@ function SessionBrowser({ children, sessionId, projectId, artifacts }: { childre
   }, [active?.id]);
   async function change(action: BrowserAction) {
     if (acting.current || switchingDisabled) return;
+    const storageEpoch = getPrivateStorageEpoch();
     acting.current = true; setError('');
     try {
       await beforeViewChange();
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return;
       const next = browserReducer(state, action), tab = next.tabs.find(item => item.id === next.activeId);
       const artifact = tab?.kind === 'artifact' ? artifacts.find(item => item.id === tab.artifactId) : undefined;
       if (next.browserOpen && artifact && artifact.projectId !== projectId) {
         try { localStorage.setItem(browserKey(sessionId), JSON.stringify(next)); } catch {}
         const opened = await workspace.openSession(sessionId, artifact.projectId);
-        if (!opened) { try { localStorage.setItem(browserKey(sessionId), JSON.stringify(state)); } catch {} }
+        if (!opened && isCurrentPrivateStorageEpoch(storageEpoch)) { try { localStorage.setItem(browserKey(sessionId), JSON.stringify(state)); } catch {} }
         return;
       }
       dispatch(action);

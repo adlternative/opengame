@@ -252,7 +252,6 @@ export function useGsapAnimationsForElement(
         draft.keyframeCache.set(key, merged);
       }
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [elementId, sourceFile, animations, domClipChildrenKey]);
 
   return { animations, multipleTimelines, unsupportedTimelinePattern };

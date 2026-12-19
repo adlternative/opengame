@@ -9,6 +9,7 @@ import { useI18n } from '../i18n/I18n';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { BrandKitLivePreview } from '../motion/BrandKitLivePreview';
 import { brandFile, brandRequest, loadBrandKits, type BrandKit } from '../motion/brandKitClient';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import './design.css';
 
 export type SelectedBrandKit = {
@@ -74,6 +75,7 @@ export function BrandKitPicker({
   onSelect: (kit: SelectedBrandKit | null) => void;
 }) {
   const { t } = useI18n();
+  const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [kits, setKits] = useState<SelectedBrandKit[]>([]);
@@ -84,7 +86,7 @@ export function BrandKitPicker({
     const controller = new AbortController();
     let active = true;
     Promise.all([
-      loadBrandKits(controller.signal).catch(() => [] as BrandKit[]),
+      brandKitEnabled ? loadBrandKits(controller.signal).catch(() => [] as BrandKit[]) : Promise.resolve([] as BrandKit[]),
       brandRequest<BrandCatalog>('/catalog').catch(() => null),
     ]).then(([userKits, catalog]) => {
       if (!active) return;
@@ -106,7 +108,7 @@ export function BrandKitPicker({
       setKits(merged);
     });
     return () => { active = false; controller.abort(); };
-  }, []);
+  }, [brandKitEnabled]);
 
   const filtered = useMemo(() => rankSearchResults(kits, query, k => ({
     id: k.id,

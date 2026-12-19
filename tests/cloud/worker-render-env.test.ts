@@ -1684,7 +1684,18 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
               workerId: 'render-test-optout',
               tmpBaseDir: tmpBase,
               cloudTracking: mockCloudTracking as never,
-              runRenderCommand: async () => ({ code: 1, stdout: '', stderr: 'render boom' }),
+              runRenderCommand: async () => ({
+                code: 1,
+                stdout:
+                  '@hf-diagnostic {"version":1,"operation":"render","code":"VIDEO_SOURCE_UNRENDERABLE"}\n',
+                // The error box is longer than the persisted error message tail, so its title and
+                // summary line fall outside that tail.
+                stderr:
+                  '[WARN] [Browser:REQUESTFAILED] GET http://example.test/lib.js error=net::ERR_FAILED\n\n' +
+                  '\u2717  Render failed\n\n' +
+                  '   Video extraction failed for 1 source(s) [VIDEO_SOURCE_UNRENDERABLE; invalid_media=1] (clip.mp4)\n' +
+                  Array.from({ length: 60 }, (_, index) => `   ffprobe: clip.mp4 frame ${index}: invalid data found when processing input\n`).join(''),
+              }),
             },
             {
               jobId: JID_FAIL,
@@ -1706,9 +1717,10 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
       );
       assert.equal(recorded[0].actor.accountId, 'amr_user_fail');
       assert.equal(recorded[0].props.outcome, 'failure');
-      assert.ok(recorded[0].props.failure_stage);
-      assert.ok(recorded[0].props.failure_code);
-      assert.ok(recorded[0].props.failure_category);
+      // The hyperframes failure diagnostic, not the generic worker code, decides the category.
+      assert.equal(recorded[0].props.failure_stage, 'render');
+      assert.equal(recorded[0].props.failure_code, 'missing_assets');
+      assert.equal(recorded[0].props.failure_category, 'product');
 
       // 3. Normal non-opted-out render emits export_finished + work_usable_reached with has_manual_edit boolean.
       recorded.length = 0;

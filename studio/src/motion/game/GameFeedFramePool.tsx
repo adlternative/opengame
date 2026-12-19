@@ -1,3 +1,5 @@
+import { preconnect } from 'react-dom';
+import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
 import { getPrivateCacheEpoch } from '../swrCache';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../../utils/cloudRuntime';
 import {
@@ -995,13 +997,20 @@ export function GameFeedFramePool({
     onActiveLoadedChange?.(false);
   }, [onActiveBackgroundLoadingChange, onActiveLoadedChange]);
 
-  // Preconnect upcoming external H5 hosts (plus active/next1 game subdomain) so swiping skips DNS + TLS latency.
+  // Preconnect upcoming external H5 hosts (plus active/next1 game subdomain) and the isolated
+  // preview origin so iframe navigations skip cold DNS + TLS handshakes.
   useEffect(() => {
     const upcoming = [activeGame, nextGame, ...(nextGames ?? [])];
+    const previewOrigin = isolatedPreviewOrigin();
+    let warmedPreview = false;
     for (let idx = 0; idx < upcoming.length; idx += 1) {
       const candidate = upcoming[idx];
-      if (candidate?.external?.embeddable) {
+      if (!candidate) continue;
+      if (candidate.external?.embeddable) {
         warmExternalGameOrigins(candidate.external.url, { includeGameSubdomain: idx <= 1 });
+      } else if (!candidate.external && !warmedPreview && previewOrigin && /^https?:\/\//i.test(previewOrigin)) {
+        warmedPreview = true;
+        preconnect(previewOrigin);
       }
     }
   }, [activeGame, nextGame, nextGames]);

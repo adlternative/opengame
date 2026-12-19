@@ -314,4 +314,66 @@ describe('CreationModelPicker locked account model gating', () => {
     await act(async () => { flareOption.click(); });
     expect(onChoose).toHaveBeenCalledExactlyOnceWith(flare.id);
   });
+
+  it('shows Plus lock badge and invokes onLockedModelClick for non-image cloud video/audio models on Free accounts', async () => {
+    const onChoose = vi.fn();
+    const onLockedModelClick = vi.fn();
+    const liteVideo: Model = {
+      id: 'opendesign:happywan-lite',
+      provider: 'opendesign',
+      modelId: 'happywan-lite',
+      label: 'HappyWan Lite',
+      modality: 'video',
+      mode: 'text-to-video',
+      source: 'live',
+    };
+    const flagshipVideo: Model = {
+      id: 'opendesign:happywan-2.6-pro',
+      provider: 'opendesign',
+      modelId: 'happywan-2.6-pro',
+      label: 'HappyWan 2.6 Pro',
+      modality: 'video',
+      mode: 'text-to-video',
+      source: 'live',
+    };
+    const providers: ProviderState[] = [
+      {
+        id: 'opendesign',
+        label: 'OpenDesign',
+        available: true,
+        configured: true,
+        credentialSource: 'environment',
+        mediaEntitlement: 'not-included',
+        plan: 'free',
+        entitledModelIds: [liteVideo.id],
+      },
+    ];
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <CreationModelPicker
+            models={[liteVideo, flagshipVideo]}
+            providers={providers}
+            selected={liteVideo}
+            account={{ state: 'signed-in', plan: 'free', balance: '0', billingUnavailable: false }}
+            modelHeading={<span>Model</span>}
+            disabled={false}
+            onChoose={onChoose}
+            onLockedModelClick={onLockedModelClick}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
+    const options = [...document.querySelectorAll<HTMLButtonElement>('button[role="option"]')];
+    const proOption = options.find(option => option.textContent?.includes('HappyWan 2.6 Pro'))!;
+    expect(proOption.getAttribute('data-locked')).toBe('true');
+    expect(proOption.querySelector('[data-testid="picker-option-lock-plus"]')?.textContent).toBe('Plus');
+
+    await act(async () => proOption.click());
+    expect(onLockedModelClick).toHaveBeenCalledExactlyOnceWith(flagshipVideo);
+    expect(onChoose).not.toHaveBeenCalled();
+  });
 });

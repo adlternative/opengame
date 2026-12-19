@@ -70,7 +70,7 @@
   width: 348px;
   max-width: calc(100vw - 24px);
   padding: var(--motion-space-16);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   border: 1px solid var(--motion-border-subtle);
   border-radius: var(--motion-radius-xl);
   box-shadow: var(--motion-shadow-lg);
@@ -555,7 +555,7 @@
 }
 
 .om-game-share-card-icon-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 9%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 9%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -685,7 +685,7 @@
 
 .om-game-share-card-cta:hover,
 .om-game-share-card-link-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
 }
 
 .om-game-share-card-cta[data-primary="true"] {

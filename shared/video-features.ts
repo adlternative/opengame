@@ -64,6 +64,8 @@ export const openDesignVideoModels: readonly OpenDesignVideoEntry[] = [
 const openDesignVideoById = new Map(openDesignVideoModels.map(entry => [entry.modelId, entry]));
 
 export function videoModelLabel(model: Pick<Model, 'modelId' | 'label'>) {
+  const label = model.label.trim();
+  if (label && label !== model.modelId.trim()) return label;
   const known = openDesignVideoById.get(model.modelId)?.label;
   if (known) return known;
   if (model.label === model.modelId && /^doubao-seedance-2[.-]0-\d{6}$/i.test(model.modelId)) {

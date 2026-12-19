@@ -90,6 +90,8 @@ describe('authRecovery (A01 / A03)', () => {
     expect(onLoginNavigate).toHaveBeenCalledTimes(1);
     const loginNavUrl = new URL(String(onLoginNavigate.mock.calls[0]?.[0] ?? ''), 'https://cloud.example.test');
     expect(loginNavUrl.pathname).toBe('/auth/login');
+    expect(loginNavUrl.searchParams.get('hook_id')).toBe('other_hook');
+    expect(loginNavUrl.searchParams.get('entry_id')).toBeTruthy();
     expect(loginNavUrl.searchParams.get('returnTo')).toBe('/?templates=1&template=tpl-hero');
     expect(loginNavUrl.searchParams.get('device_id')).toBeTruthy();
     expect(window.localStorage.getItem(HOME_DRAFT_STORAGE_KEY)).toBe('My unsaved prompt');

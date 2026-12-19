@@ -331,6 +331,27 @@ describe('MediaStep', () => {
     }
   });
 
+  it('honors first-frame ratio contracts, model clip duration and the current commerce style without real generation', async () => {
+    const model: Model = { ...videoModel, id: 'account:wan-2.7', provider: 'account', modelId: 'wan-2.7', label: 'Wan', mode: 'image-to-video', supportsImageReference: true,
+      nativeOptions: { ratios: ['16:9', '9:16'], durations: { values: [5, 10], default: 5 } } };
+    mockUseMediaCatalog.mockReturnValue({ catalog: { status: { providers: [{ id: 'account', available: true, enabled: true, configured: true, credentialSource: 'account', verification: 'verified' }], agents: [], routes: { video: model.id }, capabilities: [] }, models: [model] }, failed: false, retry: vi.fn() });
+    const run = makeBaseRun('black-friday', { brief: { productName: 'Verified item', idea: 'Manual feature only', tone: 'premium', aspect: '9:16' }, pool: [imagePoolItem], steps: { 'sales-film': { bindings: { firstFrame: [imagePoolItem.id] } } } });
+    const { props, mocks } = createStepProps('black-friday', 'sales-film', { run });
+    const mounted = await mountStep(<MediaStep {...props} />);
+    try {
+      expect(mounted.container.querySelector('[data-input-ratio="adaptive"]')?.textContent).toContain('first-frame ratio');
+      const generate = [...mounted.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Generate')!;
+      await act(async () => generate.click());
+      const call = mocks.mutate.mock.calls.find(call => call[1] === 'generate')!;
+      expect(call[2].parameters).toMatchObject({ duration: 5 });
+      expect(call[2].parameters.ratio).toBeUndefined();
+      expect(call[2].parameters.aspect_ratio).toBeUndefined();
+      expect(call[2].prompt).toContain('Premium');
+      expect(call[2].prompt).toContain('Manual feature only');
+      expect(mounted.container.textContent).toContain('does not promise 30 seconds');
+    } finally { await mounted.unmount(); }
+  });
+
   it('generates video with firstFrame referencePoolItemIds and switches to Motion project panel', async () => {
     mockUseMediaCatalog.mockReturnValue({
       catalog: {

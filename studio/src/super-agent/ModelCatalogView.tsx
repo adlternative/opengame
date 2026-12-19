@@ -1,3 +1,4 @@
+import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { useEffect, useRef, useState } from 'react';
 import type { gamePropPalettes } from '../../../shared/game-prop-palettes';
 import { Select } from '../components/ui/Select';
@@ -74,6 +75,7 @@ function ModelThumbnail({ model, preview, audioPlaying, onToggleAudio }: {
   onToggleAudio?: () => void;
 }) {
   const { t } = useI18n();
+  const portalContainer = useStudioPortalContainer();
   const [imageState, setImageState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const ready = imageState === 'ready';
   return <div className="om-model-thumbnail motion-asset-stage">
@@ -94,7 +96,7 @@ function ModelThumbnail({ model, preview, audioPlaying, onToggleAudio }: {
       <Dialog.Trigger render={<Button variant="secondary" size="sm" className="om-model-preview-button" />}>
         {t('Preview image')}
       </Dialog.Trigger>
-      <Dialog.Portal>
+      <Dialog.Portal container={portalContainer}>
         <Dialog.Backdrop className="om-sa-lightbox-backdrop" />
         <Dialog.Popup className="om-sa-lightbox-popup">
           <div className="om-sa-lightbox-head">

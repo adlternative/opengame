@@ -124,7 +124,7 @@ describe("Studio export tracking", () => {
     expect(JSON.stringify(sent.mock.calls)).not.toContain("someone");
   });
 
-  it("keeps a lost progress stream unknown and reports its recovered completion once", async () => {
+  it("reports no result on a dropped stream and reports its recovered completion once", async () => {
     stubServer(() => Response.json({ jobId: "job-1", status: "rendering" }));
     const mounted = await mount();
     await act(async () => { await mounted.api().startRender({ origin: "header" }); });

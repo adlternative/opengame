@@ -4,6 +4,7 @@ import {
   type DesignProject, type DesignProjectDetail, type DesignScenarioId, type DesignSkillSummary,
   type DesignSystemSummary, type DesignTemplateSummary, type DesignVersion,
 } from '../../../shared/design-project';
+import { diagnosticFetch } from '../motion/diagnosticRequests';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 
 export class DesignApiError extends Error {
@@ -206,6 +207,14 @@ export const designClient = {
     }),
   deleteProject: (id: string) =>
     requestJson<{ deletedId: string }>(`${designRoutes.project(id)}?requestId=${encodeURIComponent(makeRequestId('del'))}`, { method: 'DELETE' }),
+
+  async readSignedPreview(url: string, signal: AbortSignal) {
+    const response = await diagnosticFetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', signal });
+    if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) {
+      throw new DesignApiError('PREVIEW_UNAVAILABLE', 'Preview unavailable', response.status);
+    }
+    return response.text();
+  },
 
   // Files & Versions
   readFile: (id: string, path: string, offset = 0) =>

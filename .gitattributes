@@ -24,3 +24,6 @@ tests/fixtures/fonts/OFL.txt -text -whitespace
 # Preserve upstream whitespace in hash-pinned catalog project dependencies.
 library/templates/catalog/*/source/assets/gsap.min.js -whitespace
 library/templates/catalog/*/source/assets/OFL-caveat.txt -whitespace
+# od-harness: generated skill copies
+/.agents/skills/od-*/** linguist-generated=true -text
+/.claude/skills/od-*/** linguist-generated=true -text

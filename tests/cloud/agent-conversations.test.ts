@@ -218,6 +218,18 @@ test('PostgreSQL conversation store: saves write only changed messages, versions
       assert.equal((await a.uploads.read('u-draft'))?.chatId, undefined, 'a released upload is a draft again');
       assert.equal(await b.uploads.claimChat('u-draft', 'chat-b'), 'claimed', 'the next claim binds the released draft');
       assert.equal((await a.uploads.read('u-draft'))?.chatId, 'chat-b');
+
+      // listByChat returns uploads bound to one conversation (case-insensitively) across replicas and isolates owners (OPEND-6386).
+      await a.uploads.save({ id: 'u-dir-a', name: 'color.json', relativePath: 'a/color.json', chatId: 'chat-list' });
+      await a.uploads.save({ id: 'u-dir-b', name: 'color.json', relativePath: 'b/color.json', chatId: 'chat-list' });
+      await a.uploads.save({ id: 'u-dir-other', name: 'color.json', relativePath: 'c/color.json', chatId: 'chat-other' });
+      const listedForChat = await b.uploads.listByChat!('CHAT-LIST');
+      assert.deepEqual(listedForChat.map(item => item.id).sort(), ['u-dir-a', 'u-dir-b']);
+      assert.deepEqual(
+        await createPgConversationStores(handle.db).forOwner(other).uploads.listByChat!('chat-list'),
+        [],
+        'uploads belonging to another owner must not appear in listByChat',
+      );
     } finally {
       try {
         await pool.query('DELETE FROM workspaces WHERE id = $1', [owner.workspaceId]);

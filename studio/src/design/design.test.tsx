@@ -139,6 +139,7 @@ describe('DesignProjectEditor', () => {
   afterEach(() => {
     act(() => { root.unmount(); });
     container.remove();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -468,6 +469,47 @@ describe('DesignProjectEditor', () => {
     }
   });
 
+  it('shares the viewer toolbar and groups all annotation actions behind one trigger at both widths', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+    vi.spyOn(designClient, 'getProject').mockResolvedValue({ project: mockProject });
+    vi.spyOn(designClient, 'listComments').mockResolvedValue({ comments: [mockComment], sourceRevision: revision });
+    vi.spyOn(designClient, 'listVersions').mockResolvedValue({ versions: [], currentVersionId: 'v-1', nextCursor: null });
+    vi.spyOn(designClient, 'readFile').mockResolvedValue({
+      path: 'index.html', content: '<h1>Test</h1>', revision, size: 13, nextOffset: null,
+    });
+    const panel = document.createElement('div');
+    const actions = document.createElement('div');
+    const onAnnotateStateChange = vi.fn();
+    const renderEditor = (compact: boolean) => root.render(
+      <I18nProvider>
+        <DesignProjectEditor projectId={projectId} onBack={() => {}} embedded toolbar={{ panel, actions, compact }}
+          onAnnotateStateChange={onAnnotateStateChange} />
+      </I18nProvider>,
+    );
+    const trigger = () => actions.querySelector<HTMLButtonElement>('button[aria-label="Annotation tools"]')!;
+    await act(async () => { renderEditor(false); });
+    expect(container.querySelector('.om-design-toolbar')).toBeNull();
+    expect(panel.querySelector('button[aria-label="Toggle panel"]')).not.toBeNull();
+    expect(actions.querySelector('button[aria-label="Zoom in"]')).not.toBeNull();
+    expect(actions.querySelector('button[aria-label="Comments"]')).toBeNull();
+    await act(async () => { trigger().click(); });
+    const options = document.querySelectorAll<HTMLButtonElement>('.om-design-annotation-options button');
+    expect(Array.from(options, option => option.textContent)).toEqual(['Comment on element', 'Mark region', 'Draw pen annotation']);
+    await act(async () => { options[1]!.click(); });
+    expect(onAnnotateStateChange).toHaveBeenCalledWith(true, 'region');
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
+
+    await act(async () => { renderEditor(true); });
+    expect(actions.querySelector('button[aria-label="Zoom"]')).not.toBeNull();
+    expect(actions.querySelector('button[aria-label="Export"]')).not.toBeNull();
+    await act(async () => { trigger().click(); });
+    const comments = document.querySelector<HTMLButtonElement>('.om-design-annotation-menu button[aria-label="Comments"]')!;
+    expect(comments.textContent).toContain('Comments (1)');
+    await act(async () => { comments.click(); });
+    expect(container.querySelector('.om-design-sidebar')?.textContent).toContain(mockComment.text);
+    expect(container.querySelector('input[aria-label="Project title"]')).not.toBeNull();
+  });
+
   it('previews a historical version read-only, exports its entry and makes it current without adding history', async () => {
     const previous = {
       id: 'v-1', label: 'v1', number: 1, createdAt: 1700000000000,
@@ -585,14 +627,55 @@ describe('DesignProjectEditor', () => {
     await act(async () => {
       root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded /></I18nProvider>);
     });
-    expect(container.querySelector('.om-design-iframe')?.getAttribute('src')).toContain('/index.html?r=0');
+    const frame = container.querySelector<HTMLIFrameElement>('.om-design-iframe');
+    expect(frame?.getAttribute('src')).toContain('/index.html?r=0');
+    expect(frame?.sandbox.contains('allow-same-origin')).toBe(false);
     project = { ...project, versionId: 'v-1', versionLabel: 'v1', entry: 'cover.html' };
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(container.querySelector('.om-design-iframe')?.getAttribute('src')).toContain('/cover.html?r=0');
     expect(Array.from(container.querySelectorAll('button')).some(button => button.textContent?.trim() === 'v1')).toBe(true);
   });
 
-  it('previews a cloud project on its signed preview address, without allow-same-origin', async () => {
+  it.each([false, true])('reads signed HTML for current and historical Vite previews (embedded=%s)', async embedded => {
+    vi.stubEnv('DEV', true);
+    const previewBase = 'https://preview.example.test/motion-api/design/raw/project/~t/test/';
+    const snapshot = { id: 'v-0', label: 'v0', entry: 'slides/cover.html', files: [] };
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = String(input);
+      if (url.startsWith(previewBase)) {
+        const text = url.includes('version=v-0') ? 'Snapshot' : 'Current';
+        return new Response(`<head></head><body>${text}</body>`, { headers: { 'content-type': 'text/html' } });
+      }
+      return Response.json({
+        project: { ...mockProject, previewBase }, editors: [], content: 'Current file text',
+        versions: [snapshot], currentVersionId: mockProject.versionId,
+      });
+    });
+    await act(async () => {
+      root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded={embedded} /></I18nProvider>);
+    });
+    const frame = () => container.querySelector<HTMLIFrameElement>('.om-design-iframe')!;
+    expect(frame().srcdoc).toContain(`<base href="${previewBase}"`);
+    expect(frame().srcdoc).toContain('<body>Current</body>');
+    expect(frame().hasAttribute('src')).toBe(false);
+    expect(frame().sandbox.contains('allow-same-origin')).toBe(false);
+    if (embedded) await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Toggle panel"]')!.click());
+    const click = async (selector: string, label: string) => {
+      const button = Array.from(container.querySelectorAll<HTMLButtonElement>(selector)).find(item => item.textContent === label)!;
+      await act(async () => button.click());
+    };
+    await click('[role="tablist"] button', 'Versions');
+    await click('.om-design-item-card button', 'Preview');
+    expect(fetcher).toHaveBeenCalledWith(expect.stringContaining(previewBase + 'slides/cover.html?version=v-0&r=0&omBridge=bridge-'),
+      expect.objectContaining({ credentials: 'omit', referrerPolicy: 'no-referrer' }));
+    expect(frame().srcdoc).toContain(`<base href="${previewBase}slides/"`);
+    expect(frame().srcdoc).toContain('<body>Snapshot</body>');
+    expect(frame().hasAttribute('src')).toBe(false);
+    expect(frame().sandbox.contains('allow-same-origin')).toBe(false);
+  });
+
+  it.each([false, true])('uses the signed cloud preview and bridge without inheriting CSP (embedded=%s)', async embedded => {
+    vi.stubEnv('DEV', false);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     vi.setSystemTime(Date.UTC(2026, 11, 9, 10, 0, 0));
     try {
@@ -606,7 +689,7 @@ describe('DesignProjectEditor', () => {
       const base = (tok: string) => `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${tok}/`;
       let project = { ...mockProject, previewBase: base(token('t1')) };
       const firstBase = project.previewBase;
-      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ editors: [] }));
       vi.spyOn(designClient, 'getProject').mockImplementation(async () => ({ project }));
       vi.spyOn(designClient, 'getState').mockImplementation(async () => ({
         revision: project.revision, versionId: project.versionId, openComments: project.openComments, updatedAt: project.updatedAt,
@@ -618,10 +701,12 @@ describe('DesignProjectEditor', () => {
       const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 
       await act(async () => {
-        root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded /></I18nProvider>);
+        root.render(<I18nProvider><DesignProjectEditor projectId={projectId} onBack={() => {}} embedded={embedded} /></I18nProvider>);
       });
       await advance(0);
       expect(frame()?.getAttribute('src')).toContain(`${firstBase}index.html?r=0`);
+      expect(frame()?.hasAttribute('srcdoc')).toBe(false);
+      expect(new URL(frame()!.getAttribute('src')!).searchParams.get('omBridge')).toMatch(/^bridge-/);
       expect(frame()?.getAttribute('sandbox')).not.toContain('allow-same-origin');
 
       // Reloads that only rotate the token keep the open page where it is: a new comment after two minutes, the
@@ -730,6 +815,7 @@ describe('DesignProjectEditor', () => {
   });
 
   it('keeps a cloud preview token out of design attachments sent to the conversation', async () => {
+    vi.stubEnv('DEV', false);
     const previewBase = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/om_dpt_payload.sig/`;
     const project = { ...mockProject, previewBase };
     const plainPath = designRoutes.raw(projectId, 'index.html');
@@ -791,6 +877,7 @@ describe('DesignProjectEditor', () => {
   });
 
   it('shows a cloud comment on the live page, and offers only the exports the cloud makes', async () => {
+    vi.stubEnv('DEV', false);
     const base = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/t1/`;
     const project = { ...mockProject, previewBase: base };
     const scrolled = {

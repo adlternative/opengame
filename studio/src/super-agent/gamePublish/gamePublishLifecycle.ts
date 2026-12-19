@@ -1,3 +1,5 @@
+import { onGameApiDispose } from '../../gameHostBoundary/api';
+
 export interface GamePublishLifecycleBridge {
   close(artifactId: string): void;
   unbindChat(chatId: string): void;
@@ -22,4 +24,35 @@ export function unbindGamePublishChatIfActive(chatId: string): void {
 
 export function bindGamePublishChatIfUnbound(artifactId: string, chatId: string): void {
   bridge?.bindChatIfUnbound(artifactId, chatId);
+}
+
+/** Detach local observers without requesting cancellation of remote work. */
+export function createPublishLifetime(sessions: Pick<Map<string, unknown>, 'clear'>, runs: Map<string, number>, emit: () => void) {
+  const autoFixCleanups = new Map<string, (detachOnly?: boolean) => void>();
+  const wechatPolls = new Map<string, ReturnType<typeof setInterval>>();
+  let generation = 0;
+  let registered = false;
+
+  function stopWechatPoll(artifactId: string) {
+    const timer = wechatPolls.get(artifactId);
+    if (timer) clearInterval(timer);
+    wechatPolls.delete(artifactId);
+  }
+
+  function activate() {
+    if (registered) return;
+    registered = true;
+    onGameApiDispose(() => {
+      registered = false;
+      generation++;
+      runs.clear();
+      for (const detach of autoFixCleanups.values()) detach(true);
+      autoFixCleanups.clear();
+      for (const key of wechatPolls.keys()) stopWechatPoll(key);
+      sessions.clear();
+      emit();
+    });
+  }
+
+  return { activate, autoFixCleanups, wechatPolls, stopWechatPoll, get generation() { return generation; } };
 }

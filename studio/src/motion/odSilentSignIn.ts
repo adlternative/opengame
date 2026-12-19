@@ -1,3 +1,4 @@
+import { motionLaneEnabled } from '../utils/motionLane';
 import { useSyncExternalStore } from 'react';
 import { isDesktopApp } from '../utils/platformHost';
 import { isCloudWebMode, isEntitlementModalOpen } from './entitlementModalBus';
@@ -66,7 +67,8 @@ function isEligibleEnvironment(): boolean {
 /** True after the user signed out of Studio and has not signed in again. */
 export function isOdSilentSignInOptedOut(): boolean {
   if (typeof window === 'undefined') return false;
-  return readStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY) === '1';
+  const flag = readStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY);
+  return flag === '1' || (motionLaneEnabled() && (flag === undefined || readStorage(LOGOUT_PENDING) !== null));
 }
 
 export function silentSignInFrameUrl(): string {
@@ -133,12 +135,44 @@ export function markOdSilentSignInResolved(): void {
 }
 
 /** A signed-in summary re-enables the sync for the next time this browser is signed out of Studio. */
-export function resetOdSilentSignInAfterSignIn(): void {
+export function resetOdSilentSignInAfterSignIn(pending?: ReturnType<typeof pendingGameLogout>, userId?: string): void {
   if (typeof window === 'undefined') return;
+  if (pending?.userId && userId && pending.userId !== userId) finishLaneLogout(pending.raw);
+  if (motionLaneEnabled() && readStorage(LOGOUT_PENDING) !== null) return;
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, null);
 }
 
-/** Called ONLY after `/auth/logout` succeeds: signing out of Studio must not sign the user back in. */
+const LOGOUT_PENDING = 'ogsd.logoutPending.v1';
+
+/** A failed or superseded logout must not re-enable automatic sign-in. */
+export function beginLaneLogout(userId?: string): string | null {
+  if (!motionLaneEnabled()) return null;
+  const pending = JSON.stringify({ revision: crypto.randomUUID(), startedAt: Date.now(), from: 'game', userId });
+  optOutOfOdSilentSignIn();
+  writeStorage(LOGOUT_PENDING, pending);
+  return pending;
+}
+
+// Snapshot before the account request. Its result must not settle a later logout or a Motion logout.
+export function pendingGameLogout(): { raw: string; userId?: string } | null {
+  if (!motionLaneEnabled()) return null;
+  const raw = readStorage(LOGOUT_PENDING);
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw);
+    if (value?.from !== 'game' || typeof value.revision !== 'string') return null;
+    return { raw, userId: typeof value.userId === 'string' ? value.userId : undefined };
+  } catch {
+    // fail-open: Leave malformed markers in storage to keep automatic sign-in disabled.
+    return null;
+  }
+}
+
+export function finishLaneLogout(pending: string | null): void {
+  if (pending && readStorage(LOGOUT_PENDING) === pending) writeStorage(LOGOUT_PENDING, null);
+}
+
+/** Sign-out must not immediately sign the user back in. */
 export function optOutOfOdSilentSignIn(): void {
   if (typeof window === 'undefined') return;
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, '1');

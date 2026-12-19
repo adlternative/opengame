@@ -379,7 +379,7 @@
 }
 
 .om-nb3-subtab[data-active="true"] {
-  background: var(--motion-hover);
+  background: light-dark(var(--motion-hover), var(--motion-chrome-active));
   color: var(--motion-strong);
   font-weight: 600;
 }

@@ -24,6 +24,8 @@ services:
       DO_NOT_TRACK: ${DO_NOT_TRACK:-}
       APP_COMMUNITY_FEED_URL: ${APP_COMMUNITY_FEED_URL:-}
       APP_FEEDS_OFFLINE: ${APP_FEEDS_OFFLINE:-}
+      # Optional: raises the header star relay's GitHub rate limit (any read-only token works).
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
     ports:
       # Put a TLS-terminating reverse proxy (Caddy, Nginx, Traefik, Cloudflare Tunnel) in front
       # when exposing over the public internet; keep loopback bind by default.

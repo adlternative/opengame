@@ -426,7 +426,7 @@ test('cloud Streamable HTTP guidance describes cloud media import and deferred o
     'prepare_upload',
     'upload_ticket',
     'library_asset',
-    'OpenDesign Model Gateway',
+    'OpenDesign Cloud models',
     'openmotion_media_use',
     'openmotion_assets_use generate',
     'FEATURE_DEFERRED_P2',

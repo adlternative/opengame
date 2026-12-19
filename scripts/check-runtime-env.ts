@@ -120,6 +120,16 @@ export const RETIRED_NAMES: Readonly<Record<string, string>> = {
 /** Historical records that describe the old names on purpose. */
 const RETIRED_NAME_EXEMPT = new Set(['docs/product/changes.md', 'docs/templates/legacy-npm-install.md', 'scripts/check-runtime-env.ts']);
 
+/**
+ * Retired names a file may still name on purpose. Local installations keep reading the legacy data
+ * directory (see `adoptLegacyDataDir`), and the shipped MCP configuration forwards it from the host.
+ */
+const RETIRED_NAME_ALLOWED: Readonly<Record<string, readonly string[]>> = {
+  'shared/runtime-env.ts': ['MOTION_DATA_DIR'],
+  '.mcp.json': ['MOTION_DATA_DIR'],
+  'tests/legacy-data-dir.test.ts': ['MOTION_DATA_DIR'],
+};
+
 const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', '.git']);
 const TEST_DIRECTORY = /(?:^|\/)(?:tests?|fixtures)\//;
 const DOCS = /^docs\/|\.md$/;
@@ -196,6 +206,7 @@ export async function findRuntimeEnvViolations(directory = root): Promise<Runtim
     if (!RETIRED_NAME_EXEMPT.has(file)) {
       lines.forEach((line, index) => {
         for (const match of runtimeNamesInLine(file, line).matchAll(retiredPattern)) {
+          if (RETIRED_NAME_ALLOWED[file]?.includes(match[1])) continue;
           violations.push({ file, line: index + 1, name: match[1], retired: true });
         }
       });

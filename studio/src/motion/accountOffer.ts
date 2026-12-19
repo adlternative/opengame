@@ -1,3 +1,4 @@
+import { appendStudioReturnPage } from './billingReturn';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { attributedEntryId, buildPlacementId, currentProductId } from '../../../shared/product-identity';
 import { isDesktopApp } from '../utils/platformHost';
@@ -30,6 +31,12 @@ export const ACCOUNT_OFFER: AccountOffer | null = {
 
 export const DEFAULT_CONSOLE_URL = 'https://open-design.ai';
 
+function subscriptionHandoff(baseOrigin: string): URL {
+  const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+  appendStudioReturnPage(handoff.searchParams);
+  return handoff;
+}
+
 export function buildSubscriptionUrl(
   consoleUrl?: string | null,
   entrySource = 'openmotion_manage_subscription',
@@ -61,7 +68,7 @@ export function buildSubscriptionUrl(
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
         : DEFAULT_CONSOLE_URL;
-    const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+    const handoff = subscriptionHandoff(baseOrigin);
     if (options.targetPath) {
       handoff.searchParams.set('targetPath', options.targetPath);
     }
@@ -128,10 +135,10 @@ export function buildModelSubscriptionUrl(consoleUrl: string | undefined, cloudW
 export function buildCloudSubscriptionUrl(
   attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId'>,
   account: HostedSubscriptionAccount | null = hostedSubscriptionAccount,
-  options?: { requireAuth?: boolean; persistAuthContext?: boolean },
+  options?: { requireAuth?: boolean; persistAuthContext?: boolean; billing?: 'plan' | 'recharge' },
 ): string {
   const params = new URLSearchParams({
-    billing: 'plan',
+    billing: options?.billing ?? 'plan',
     od_origin: currentProductId(),
     od_entry_source: attribution.hookId,
     od_entry_id: attributedEntryId(attribution.entryId),
@@ -159,7 +166,7 @@ export function buildCloudSubscriptionUrl(
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
         : DEFAULT_CONSOLE_URL;
-    const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+    const handoff = subscriptionHandoff(baseOrigin);
     handoff.searchParams.set('targetPath', '/dashboard');
     const freshSignIn = account?.state !== 'signed-in' && isOdSilentSignInOptedOut();
     if (options?.requireAuth || account?.state === 'signed-in' || freshSignIn) {
@@ -177,7 +184,7 @@ export function buildCloudSubscriptionUrl(
     // A guest who explicitly signed out must authenticate before the subscription handoff.
     if (freshSignIn) {
       handoff.searchParams.set('prompt', 'login');
-      return new URL(buildLoginUrl(handoff.pathname + handoff.search), baseOrigin).href;
+      return new URL(buildLoginUrl(handoff.pathname + handoff.search, attribution), baseOrigin).href;
     }
     return handoff.href;
   }

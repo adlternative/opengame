@@ -35,6 +35,107 @@ export const DEFAULT_FILMSTRIP_FRAME_WIDTH = 160;
 export const DEFAULT_FILMSTRIP_FRAME_COUNT = MAX_FILMSTRIP_FRAMES;
 export const DEFAULT_FILMSTRIP_JPEG_QUALITY = 78;
 
+const FILMSTRIP_HEADLESS_BASE_ARGS = [
+  '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+  '--disable-background-networking',
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+  '--disable-dev-shm-usage',
+  '--use-gl=angle',
+  '--use-angle=swiftshader',
+  '--enable-webgl',
+  '--ignore-gpu-blocklist',
+] as const;
+
+const FILMSTRIP_DATA_RESOURCE_TYPES = new Set(['image', 'media', 'font']);
+const FILMSTRIP_BLOB_RESOURCE_TYPES = new Set(['image', 'media']);
+const pageIsolationState = new WeakMap<Page, { allowedOrigin: string }>();
+
+async function verifyLinuxFilmstripSandbox(browser: Browser): Promise<void> {
+  try {
+    const page = await browser.newPage();
+    await page.goto('chrome://sandbox/', { waitUntil: 'domcontentloaded', timeout: 5000 });
+    const status = await page.waitForFunction(() => {
+      const rows = new Map(
+        Array.from(document.querySelectorAll('tr'), (row) => [
+          row.cells[0]?.textContent?.trim(),
+          row.cells[1]?.textContent?.trim(),
+        ] as const),
+      );
+      const required = ['PID namespaces', 'Network namespaces', 'Seccomp-BPF sandbox'];
+      if (!required.every((name) => rows.has(name))) return null;
+      return { active: required.every((name) => rows.get(name) === 'Yes') };
+    }, { timeout: 5000 });
+    const value = await status.jsonValue();
+    if (!value?.active) throw new Error('Chromium reported an inactive sandbox layer.');
+    await page.close();
+  } catch (cause) {
+    // fail-open: best-effort browser close before surfacing sandbox verification failure.
+    await browser.close().catch(() => {});
+    throw new Error('Could not verify active Chromium PID and network namespaces and Seccomp-BPF sandboxing.', { cause });
+  }
+}
+
+export function buildFilmstripBrowserLaunchArgs(allowedOrigin?: string): string[] {
+  const args: string[] = [...FILMSTRIP_HEADLESS_BASE_ARGS];
+  if (allowedOrigin) {
+    const allowed = new URL(allowedOrigin);
+    // Route every non-preview host/port (including other loopback ports and preconnect) into the rejecting local proxy.
+    args.push(
+      `--proxy-server=http://${allowed.host}`,
+      `--proxy-bypass-list=<-loopback>;${allowed.host}`,
+    );
+  }
+  return args;
+}
+
+export function isAllowedFilmstripRequest(input: {
+  readonly url: string;
+  readonly allowedOrigin: string;
+  readonly resourceType: string;
+}): boolean {
+  const { url, allowedOrigin, resourceType } = input;
+  if (url === 'about:blank') return true;
+  if (url.startsWith('data:')) {
+    return FILMSTRIP_DATA_RESOURCE_TYPES.has(resourceType);
+  }
+  if (url.startsWith('blob:')) {
+    return FILMSTRIP_BLOB_RESOURCE_TYPES.has(resourceType)
+      && (url.startsWith('blob:null/') || url.startsWith(`blob:${allowedOrigin}/`));
+  }
+  if (!URL.canParse(url)) return false;
+  const parsed = new URL(url);
+  return parsed.protocol === 'http:' && parsed.origin === allowedOrigin;
+}
+
+export async function configureFilmstripPageIsolation(page: Page, allowedOrigin: string): Promise<void> {
+  const existing = pageIsolationState.get(page);
+  if (existing) {
+    existing.allowedOrigin = allowedOrigin;
+    return;
+  }
+  const state = { allowedOrigin };
+  pageIsolationState.set(page, state);
+  if (typeof page.setBypassServiceWorker === 'function') {
+    await page.setBypassServiceWorker(true);
+  }
+  if (typeof page.setRequestInterception === 'function' && typeof page.on === 'function') {
+    await page.setRequestInterception(true);
+    page.on('request', (request) => {
+      if (typeof request.isInterceptResolutionHandled === 'function' && request.isInterceptResolutionHandled()) {
+        return;
+      }
+      const allowed = isAllowedFilmstripRequest({
+        url: request.url(),
+        allowedOrigin: state.allowedOrigin,
+        resourceType: request.resourceType(),
+      });
+      const action = allowed ? request.continue() : request.abort('blockedbyclient');
+      // fail-open: Puppeteer rejects continue/abort when navigation cancels or supersedes an in-flight request.
+      void action.catch(() => {});
+    });
+  }
+}
+
 export interface CapturedFilmstripSprite {
   readonly jpeg: Buffer;
   readonly version: 1;
@@ -122,6 +223,11 @@ export async function startVirtualTemplatePreviewServer(
 
   const server = http.createServer(async (req, res) => {
     try {
+      if (req.method === 'CONNECT' || /^[a-z][a-z0-9+.-]*:\/\//i.test(req.url || '')) {
+        res.writeHead(403, { 'Cache-Control': 'no-store', Connection: 'close' });
+        res.end('Blocked');
+        return;
+      }
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       if (url.pathname === '/api/runtime.js') {
         res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
@@ -213,6 +319,11 @@ export async function startVirtualTemplatePreviewServer(
     }
   });
 
+  server.on('connect', (_req, socket) => {
+    socket.on('error', () => undefined);
+    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+  });
+
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   return {
@@ -251,6 +362,7 @@ export async function captureCompositionFilmstripSprite(
           .map((s) => encodeURIComponent(s))
           .join('/')}`;
 
+  await configureFilmstripPageIsolation(page, origin);
   await page.setViewport({ width: 1920, height: 1080, deviceScaleFactor: 1 });
   await page.goto(targetUrl, { waitUntil: 'networkidle0', timeout: navigationTimeoutMs });
 
@@ -374,8 +486,14 @@ export interface LaunchFilmstripBrowserOptions {
   readonly executablePath?: string;
   readonly sourceEnv?: NodeJS.ProcessEnv;
   readonly tmpBaseDir?: string;
+  /** Restrict Chromium egress to this local preview origin via rejecting local proxy. */
+  readonly allowedOrigin?: string;
+  /** Platform override for deterministic sandbox verification tests. */
+  readonly platform?: NodeJS.Platform;
   /** Test seam for deterministic launcher / isolation verification. */
   readonly launchFn?: typeof puppeteer.launch;
+  /** Test seam for deterministic Linux sandbox verification. */
+  readonly verifySandbox?: (browser: Browser) => Promise<void>;
 }
 
 export type CompositionCaptureOutcome =
@@ -420,22 +538,21 @@ export async function launchFilmstripBrowser(
     });
     assertRenderSubprocessEnvClean(renderEnv);
 
+    const platform = options?.platform ?? process.platform;
     const launchFn = options?.launchFn ?? puppeteer.launch.bind(puppeteer);
     const browser = await launchFn({
       executablePath,
       headless: true,
+      pipe: true,
       env: renderEnv,
       userDataDir: ephemeralProfileDir,
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--use-gl=angle',
-        '--use-angle=swiftshader',
-        '--enable-webgl',
-        '--ignore-gpu-blocklist',
-      ],
+      args: buildFilmstripBrowserLaunchArgs(options?.allowedOrigin),
     });
+    const shouldVerifySandbox = Boolean(options?.verifySandbox) || (platform === 'linux' && !options?.launchFn);
+    if (shouldVerifySandbox) {
+      const verify = options?.verifySandbox ?? verifyLinuxFilmstripSandbox;
+      await verify(browser);
+    }
 
     let closed = false;
     return {
@@ -500,6 +617,7 @@ export async function bakeVirtualCompositionsWithChromium(input: {
       executablePath: input.executablePath,
       sourceEnv: input.sourceEnv,
       tmpBaseDir: input.tmpBaseDir,
+      allowedOrigin: preview.origin,
       launchFn: input.launchFn,
     });
     const page = await browserSession.browser.newPage();

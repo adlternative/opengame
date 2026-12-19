@@ -86,7 +86,6 @@ export const CaptionOverlay = memo(function CaptionOverlay({ iframeRef }: Captio
   >(null);
 
   // The observer and message filter bind to the live iframe element, which a promoted reload replaces.
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     if (!isEditMode) return;
 

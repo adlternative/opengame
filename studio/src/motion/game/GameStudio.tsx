@@ -2,7 +2,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, preconnect } from 'react-dom';
 import { gameGenres, gameSettings, gameStyles, isReadyBuiltInTemplate, type GameCard, type GameCreated, type GameGenre, type GameSetting, type GameStyle } from '../../../../shared/game-contract';
 import { galleryGenreId, galleryGenres } from '../../../../shared/game-gallery';
 import { gameTag, gameTagLabel } from '../../../../shared/game-tags';
@@ -16,6 +16,7 @@ import { WebPublishPopover } from '../../components/WebPublishPopover';
 import { gameSharePlayCounts, normalizeWebPublishStats } from '../../components/webPublishStats';
 import { useToast } from '../../hooks/useToast';
 import { useI18n } from '../../i18n/I18n';
+import { trailerStepLabel } from './trailerStepLabel';
 import { useVisibilityPolling } from '../../hooks/useVisibilityPolling';
 import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../../utils/cloudRuntime';
@@ -52,7 +53,8 @@ import { MotionIcon } from '../icons';
 import { isDeferredP2Error } from '../p2Deferred';
 import { projectHref } from '../workspaceRouting';
 import { Tooltip } from '../../components/ui/Tooltip';
-import { isExternalEmbedRemixBlocked, useExternalPlayableGames } from './externalPlayableGames';
+import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
+import { isExternalEmbedRemixBlocked, useExternalPlayableGames, warmExternalGameOrigins } from './externalPlayableGames';
 import { GameMasonry, interleavePortrait } from './GameMasonry';
 import { GameFeedStage, type GameReactionOrder } from './GameFeedStage';
 import {
@@ -1181,7 +1183,7 @@ export function GameStudio({
         onEditInSuperAgent={chrome?.openInSuperAgent ? (() => { reportGameClick('game_detail', 'edit_in_agent', opened); editInSuperAgent(opened); }) : undefined}
         feedPreviousGame={gameFeed.previousGame}
         feedCanGoPrevious={gameFeed.canGoPrevious}
-        feedTotalCount={gameFeed.totalPoolCount}
+        libraryCount={publishedAll.length}
         feedDirection={gameFeed.transitionDirection}
         feedCycled={gameFeed.cycledNotice}
         onFeedNext={async () => {
@@ -1225,8 +1227,6 @@ export function trailerProjectHref(projectId: string, currentSearch = ''): strin
 // One-click trailers are hidden this release; the service and MCP tool stay available.
 const trailersEnabled = false;
 
-const trailerSteps: Record<'recording' | 'composing' | 'rendering' | 'ready' | 'failed', string> = {
-  recording: 'Recording gameplay…', composing: 'Cutting the trailer…', rendering: 'Rendering video…', ready: 'Watch the trailer', failed: 'Make a trailer' };
 
 // A draft waits for the user's Agent until the Agent itself sets building (openmotion_game_set_status).
 // Game Studio opens a draft on its Agent handoff rather than playing it, so no remix source is passed here.
@@ -1307,7 +1307,7 @@ function GameProject({
   onEditInSuperAgent,
   feedPreviousGame,
   feedCanGoPrevious,
-  feedTotalCount,
+  libraryCount,
   feedDirection,
   feedCycled,
   onFeedNext,
@@ -1343,7 +1343,7 @@ function GameProject({
   onEditInSuperAgent?: () => void;
   feedPreviousGame?: GameCard | null;
   feedCanGoPrevious?: boolean;
-  feedTotalCount?: number;
+  libraryCount?: number;
   feedDirection?: FeedTransitionDirection;
   feedCycled?: boolean;
   onFeedNext?: () => void;
@@ -1467,12 +1467,26 @@ function GameProject({
   // Trailer: record gameplay headlessly, compose an OpenMotion video and render it (runs in the local service).
   const trailer = game.trailer;
   const trailerBusy = trailer && ['recording', 'composing', 'rendering'].includes(trailer.status);
+  const trailerStep = trailer ? trailerStepLabel(trailer) : null;
   const trailerReady = trailersEnabled && trailer?.status === 'ready' && Boolean(trailer.videoUrl);
   const canTrailer = trailersEnabled && playable && !game.external && !offline;
   const trailerFailureGate = trailer?.status === 'failed'
     ? detectGameMonetizationGate({ message: trailer.error }, 'video')
     : null;
   const status = statusLabel(game);
+  useEffect(() => {
+    if (!playable) return;
+    if (game.external?.embeddable) {
+      warmExternalGameOrigins(game.external.url, { includeGameSubdomain: true });
+      return;
+    }
+    if (!game.external) {
+      const previewOrigin = isolatedPreviewOrigin();
+      if (previewOrigin && /^https?:\/\//i.test(previewOrigin)) {
+        preconnect(previewOrigin);
+      }
+    }
+  }, [game.external, playable]);
   useEffect(() => {
     if (!playable) { setUrl(null); return; }
     let revoked: string | null = null, cancelled = false;
@@ -1760,7 +1774,7 @@ function GameProject({
         {!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) && <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RemixIcon name="add-line" size={16} />{t('Remix', undefined, 'game')}</Button>}
         <a className="om-button h-auto" href={game.external.postUrl} target="_blank" rel="noopener noreferrer"><RemixIcon name="external-link-line" size={15} />{t('Made by {author} · {model}', { author: game.external.author, model: game.external.model })}</a></footer>}
       {canTrailer && <div className="om-game-trailer">
-        {trailerBusy ? <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" disabled><RemixIcon name="loader-4-line" size={16} />{t(trailerSteps[trailer!.status])}{typeof trailer!.progress === 'number' ? ` · ${Math.round(trailer!.progress * 100)}%` : ''}</Button>
+        {trailerBusy ? <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" disabled><RemixIcon name="loader-4-line" size={16} />{trailerStep && t(trailerStep.message, trailerStep.values)}{typeof trailer!.progress === 'number' ? ` · ${Math.round(trailer!.progress * 100)}%` : ''}</Button>
           : trailerReady ? <>
             <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" onClick={() => setView('trailer')}><RemixIcon name="film-line" size={16} />{t('Trailer')}</Button>
             <span className="om-game-actions">
@@ -1897,7 +1911,7 @@ function GameProject({
                 game={game}
                 previousGame={feedPreviousGame}
                 canGoPrevious={Boolean(feedCanGoPrevious)}
-                totalPoolCount={Math.max(1, feedTotalCount ?? 1)}
+                libraryCount={libraryCount}
                 transitionDirection={feedDirection ?? null}
                 cycledNotice={feedCycled}
                 iframeRef={frame}

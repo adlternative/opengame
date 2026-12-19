@@ -3,6 +3,7 @@
 // picture is charged to the player's own account by the service. One shared style sentence keeps the set
 // consistent, and when the model takes references the first picture (the scene) steers the others.
 import { assetMediaUrl, type AssetReference } from '../../../../shared/asset-library';
+import { gameFetch } from '../../gameHostBoundary/api';
 import { drawingParameters, drawPicture, recoverPicture, resumePicture, heroPictureFrom, HeroDrawError, subjectNouns, takesReference, viewLines, type HeroDrawModel } from './heroDrawing';
 import { isCutOut } from '../../../../shared/game-contract';
 export { isCutOut, partFit } from '../../../../shared/game-contract';
@@ -154,7 +155,7 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
   };
   const readBack = async (ref: AssetReference) => {
     try {
-      const response = await fetch(assetMediaUrl(ref.assetId, ref.versionId));
+      const response = await gameFetch(assetMediaUrl(ref.assetId, ref.versionId));
       if (!response.ok) throw new Error(String(response.status));
       return { blob: await response.blob(), saved: ref };
     } catch (error) {

@@ -29,11 +29,11 @@ it.each(preparationErrors)('localizes the recovery advice for %s across all Stud
 });
 
 const cloudAccountAndGatewayMessages = [
-  'OpenDesign Model Gateway',
-  'Model gateway',
+  'OpenDesign Cloud Models',
+  'Model settings',
   'Default models',
   'Local Dev Mode',
-  'Local Mock Model Gateway',
+  'Local Mock Models',
   'Personal access tokens',
   'Workspaces',
   'Switch workspace',

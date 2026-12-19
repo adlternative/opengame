@@ -4,6 +4,7 @@ import { buildBrowserTrackingRuntimeConfig } from '../../../../shared/tracking-r
 import {
   clearGamePreviewOriginCache,
   gameApi,
+  gameRemixIntent,
   getCachedGameFrameUrl,
   invalidateGamePreviewOriginCache,
   isIsolatedGameFrame,
@@ -261,5 +262,76 @@ describe('gameCatalog cloud isolated preview origin & revision cache', () => {
     );
     expect(cachedFeed).toContain('om_gpt_fresh_3.sig');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('resolves templatePublicationId from the cloud card before remixing an unpinned template and pins it across retries', async () => {
+    setCachedCloudDisklessMode(true);
+    const pubId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
+    const calls: { url: string; method: string; body?: Record<string, unknown> }[] = [];
+    let remixAttempt = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+      calls.push({ url, method, body });
+      if (method === 'GET' && url.endsWith('/cloud-api/games/apex-drift-3d/card')) {
+        return Response.json({ id: 'apex-drift-3d', source: 'template', templatePublicationId: pubId });
+      }
+      if (method === 'POST' && url.endsWith('/cloud-api/games/apex-drift-3d/remix')) {
+        remixAttempt += 1;
+        if (remixAttempt === 1) {
+          return Response.json({ error: 'Temporary failure' }, { status: 503 });
+        }
+        return Response.json({ game: { id: 'copy-1', source: 'mine' }, agentInstruction: 'Edit copy-1' });
+      }
+      return Response.json({}, { status: 404 });
+    }));
+
+    const intent = gameRemixIntent({ id: 'apex-drift-3d', source: 'template' });
+    await expect(intent.copy({ genre: 'racing' })).rejects.toThrow('Temporary failure');
+    const created = await intent.copy({ genre: 'racing' });
+
+    expect(created.game.id).toBe('copy-1');
+    expect(calls.filter(call => call.method === 'GET')).toHaveLength(1);
+    const remixCalls = calls.filter(call => call.method === 'POST');
+    expect(remixCalls).toHaveLength(2);
+    expect(remixCalls[0].body).toMatchObject({ genre: 'racing', templatePublicationId: pubId });
+    expect(typeof remixCalls[0].body?.requestId).toBe('string');
+    expect(remixCalls[1].body).toEqual(remixCalls[0].body);
+  });
+
+  it('keeps the unpinned remix path when a successful cloud lookup has no publication', async () => {
+    setCachedCloudDisklessMode(true);
+    const card = { id: 'unpublished', source: 'template' } as const;
+    const options = { requestId: 'og-first:unpublished' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(card))
+      .mockResolvedValueOnce(Response.json({ game: { id: 'copy' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await gameRemixIntent(card).copy(options);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toBe('/cloud-api/games/unpublished/card');
+    expect(fetchMock.mock.calls[1][0]).toBe('/cloud-api/games/unpublished/remix');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(options);
+  });
+
+  it('skips cloud card resolution for already-pinned templates, owned games, and local mode', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(`${init?.method ?? 'GET'} ${String(input)}`);
+      return Response.json({ game: { id: 'copy-2', source: 'mine' }, agentInstruction: 'Edit copy-2' });
+    }));
+
+    setCachedCloudDisklessMode(true);
+    await gameRemixIntent({ id: 'apex-drift-3d', source: 'template', templatePublicationId: '11111111-1111-4111-8111-111111111111' }).copy();
+    await gameRemixIntent({ id: 'my-game-1', source: 'mine' }).copy();
+
+    setCachedCloudDisklessMode(false);
+    await gameRemixIntent({ id: 'apex-drift-3d', source: 'template' }).copy();
+
+    expect(calls.some(entry => entry.includes('/card'))).toBe(false);
+    expect(calls.filter(entry => entry.includes('/remix'))).toHaveLength(3);
   });
 });

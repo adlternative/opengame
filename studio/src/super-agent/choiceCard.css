@@ -161,7 +161,7 @@
 }
 
 .om-sa-choice-option[data-selected="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 7%, var(--motion-panel));
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 7%, var(--motion-panel)), var(--motion-chrome-active));
   box-shadow: inset 0 0 0 1.25px color-mix(in srgb, var(--motion-strong) 42%, transparent);
   color: var(--motion-strong);
 }
@@ -299,7 +299,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .om-sa-choice-btn-reset:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+    background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
     color: var(--motion-strong);
   }
 }

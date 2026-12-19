@@ -51,15 +51,17 @@ it('renders Year-End annual-first upgrade card with clear price discount badge, 
 
   const card = container.querySelector('section[data-campaign="year-end"][data-strategy="non-annual-free"]');
   expect(card).toBeTruthy();
-  expect(card?.textContent).toContain('升级年付 · 低至 4 折');
-  expect(card?.textContent).toContain('低至 4 折');
+  expect(card?.querySelector('h3')?.textContent).toBe('升级会员');
+  expect(card?.textContent?.match(/低至 4 折/g)).toHaveLength(1);
   expect(card?.querySelectorAll('li').length).toBe(3);
 
   const link = card?.querySelector('a') as HTMLAnchorElement | null;
   expect(link).toBeTruthy();
-  expect(link?.textContent).toContain('开通年付享 4 折');
+  expect(link?.textContent).toBe('立即开通会员');
+  expect(link?.querySelector('svg')).toBeNull();
   const url = new URL(link!.href);
   expect(url.searchParams.get('od_entry_source')).toBe('header_pricing');
+  expect(url.searchParams.get('od_placement_id')).toBe('gui__studio__sidebar__all');
   expect(url.searchParams.get('od_campaign_id')).toBe('year_end_2026');
 
   await act(async () => {
@@ -85,56 +87,62 @@ it('renders standard annual pricing card outside the campaign window', async () 
 
   const card = container.querySelector('section[data-campaign="standard"]');
   expect(card).toBeTruthy();
-  expect(card?.textContent).toContain('升级年付套餐');
+  expect(card?.querySelector('h3')?.textContent).toBe('升级会员');
   expect(card?.textContent).toContain('$7/月起');
 
   const link = card?.querySelector('a') as HTMLAnchorElement | null;
-  expect(link?.textContent).toContain('查看年付套餐');
+  expect(link?.textContent).toBe('查看会员方案');
+  expect(link?.querySelector('svg')).toBeNull();
   const url = new URL(link!.href);
   expect(url.searchParams.has('od_campaign_id')).toBe(false);
 });
 
 it('promotes annual plans for non-annual subscribers and upgrades annual lower tiers to higher annual tiers while hiding annual Ultra', async () => {
-  // Non-annual Free -> Go Annual
+  // Non-annual Free -> membership upgrade
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'free' })));
   await render(<SidebarUpgradeCard key="free" trackingPage="explore" />);
   expect(container.querySelector('section')?.getAttribute('data-strategy')).toBe('non-annual-free');
-  expect(container.textContent).toContain('升级年付 · 低至 4 折');
+  expect(container.querySelector('h3')?.textContent).toBe('升级会员');
+  expect(container.textContent?.match(/低至 4 折/g)).toHaveLength(1);
   expect(container.textContent).toContain('Nano Banana 3 & HappyWan');
   expect(container.textContent).toContain('10 款旗舰无限用');
-  expect(container.querySelector('a')?.textContent).toContain('开通年付享 4 折');
+  expect(container.querySelector('a')?.textContent).toBe('立即开通会员');
 
   // Non-annual monthly Plus / Pro / Max / Ultra -> unified Switch to Annual
   for (const plan of ['plus', 'pro', 'max', 'ultra']) {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan, billingInterval: 'month' })));
     await render(<SidebarUpgradeCard key={`monthly-${plan}`} trackingPage="explore" />);
     expect(container.querySelector('section')?.getAttribute('data-strategy')).toBe('non-annual-paid');
-    expect(container.textContent).toContain('转年付 · 低至 4 折');
-    expect(container.querySelector('a')?.textContent).toContain('升级年付享 4 折');
+    expect(container.querySelector('h3')?.textContent).toBe('转为年付');
+    expect(container.textContent?.match(/低至 4 折/g)).toHaveLength(1);
+    expect(container.querySelector('a')?.textContent).toBe('转为年付');
   }
 
-  // Annual lower tiers -> higher Annual tier
+  // Annual lower tiers -> higher Annual tier (discount shown once in the header badge)
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'plus', billingInterval: 'year' })));
   await render(<SidebarUpgradeCard key="annual-plus" trackingPage="explore" />);
   expect(container.querySelector('section')?.getAttribute('data-strategy')).toBe('annual-low');
-  expect(container.textContent).toContain('升级年付 Pro · 6 折');
+  expect(container.querySelector('h3')?.textContent).toBe('升级年付 Pro');
+  expect(container.textContent?.match(/6 折/g)).toHaveLength(1);
   expect(container.textContent).toContain('10 款旗舰无限用');
   expect(container.textContent).toContain('解锁高速队列');
-  expect(container.querySelector('a')?.textContent).toContain('升级年付 Pro');
+  expect(container.querySelector('a')?.textContent).toBe('升级年付 Pro');
 
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'pro', billingInterval: 'year' })));
   await render(<SidebarUpgradeCard key="annual-pro" trackingPage="explore" />);
   expect(container.querySelector('section')?.getAttribute('data-strategy')).toBe('annual-pro');
-  expect(container.textContent).toContain('升级年付 Max · 5 折');
+  expect(container.querySelector('h3')?.textContent).toBe('升级年付 Max');
+  expect(container.textContent?.match(/5 折/g)).toHaveLength(1);
   expect(container.textContent).toContain('Nano Banana 3 2K & HappyWan');
-  expect(container.querySelector('a')?.textContent).toContain('升级年付 Max');
+  expect(container.querySelector('a')?.textContent).toBe('升级年付 Max');
 
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'max', billingInterval: 'year' })));
   await render(<SidebarUpgradeCard key="annual-max" trackingPage="explore" />);
   expect(container.querySelector('section')?.getAttribute('data-strategy')).toBe('annual-max');
-  expect(container.textContent).toContain('升级年付 Ultra · 4 折');
+  expect(container.querySelector('h3')?.textContent).toBe('升级年付 Ultra');
+  expect(container.textContent?.match(/4 折/g)).toHaveLength(1);
   expect(container.textContent).toContain('Nano Banana 3 4K & HappyWan');
-  expect(container.querySelector('a')?.textContent).toContain('升级年付 Ultra');
+  expect(container.querySelector('a')?.textContent).toBe('升级年付 Ultra');
 
   // Annual Ultra (and Ultra without interval) -> hidden
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'ultra', billingInterval: 'year' })));
@@ -159,8 +167,8 @@ it('collapses into a single-row bar and expands back while persisting preference
   const collapsedCard = container.querySelector('section[data-collapsed="true"]');
   expect(collapsedCard).toBeTruthy();
   expect(collapsedCard?.querySelectorAll('li').length).toBe(0);
-  expect(collapsedCard?.textContent).toContain('升级年付 · 低至 4 折');
-  expect(collapsedCard?.textContent).toContain('低至 4 折');
+  expect(collapsedCard?.textContent).toContain('升级会员');
+  expect(collapsedCard?.textContent?.match(/低至 4 折/g)).toHaveLength(1);
   expect(localStorage.getItem('openmotion.sidebar-upgrade.collapsed')).toBe('1');
 
   const compactLink = collapsedCard?.querySelector('a') as HTMLAnchorElement | null;
@@ -182,6 +190,42 @@ it('collapses into a single-row bar and expands back while persisting preference
   expect(localStorage.getItem('openmotion.sidebar-upgrade.collapsed')).toBe('0');
   // Collapsing / expanding is a layout preference: no click of its own.
   expect(clicks().map(props => props.element)).toEqual(['open_pricing']);
+});
+
+it('auto-collapses only on Create after 60 seconds and respects a manual expansion across sidebar remounts', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const card = () => container.querySelector('section')?.getAttribute('data-collapsed');
+  const create = <SidebarUpgradeCard trackingPage="home" isCreatePage />;
+
+  await render(create);
+  await advance(30_000);
+  await render(<SidebarUpgradeCard trackingPage="studio" />);
+  await advance(60_000);
+  expect(card()).toBe('false');
+
+  await render(create);
+  await advance(59_999);
+  expect(card()).toBe('false');
+  await advance(1);
+  expect(card()).toBe('true');
+  expect(localStorage.getItem('openmotion.sidebar-upgrade.collapsed')).toBeNull();
+
+  await render(<SidebarUpgradeCard trackingPage="studio" />);
+  expect(card()).toBe('false');
+  await render(create);
+  expect(card()).toBe('true');
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click();
+  });
+  expect(card()).toBe('false');
+  await advance(60_000);
+  expect(card()).toBe('false');
+
+  await render(null);
+  await render(create);
+  await advance(60_000);
+  expect(card()).toBe('false');
 });
 
 it('opens Pricing in a new tab under Cloud Web in both expanded and collapsed states', async () => {

@@ -14,7 +14,6 @@ export type StudioThemePreference = StudioTheme | "system";
 
 export interface StudioUiPreferences {
   timelineVisible?: boolean;
-  timelineLabelWidth?: number;
   playbackRate?: number;
   previewQuality?: PreviewQuality;
   audioMuted?: boolean;
@@ -96,7 +95,6 @@ function readStorage(storage: Storage | null, key: string): StudioUiPreferences 
 
     const preferences: StudioUiPreferences = {};
     if (typeof parsed.timelineLinkageEnabled === "boolean") preferences.timelineLinkageEnabled = parsed.timelineLinkageEnabled;
-    if (typeof parsed.timelineLabelWidth === "number" && Number.isFinite(parsed.timelineLabelWidth) && parsed.timelineLabelWidth >= 104 && parsed.timelineLabelWidth <= 320) preferences.timelineLabelWidth = parsed.timelineLabelWidth;
     if (typeof parsed.timelineVisible === "boolean") {
       preferences.timelineVisible = parsed.timelineVisible;
     }

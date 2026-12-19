@@ -256,6 +256,13 @@ test('ModelGateway resets the timeout budget before resumableDownload resolve fo
   const imageReads: Record<string, number> = {};
   const audioReads: Record<string, number> = {};
   let stallDownload = false;
+  // Advance the gateway deadline on provider work only. Disk and ffprobe latency
+  // on the runner must not decide whether the download received a fresh budget.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const advance = (ms: number, signal?: AbortSignal | null) => {
+    t.mock.timers.tick(ms);
+    signal?.throwIfAborted();
+  };
 
   const account = new OpenDesignAccount(store.directory, {
     pollMs: 15,
@@ -272,11 +279,8 @@ test('ModelGateway resets the timeout budget before resumableDownload resolve fo
       if (method === 'GET' && target.pathname.startsWith('/api/v1/media/images/tasks/')) {
         const taskId = target.pathname.split('/').pop()!;
         imageReads[taskId] = (imageReads[taskId] ?? 0) + 1;
-        // Read #1 (poll): consume ~520ms of the 800ms generation budget, then succeed.
-        // Read #2 (inside resumableDownload's resolve()): consume another ~360ms so cumulative
-        // runtime (~880ms) exceeds the initial 800ms budget — this only succeeds if progress('downloading')
-        // fired BEFORE resumableDownload called resolve().
-        await delay(imageReads[taskId] === 1 ? 520 : 360, undefined, { signal });
+        // Poll plus resolve exceeds 800ms unless downloading resets the deadline before resolve.
+        advance(imageReads[taskId] === 1 ? 520 : 360, signal);
         return Response.json({
           task_id: taskId,
           model: 'slow-download-image',
@@ -293,9 +297,7 @@ test('ModelGateway resets the timeout budget before resumableDownload resolve fo
       if (method === 'GET' && target.pathname.startsWith('/api/v1/media/audio/tasks/')) {
         const taskId = target.pathname.split('/').pop()!;
         audioReads[taskId] = (audioReads[taskId] ?? 0) + 1;
-        // Leave enough post-download headroom inside the 800ms audio budget for ffprobe on slow CI runners,
-        // while still pushing poll (~520ms) + resolve (~360ms) past the initial 800ms generation budget.
-        await delay(audioReads[taskId] === 1 ? 520 : 360, undefined, { signal });
+        advance(audioReads[taskId] === 1 ? 520 : 360, signal);
         return Response.json({
           task_id: taskId,
           model: 'slow-download-audio',
@@ -315,17 +317,14 @@ test('ModelGateway resets the timeout budget before resumableDownload resolve fo
       const signal = init.signal;
       if (String(url).includes('img-task-stall')) {
         // Trickle tiny chunks across >800ms so download exceeds its single download budget.
+        let offset = 0;
         const body = new ReadableStream<Uint8Array>({
-          async start(controller) {
-            try {
-              for (let i = 0; i < 12; i++) {
-                await delay(90, undefined, { signal });
-                controller.enqueue(TINY_PNG.subarray(i, i + 1));
-              }
-              controller.enqueue(TINY_PNG.subarray(12));
+          pull(controller) {
+            advance(90, signal);
+            controller.enqueue(TINY_PNG.subarray(offset, offset + 1));
+            if (++offset === 12) {
+              controller.enqueue(TINY_PNG.subarray(offset));
               controller.close();
-            } catch (error) {
-              controller.error(error);
             }
           },
         });
@@ -338,7 +337,7 @@ test('ModelGateway resets the timeout budget before resumableDownload resolve fo
           },
         });
       }
-      await delay(35, undefined, { signal });
+      advance(35, signal);
       const payload = String(url).endsWith('.wav') ? TINY_WAV : TINY_PNG;
       return new Response(payload, {
         status: 200,

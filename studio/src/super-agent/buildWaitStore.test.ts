@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 describe('buildWaitStore', () => {
-  it('scopes a hosted build notice to the signed-in workspace', () => {
+  it('purges a hosted build notice when the signed-in workspace changes', () => {
     setCachedCloudDisklessMode(true);
     try {
       setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
@@ -21,8 +21,39 @@ describe('buildWaitStore', () => {
       setPrivateSwrIdentity({ userId: 'player', workspaceId: 'second' });
       expect(readBuildWait()).toBeNull();
       setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
-      expect(readBuildWait()?.chatId).toBe(base.chatId);
+      expect(readBuildWait()).toBeNull();
+      expect(localStorage.getItem('opengame.build-wait.v1:player:first')).toBeNull();
       setPrivateSwrIdentity(null);
+      expect(readBuildWait()).toBeNull();
+    } finally {
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('does not revive an old build record before the remote sign-out storage event arrives', () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      localStorage.removeItem('om:swr:v1:private-scope');
+      writeBuildWait(base);
+      expect(localStorage.getItem('opengame.build-wait.v1:player:first')).toBeNull();
+    } finally {
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('retires the in-memory fallback when leaving an account', () => {
+    setCachedCloudDisklessMode(true);
+    try {
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
+      const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+      writeBuildWait(base);
+      expect(readBuildWait()?.chatId).toBe(base.chatId);
+      blocked.mockRestore();
+      setPrivateSwrIdentity({ userId: 'other', workspaceId: 'second' });
+      setPrivateSwrIdentity({ userId: 'player', workspaceId: 'first' });
       expect(readBuildWait()).toBeNull();
     } finally {
       setPrivateSwrIdentity(null);

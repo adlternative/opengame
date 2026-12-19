@@ -26,11 +26,11 @@ export const openDesignModels: readonly { modelId: string; label: string; modali
   { modelId: 'magi-2', label: 'Magi-2', modality: 'video', mode: 'text-to-video', placeholder: false },
   { modelId: 'doubao-seedance-2-5-flash-261115', label: 'Seedance 2.5 Flash', modality: 'video', mode: 'text-to-video' },
   { modelId: 'wan-2.7', label: 'Wan 2.7', modality: 'video', mode: 'text-to-video' },
-  { modelId: 'elevenlabs-v3', label: 'Eleven v3', modality: 'audio', mode: 'text-to-speech' },
-  { modelId: 'byteplus-tts-2', label: 'BytePlus TTS 2.0', modality: 'audio', mode: 'text-to-speech' },
+  { modelId: 'elevenlabs-v3', label: 'ElevenLabs V3', modality: 'audio', mode: 'text-to-speech' },
+  { modelId: 'byteplus-tts-2', label: 'BytePlus Seed Speech', modality: 'audio', mode: 'text-to-speech' },
   // The Cloud catalogue does not list its music model yet, so discovery would otherwise show no music.
-  { modelId: 'elevenlabs-music-v2', label: 'Eleven Music v2', modality: 'audio', mode: 'text-to-audio' },
-  { modelId: 'elevenlabs-sound-v3', label: 'ElevenLabs Sound v3', modality: 'audio', mode: 'text-to-audio' },
+  { modelId: 'elevenlabs-music-v2', label: 'ElevenLabs Music V2', modality: 'audio', mode: 'text-to-audio' },
+  { modelId: 'elevenlabs-sound-v3', label: 'ElevenLabs SFX V3', modality: 'audio', mode: 'text-to-audio' },
   { modelId: 'elevenlabs-sound-effects-v3', label: 'ElevenLabs Sound Effects v3', modality: 'audio', mode: 'text-to-audio' },
   { modelId: NB3_LITE_MODEL, label: 'Nano Banana 3 Lite', modality: 'image', mode: 'text-to-image', placeholder: false, nativeOptions: nb3LitePreview },
 ];

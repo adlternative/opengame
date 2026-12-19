@@ -17,7 +17,7 @@ const selection = { key: 'image', elementId: 'image', path: 'assets/original.png
 const initialJob = { id: 'job', projectId: 'project', model, prompt: 'forest', state: 'completed', updatedAt: 10, reference: { path: selection.path }, assets: [{ path: 'assets/result.png', mimeType: 'image/png' }] } as GenerationJob;
 function button(text: string) { return [...document.querySelectorAll('button')].find(item => item.textContent === text)!; }
 function messages() { return [...document.querySelectorAll('.hf-toast-surface')].map(item => item.textContent); }
-async function mount(options: { action?: () => Promise<void>; job?: GenerationJob; cancel?: () => Promise<Response>; zh?: boolean } = {}) {
+async function mount(options: { action?: () => Promise<void>; job?: GenerationJob; cancel?: () => Promise<Response>; zh?: boolean; account?: Record<string, unknown> } = {}) {
   vi.useFakeTimers();
   usePlayerStore.setState({ timelineProjectId: 'project' });
   const state = { jobs: [options.job ?? initialJob], projectId: 'project', failStatus: false };
@@ -26,6 +26,7 @@ async function mount(options: { action?: () => Promise<void>; job?: GenerationJo
     if (url.includes('models/capabilities')) return Response.json({ providers: [{ id: 'codex', available: true }], routes: {} });
     if (url.includes('/models?')) return Response.json({ models: [model], nextOffset: null });
     if (url.includes('project/status')) { if (state.failStatus) throw new TypeError('Failed to fetch'); return Response.json({ projectId: state.projectId }); }
+    if (url.includes('settings/account')) return Response.json(options.account ?? { state: 'signed-in', plan: 'free', billingUnavailable: false });
     if (url.endsWith('/cancel')) return options.cancel ? options.cancel() : Response.json({ job: { ...state.jobs[0], state: 'cancelled', updatedAt: 20 } });
     if (url.includes('/generations?')) return Response.json({ jobs: state.jobs });
     throw new Error(`Unexpected ${url}`);
@@ -128,6 +129,36 @@ it('shows distinct busy-queue retry status in EN and ZH while keeping cancellati
   document.body.innerHTML = '';
   await mount({ zh: true, job: busyJob });
   expect(document.querySelector('.motion-generation-results')!.textContent).toContain('服务较忙，正在自动排队重试…');
+  expect(button('取消')).toBeTruthy();
+});
+it('shows plan-concurrency queue copy and non-blocking upgrade prompt for upgradeable plans while suppressing the bar on Pro and preserving cancellation in MediaGenerator', async () => {
+  const accountModel = { ...model, id: 'account:happywan-lite', provider: 'account' } as Model;
+  const concurrencyQueuedJob = {
+    ...initialJob,
+    model: accountModel,
+    state: 'queued',
+    phase: 'queued_busy',
+    queueReason: 'concurrency_limit',
+    concurrencyLimit: 3,
+    assets: [],
+  } as GenerationJob;
+  await mount({ job: concurrencyQueuedJob, account: { state: 'signed-in', plan: 'free', billingUnavailable: false } });
+  expect(document.querySelector('.motion-generation-results')!.textContent).toContain('Queued · waiting for slot…');
+  expect(document.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).not.toBeNull();
+  expect(button('Cancel')).toBeTruthy();
+
+  act(() => root?.unmount());
+  document.body.innerHTML = '';
+  await mount({ zh: true, job: concurrencyQueuedJob, account: { state: 'signed-in', plan: 'free', billingUnavailable: false } });
+  expect(document.querySelector('.motion-generation-results')!.textContent).toContain('并发排队中，等待空闲槽位…');
+  expect(document.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).not.toBeNull();
+  expect(button('取消')).toBeTruthy();
+
+  act(() => root?.unmount());
+  document.body.innerHTML = '';
+  await mount({ zh: true, job: concurrencyQueuedJob, account: { state: 'signed-in', plan: 'pro', billingUnavailable: false } });
+  expect(document.querySelector('.motion-generation-results')!.textContent).toContain('并发排队中，等待空闲槽位…');
+  expect(document.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
   expect(button('取消')).toBeTruthy();
 });
 it('does not claim cancellation when the server still returns a running job', async () => {

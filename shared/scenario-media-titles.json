@@ -12,7 +12,8 @@
     "Talking video": "口播视频",
     "Virtual Creator Episode": "AI 博主口播内容包",
     "Voiceover & audio": "配音与音频",
-    "E-commerce Promo Kit": "电商大促全案物料"
+    "E-commerce Promo Kit": "电商大促全案物料",
+    "Product video": "商品视频"
   },
   "ja": {
     "30s sales film": "30秒販促映像",
@@ -27,7 +28,8 @@
     "Talking video": "トーキング動画",
     "Virtual Creator Episode": "バーチャルクリエイター動画パック",
     "Voiceover & audio": "ナレーションと音声",
-    "E-commerce Promo Kit": "ECセール販促キット"
+    "E-commerce Promo Kit": "ECセール販促キット",
+    "Product video": "商品動画"
   },
   "ko": {
     "30s sales film": "30초 세일즈 영상",
@@ -42,7 +44,8 @@
     "Talking video": "토킹 비디오",
     "Virtual Creator Episode": "버추얼 크리에이터 에피소드",
     "Voiceover & audio": "보이스오버 및 오디오",
-    "E-commerce Promo Kit": "이커머스 프로모션 키트"
+    "E-commerce Promo Kit": "이커머스 프로모션 키트",
+    "Product video": "상품 동영상"
   },
   "de": {
     "30s sales film": "30-Sek.-Werbefilm",
@@ -57,7 +60,8 @@
     "Talking video": "Talking-Video",
     "Virtual Creator Episode": "Virtuelle Creator-Episode",
     "Voiceover & audio": "Voiceover & Audio",
-    "E-commerce Promo Kit": "E-Commerce-Aktionskit"
+    "E-commerce Promo Kit": "E-Commerce-Aktionskit",
+    "Product video": "Produktvideo"
   },
   "fr": {
     "30s sales film": "Film de vente 30 s",
@@ -72,7 +76,8 @@
     "Talking video": "Vidéo parlée",
     "Virtual Creator Episode": "Épisode de créateur virtuel",
     "Voiceover & audio": "Voix off et audio",
-    "E-commerce Promo Kit": "Kit promo e-commerce"
+    "E-commerce Promo Kit": "Kit promo e-commerce",
+    "Product video": "Vidéo produit"
   },
   "ru": {
     "30s sales film": "30-секундный рекламный ролик",
@@ -87,7 +92,8 @@
     "Talking video": "Разговорное видео",
     "Virtual Creator Episode": "Выпуск виртуального креатора",
     "Voiceover & audio": "Озвучка и аудио",
-    "E-commerce Promo Kit": "Промо-набор для e-commerce"
+    "E-commerce Promo Kit": "Промо-набор для e-commerce",
+    "Product video": "Видео о товаре"
   },
   "es": {
     "30s sales film": "Video de ventas de 30 s",
@@ -102,7 +108,8 @@
     "Talking video": "Video hablando",
     "Virtual Creator Episode": "Episodio de creador virtual",
     "Voiceover & audio": "Locución y audio",
-    "E-commerce Promo Kit": "Kit promocional de e-commerce"
+    "E-commerce Promo Kit": "Kit promocional de e-commerce",
+    "Product video": "Vídeo del producto"
   },
   "pt-BR": {
     "30s sales film": "Filme de vendas de 30 s",
@@ -117,7 +124,8 @@
     "Talking video": "Vídeo falado",
     "Virtual Creator Episode": "Episódio de criador virtual",
     "Voiceover & audio": "Narração e áudio",
-    "E-commerce Promo Kit": "Kit promocional de e-commerce"
+    "E-commerce Promo Kit": "Kit promocional de e-commerce",
+    "Product video": "Vídeo do produto"
   },
   "it": {
     "30s sales film": "Video promo 30 s",
@@ -132,7 +140,8 @@
     "Talking video": "Video parlato",
     "Virtual Creator Episode": "Episodio creator virtuale",
     "Voiceover & audio": "Voce e audio",
-    "E-commerce Promo Kit": "Kit promozionale e-commerce"
+    "E-commerce Promo Kit": "Kit promozionale e-commerce",
+    "Product video": "Video del prodotto"
   },
   "tr": {
     "30s sales film": "30 sn satış filmi",
@@ -147,6 +156,7 @@
     "Talking video": "Konuşan video",
     "Virtual Creator Episode": "Sanal içerik üreticisi bölümü",
     "Voiceover & audio": "Seslendirme ve ses",
-    "E-commerce Promo Kit": "E-ticaret Promosyon Kiti"
+    "E-commerce Promo Kit": "E-ticaret Promosyon Kiti",
+    "Product video": "Ürün videosu"
   }
 }

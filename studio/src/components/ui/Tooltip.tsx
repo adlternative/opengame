@@ -3,6 +3,7 @@
  * `display: contents` wrapper so a disabled control still gets hover.
  */
 
+import { useStudioPortalContainer } from "./PortalContainer";
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
 import {
   cloneElement,
@@ -65,6 +66,7 @@ export function Tooltip({
   withinDialog = true,
   portalContainer,
 }: TooltipProps) {
+  const defaultPortal = useStudioPortalContainer();
   const [open, setOpen] = useState(false);
   const [everOpened, setEverOpened] = useState(false);
   const boxRef = useRef<HTMLSpanElement>(null);
@@ -86,7 +88,7 @@ export function Tooltip({
     const resolvedSide = side ?? (boxRef.current?.closest(".om-app-header") ? "bottom" : "top");
     const container = portalContainer
       ?? (withinDialog ? boxRef.current?.closest("dialog") : null)
-      ?? (document.fullscreenElement?.contains(boxRef.current) ? document.fullscreenElement as HTMLElement : undefined);
+      ?? (document.fullscreenElement?.contains(boxRef.current) ? document.fullscreenElement as HTMLElement : defaultPortal);
 
     portal = (
       <BaseTooltip.Portal container={container}>

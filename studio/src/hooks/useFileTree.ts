@@ -152,7 +152,6 @@ export function useFileTree({ projectId, projectIdRef }: UseFileTreeOptions) {
     }
   }, []);
 
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     if (!projectId) return;
     const controller = new AbortController();

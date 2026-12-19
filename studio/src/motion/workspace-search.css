@@ -76,7 +76,7 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
-  background: var(--motion-raised);
+  background: var(--motion-floating-surface);
   color: var(--motion-text);
   border: 1px solid var(--motion-border-subtle);
   border-radius: var(--motion-radius-xl);
@@ -94,7 +94,7 @@
   gap: var(--motion-space-10);
   padding: var(--motion-space-10) var(--motion-space-14);
   border-bottom: 1px solid var(--motion-border-subtle);
-  background: var(--motion-raised);
+  background: var(--motion-floating-surface);
 }
 
 [data-motion-studio] .om-command-progress {

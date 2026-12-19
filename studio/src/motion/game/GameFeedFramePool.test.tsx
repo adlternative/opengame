@@ -888,4 +888,35 @@ describe('GameFeedFramePool', () => {
     });
     expect(slot().querySelector('.om-gf-poster-layer')).toBeNull();
   });
+
+  it('preconnects the isolated preview origin without crossorigin for game iframe navigations', async () => {
+    const previewOrigin = 'https://preview-game-test.example.com';
+    const meta = document.createElement('meta');
+    meta.name = 'openmotion-preview-origin';
+    meta.content = previewOrigin;
+    document.head.append(meta);
+    try {
+      const active = makeGame('isolated-preconnect-game');
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <GameFeedFramePool
+              activeGame={active}
+              transitionDirection={null}
+              audioPref={{ muted: true, volume: 0 }}
+              reloadEpochById={{}}
+              activeIframeRef={{ current: null }}
+            />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+      });
+      const link = document.head.querySelector<HTMLLinkElement>(`link[rel="preconnect"][href="${previewOrigin}"]`);
+      expect(link).not.toBeNull();
+      expect(link?.getAttribute('crossorigin')).toBeNull();
+    } finally {
+      meta.remove();
+      document.head.querySelectorAll(`link[rel="preconnect"][href="${previewOrigin}"]`).forEach(el => el.remove());
+    }
+  });
 });

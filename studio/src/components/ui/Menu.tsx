@@ -3,6 +3,7 @@
  * `stopPropagation`); `trigger` is rendered, not wrapped; `container` exists for shadow roots.
  */
 
+import { useStudioPortalContainer } from "./PortalContainer";
 import { ContextMenu as BaseContextMenu } from "@base-ui/react/context-menu";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { useRef } from "react";
@@ -32,8 +33,9 @@ const CONTENTS = { display: "contents" } as const;
 
 /** Base UI reads a `null` container as "not resolved yet" and renders nothing, so give `null` a host by the trigger. */
 export function useInlinePortal(container: PortalContainer) {
+  const defaultPortal = useStudioPortalContainer();
   const host = useRef<HTMLSpanElement>(null);
-  if (container !== null) return { host: null, portal: { container } };
+  if (container !== null) return { host: null, portal: { container: container ?? defaultPortal } };
   return {
     host: <span ref={host} style={CONTENTS} />,
     portal: { container: host, style: CONTENTS },

@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TemplateMotionGuide } from './TemplateMotionGuide';
-import { prepareMotionGuide, type GuideAppearance } from './templateMotionGuideDocument';
+import { prepareMotionGuide, type GuideAppearance } from '../../../shared/template-motion-guide-document';
 import * as guideActions from '../template-guide/actions';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -12,6 +12,10 @@ const source = '<html><head><link rel="stylesheet" href="guide.css"></head><body
 const url = 'https://example.com/guides/one.html';
 let host: HTMLDivElement, root: Root;
 let blobs: Blob[];
+const sendEscape = (sender: Window, origin: string) => window.dispatchEvent(new MessageEvent('message', {
+  source: sender, origin, data: 'openmotion:guide-escape',
+}));
+
 beforeEach(() => {
   window.happyDOM.settings.enableIframePageLoading = false;
   blobs = [];
@@ -52,6 +56,57 @@ it('syncs theme without re-fetching or replacing the guide document and keeps th
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it.each([false, true])('loads a published guide on the isolated preview host (expanded=%s)', async expanded => {
+  vi.stubEnv('DEV', false);
+  const preview = document.createElement('meta');
+  preview.name = 'openmotion-preview-origin';
+  preview.content = 'https://preview.example.test';
+  document.head.append(preview);
+  try {
+    const guide = 'https://r.open-design.ai/files/' + 'a'.repeat(64);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(source, { headers: { 'content-type': 'text/html' } })));
+    const onEscape = vi.fn();
+    await act(async () => root.render(<TemplateMotionGuide expanded={expanded} url={guide} title="Guide" onEscape={onEscape} />));
+    const frame = host.querySelector('iframe')!;
+    expect(frame.src).toBe('https://preview.example.test/api/motion-guide-preview.html?file=' + 'a'.repeat(64));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(frame.hasAttribute('srcdoc')).toBe(false);
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.referrerPolicy).toBe('no-referrer');
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    const post = vi.fn();
+    Object.defineProperty(frame, 'contentWindow', { value: { postMessage: post }, configurable: true });
+    frame.dispatchEvent(new Event('load'));
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'openmotion:guide-appearance', expanded }), '*');
+    frame.focus();
+    sendEscape(frame.contentWindow!, 'null');
+    expect(onEscape).toHaveBeenCalledTimes(expanded ? 1 : 0);
+  } finally {
+    vi.unstubAllEnvs();
+    preview.remove();
+  }
+});
+
+it('adapts published guides locally when Vite copies the remote preview meta tag', async () => {
+  vi.stubEnv('DEV', true);
+  const preview = document.createElement('meta');
+  preview.name = 'openmotion-preview-origin';
+  preview.content = 'https://preview.example.test';
+  document.head.append(preview);
+  try {
+    const guide = 'https://r.open-design.ai/files/' + 'a'.repeat(64);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(source, { headers: { 'content-type': 'text/html' } })));
+    await act(async () => root.render(<TemplateMotionGuide expanded url={guide} title="Guide" />));
+    const frame = host.querySelector('iframe')!;
+    expect(frame.srcdoc).toContain(`<base href="${guide}">`);
+    expect(frame.hasAttribute('src')).toBe(false);
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+  } finally {
+    vi.unstubAllEnvs();
+    preview.remove();
+  }
+});
+
 it('falls back to the untouched remote iframe when CORS or the fetch fails', async () => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
   await act(async () => root.render(<TemplateMotionGuide url={url} title="Guide" />));
@@ -78,16 +133,13 @@ it('returns from the expanded guide only for Escape from its focused sandboxed f
   await act(async () => root.render(<TemplateMotionGuide expanded url={url} title="Walkthrough" onEscape={onEscape} />));
   const frame = host.querySelector('iframe')!;
   const guideWindow = frame.contentWindow!;
-  const escape = (sender: Window, origin: string) => window.dispatchEvent(new MessageEvent('message', {
-    source: sender, origin, data: 'openmotion:guide-escape',
-  }));
-  expect(frame.srcdoc).toContain("parent.postMessage('openmotion:guide-escape', '*')");
-  escape(guideWindow, 'null');
+  expect(frame.srcdoc).toContain(`parent.postMessage("openmotion:guide-escape", '*')`);
+  sendEscape(guideWindow, 'null');
   frame.focus();
-  escape(window, 'null');
-  escape(guideWindow, 'http://localhost:3000');
+  sendEscape(window, 'null');
+  sendEscape(guideWindow, 'http://localhost:3000');
   expect(onEscape).not.toHaveBeenCalled();
-  escape(guideWindow, 'null');
+  sendEscape(guideWindow, 'null');
   expect(onEscape).toHaveBeenCalledTimes(1);
 });
 

@@ -1,5 +1,4 @@
 import { classifyRenderFailure } from '../../../../shared/render-failure.ts';
-import type { RenderArchive } from "./renderQueueState";
 import { useEmptyPreview } from "../nle/useEmptyPreview";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useOptionalWorkspaceChrome } from "../../motion/WorkspaceChromeContext";
@@ -14,7 +13,7 @@ import { readServerError } from "./serverError";
 import { ffmpegInstallMessage, useFfmpegStatus } from "./useFfmpegStatus";
 import { requestStudioFeedback, type FeedbackContext } from "../feedback/feedbackTrigger";
 import { studioApiFetch, studioProjectUrl } from "../../utils/studioApiFetch";
-import { blocksNewExport, blocksProjectWork, isPendingRender, mergeRenderJobs, readRenderStatus, serverRenderJobs } from "./renderQueueState";
+import { blocksNewExport, blocksProjectWork, isPendingRender, mergeRenderHistory, mergeRenderJobs, readRenderStatus, serverRenderJobs, type RenderArchive } from "./renderQueueState";
 import { useCloudDisklessMode } from "../../utils/cloudRuntime";
 import { useRenderProgress } from "./useRenderProgress";
 import { RENDER_ARCHIVE_UPDATED_EVENT } from "./RenderArchiveStatus";
@@ -40,6 +39,7 @@ export interface RenderJob {
   localBlobUrl?: string;
   workerActive?: boolean;
   requestNotFound?: boolean;
+  progressPaused?: boolean;
   status: "rendering" | "cancelling" | "unknown" | "complete" | "failed" | "cancelled";
   progress: number;
   stage?: string;
@@ -246,7 +246,7 @@ export function useRenderQueue(
         const settings = job.requestId && requestSettings.current.get(job.requestId);
         if (settings) sessionJobs.current.set(job.id, settings);
       }
-      setJobs(previous => mergeRenderJobs(previous, incoming));
+      setJobs(previous => mergeRenderHistory(previous, incoming, silent));
       if (!silent) {
         setLoadError(null);
         setActionError(null);

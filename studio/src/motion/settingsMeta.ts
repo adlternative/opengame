@@ -28,7 +28,11 @@ export function visibleSettingsCenterSections(
 ): SettingsSectionMeta[] {
   return settingsCenterSections
     .filter(item => (localAgentsEnabled || item.id !== 'local') && (modelProvidersEnabled || item.id !== 'providers') && (!cloudDiskless || item.id !== 'privacy'))
-    .map(item => (!localAgentsEnabled && item.id === 'models' ? { ...item, label: 'Default models' } : item));
+    .map(item => {
+      if (cloudDiskless && item.id === 'about') return { ...item, label: 'About OpenDesign' };
+      if (!localAgentsEnabled && item.id === 'models') return { ...item, label: 'Default models' };
+      return item;
+    });
 }
 
 export function settingsSectionLabel(

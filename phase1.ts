@@ -62,6 +62,8 @@ export type Phase1CallOptions = {
   budgetScopeId?: string;
   budget3dCapUnits?: number;
   preReserved3dSlot?: boolean;
+  /** Server-owned launch authorization; unattended automation must not escalate it. */
+  automationPaidRunApproved?: boolean;
 };
 
 /** Thin legacy contract over shared domain services (Game, Design, Motion, Capability Center). */
@@ -326,6 +328,11 @@ export class Phase1Service {
     if ((name === 'motion_assets' || name === 'motion_job_manage') && args.action === 'wait_all') {
       return this.dispatch(name, args, host, options?.channel ?? 'mcp', options?.mcpChannel ?? 'mcp_stdio', options?.emitUpgradeLinkResult ?? true, options?.signal);
     }
+    // Automation owns its own resource locks and may invoke further Phase 1
+    // tools. Do not hold the project transaction queue across those invocations.
+    if (name === 'motion_assets' && (args.action === 'batch' || args.action === 'trigger')) {
+      return this.dispatch(name, args, host, options?.channel ?? 'mcp', options?.mcpChannel ?? 'mcp_stdio', options?.emitUpgradeLinkResult ?? true, options?.signal, false, undefined, options?.readOnly, options?.automationPaidRunApproved);
+    }
     return this.runSerialized(async () => {
       const effectiveBudgetCap = options?.budget3dCapUnits ?? this.context.budget3dCapUnits;
       const result = await this.dispatch(
@@ -491,6 +498,7 @@ export class Phase1Service {
     requireGameSelfTests = false,
     budgetOptions?: { trackingContext?: string; budgetScopeId?: string; budget3dCapUnits?: number; preReserved3dSlot?: boolean },
     readOnly = false,
+    automationPaidRunApproved = true,
   ): Promise<any> {
     if (name.startsWith('motion_game_')) return dispatchGameTool(name, args, this.store.directory, this.runtimeRoot, { requireSelfTests: requireGameSelfTests, ...(readOnly ? { persistVerification: false } : {}) });
     if (name === 'motion_design_catalog' || name === 'motion_design_project' || name === 'motion_design_edit' || name === 'motion_design_comments' || name === 'motion_design_verify') {
@@ -516,6 +524,7 @@ export class Phase1Service {
           origin: this.context.origin,
           phase1: () => this,
           runtimeRoot: this.runtimeRoot,
+          paidRunApproved: automationPaidRunApproved,
         });
         return contentBatchOperation(contentBatchesFor(this.store), args.batch, automationHost);
       }
@@ -525,6 +534,7 @@ export class Phase1Service {
           origin: this.context.origin,
           phase1: () => this,
           runtimeRoot: this.runtimeRoot,
+          paidRunApproved: automationPaidRunApproved,
         });
         return triggerOperation(triggersFor(this.store), args.trigger, automationHost);
       }

@@ -604,7 +604,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-12);
-  background: var(--motion-bg);
+  background: light-dark(var(--motion-bg), var(--motion-floating-surface));
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-step-20);
   box-shadow: var(--motion-shadow-lg);
@@ -798,7 +798,7 @@
 
 .om-scenario-run-button:hover,
 .om-scenario-run-button[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 6.5%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 6.5%, transparent), var(--motion-hover)) !important;
   color: var(--motion-strong) !important;
 }
 
@@ -1915,7 +1915,7 @@
   max-height: min(72vh, 560px);
   overflow-y: auto;
   padding: var(--motion-space-12);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
 }
 
 .om-scenario-history-popover {
@@ -2384,9 +2384,17 @@
 .om-scenario-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 49;
-  background: var(--motion-overlay);
+  z-index: 220;
+  background: color-mix(in srgb, var(--motion-scrim-solid) 76%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   transition: opacity var(--motion-duration-normal) var(--motion-ease-out);
+}
+
+.om-scenario-backdrop[data-preview-kind="page"] {
+  background: color-mix(in srgb, var(--motion-scrim-solid) 78%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
 }
 
 .om-scenario-backdrop[data-starting-style],
@@ -2445,6 +2453,7 @@
   .om-scenario-pool--sheet,
   .om-scenario-history-dialog,
   .om-scenario-preview-dialog,
+  .om-scenario-page-preview-frame,
   .om-scenario-picker-dialog,
   .om-scenario-card,
   .om-scenario-card img,
@@ -2546,7 +2555,7 @@
 
 .om-scenario-export-popover {
   width: 268px;
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   border: 1px solid var(--motion-border);
 }
 
@@ -2687,7 +2696,7 @@
 
 .om-scenario-step-popover {
   width: 260px;
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   border: 1px solid var(--motion-border);
 }
 
@@ -2970,9 +2979,13 @@
   object-fit: cover;
 }
 
-.om-scenario-thumb-skeleton {
+.om-scenario-thumb .om-scenario-thumb-skeleton {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  pointer-events: none;
 }
 
 .om-scenario-thumb-fallback {
@@ -3050,13 +3063,13 @@
   left: 50%;
   transform: translate(-50%, -50%) scale(1);
   opacity: 1;
-  z-index: 60;
+  z-index: 221;
   width: min(860px, calc(100vw - 32px));
   max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - 32px);
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-14);
-  background: var(--motion-bg);
+  background: light-dark(var(--motion-bg), var(--motion-floating-surface));
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-xl);
   box-shadow: var(--motion-shadow-lg);
@@ -3078,7 +3091,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-12);
-  background: var(--motion-bg);
+  background: light-dark(var(--motion-bg), var(--motion-floating-surface));
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-xl);
   box-shadow: var(--motion-shadow-lg);
@@ -3242,6 +3255,193 @@
   gap: var(--motion-space-8);
   padding-top: var(--motion-space-10);
   border-top: 1px solid var(--motion-border-subtle);
+}
+
+/* Lightweight edge-to-edge browser sheet for webpage deliverables */
+.om-scenario-preview-dialog[data-preview-kind="page"] {
+  width: min(1280px, calc(100vw - 48px));
+  height: min(860px, calc(100dvh - var(--om-desktop-safe-top, 0px) - 48px));
+  max-height: calc(100dvh - var(--om-desktop-safe-top, 0px) - 40px);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--motion-bg);
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 12%, transparent);
+  box-shadow: var(--motion-shadow-lg);
+}
+
+.om-scenario-preview-dialog[data-preview-kind="page"][data-starting-style],
+.om-scenario-preview-dialog[data-preview-kind="page"][data-ending-style] {
+  transform: translate(-50%, -49%) scale(0.975);
+  opacity: 0;
+}
+
+.om-scenario-page-preview-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--motion-space-12);
+  height: 46px;
+  padding: 0 12px 0 16px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--motion-strong) 3%, var(--motion-bg));
+  border-bottom: 1px solid color-mix(in srgb, var(--motion-strong) 8%, transparent);
+}
+
+.om-scenario-page-preview-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.om-scenario-page-preview-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.om-scenario-page-preview-dots > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--motion-strong) 22%, transparent);
+}
+
+.om-scenario-page-preview-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-medium);
+  color: var(--motion-strong);
+  letter-spacing: -0.01em;
+}
+
+.om-scenario-page-preview-viewport {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--motion-strong) 5%, var(--motion-bg));
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 8%, transparent);
+}
+
+.om-scenario-page-preview-vp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--motion-ease-out),
+    color 140ms var(--motion-ease-out);
+}
+
+.om-scenario-page-preview-vp-btn:hover {
+  color: var(--motion-strong);
+}
+
+.om-scenario-page-preview-vp-btn[data-active="true"] {
+  background: color-mix(in srgb, var(--motion-strong) 12%, var(--motion-bg));
+  color: var(--motion-strong);
+}
+
+.om-scenario-page-preview-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.om-scenario-page-preview-edit-btn {
+  border-radius: 8px;
+  height: 28px;
+  padding-inline: 10px;
+}
+
+.om-scenario-page-preview-sep {
+  width: 1px;
+  height: 16px;
+  margin-inline: 2px;
+  background: color-mix(in srgb, var(--motion-strong) 10%, transparent);
+  flex-shrink: 0;
+}
+
+.om-scenario-page-preview-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--motion-bg);
+  transition: padding 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.om-scenario-page-preview-stage[data-viewport="mobile"] {
+  padding: 20px 16px;
+  background: color-mix(in srgb, var(--motion-strong) 2%, var(--motion-bg));
+}
+
+.om-scenario-page-preview-frame {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 0;
+  border: 0 solid transparent;
+  background: var(--motion-bg);
+  transition:
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.om-scenario-page-preview-frame[data-viewport="mobile"] {
+  width: min(390px, 100%);
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 14%, transparent);
+  box-shadow: var(--motion-shadow-lg);
+}
+
+.om-scenario-page-preview-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--motion-bg);
+}
+
+@media (max-width: 720px) {
+  .om-scenario-preview-dialog[data-preview-kind="page"] {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - var(--om-desktop-safe-top, 0px) - 16px);
+    border-radius: 14px;
+  }
+
+  .om-scenario-page-preview-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 0 10px 0 12px;
+  }
+
+  .om-scenario-page-preview-viewport,
+  .om-scenario-page-preview-dots {
+    display: none;
+  }
 }
 
 /* --- Iteration History & Compare --- */
@@ -3895,7 +4095,7 @@
 
 .om-agent-showcase-card:hover {
   border-color: var(--motion-border-strong);
-  background: var(--motion-inset);
+  background: light-dark(var(--motion-inset), var(--motion-hover));
 }
 
 .om-agent-showcase-card[data-selected="true"] {
@@ -4468,7 +4668,7 @@
 }
 
 .om-studio-handoff > button:hover {
-  background: color-mix(in srgb, var(--motion-strong) 8%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 8%, transparent), var(--motion-hover)) !important;
 }
 
 .om-studio-handoff[data-agent-task='failed'],
@@ -4746,7 +4946,7 @@
   transform: translate(-50%, -50%);
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-step-20);
-  background: var(--motion-bg);
+  background: light-dark(var(--motion-bg), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -7029,7 +7229,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-angle-chip[data-active="true"] {
-  background: var(--motion-raised);
+  background: light-dark(var(--motion-raised), var(--motion-chrome-active));
   color: var(--motion-strong);
   font-weight: var(--motion-weight-semibold);
 }
@@ -7534,7 +7734,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-inspector-tabs button[aria-selected="true"] {
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-chrome-active));
   color: var(--motion-strong);
   box-shadow: var(--motion-shadow-xs);
 }
@@ -9244,8 +9444,18 @@ div.om-studio-output:hover {
 .om-fr-hero {
   display: flex;
   flex-direction: column;
-  padding-top: clamp(64px, 8.5vh, 88px);
-  padding-bottom: clamp(28px, 3.6vh, 44px);
+  padding-top: clamp(44px, 6.2vh, 68px);
+  padding-bottom: clamp(20px, 2.6vh, 32px);
+  transition: padding-top 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* When the left sidebar is expanded, the 44px collapsed top bar hides — restore matching top breathing room */
+.om-app-shell-body:has(.om-app-sidebar-slot:not([data-collapsed='true'])) .om-fr-hero {
+  padding-top: clamp(76px, 9.6vh, 104px);
+}
+
+.om-app-shell-body:has(.om-app-sidebar-slot:not([data-collapsed='true'])) .om-fr-showcase-card {
+  height: clamp(340px, 45.5vh, 428px);
 }
 
 .om-fr-hero-head {
@@ -9315,6 +9525,32 @@ div.om-studio-output:hover {
   overflow-x: auto;
   scrollbar-width: none;
   padding-block: 4px;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--motion-strong) 18%, transparent) 22px,
+    color-mix(in srgb, var(--motion-strong) 56%, transparent) 56px,
+    color-mix(in srgb, var(--motion-strong) 88%, transparent) 92px,
+    var(--motion-strong) 128px,
+    var(--motion-strong) calc(100% - 128px),
+    color-mix(in srgb, var(--motion-strong) 88%, transparent) calc(100% - 92px),
+    color-mix(in srgb, var(--motion-strong) 56%, transparent) calc(100% - 56px),
+    color-mix(in srgb, var(--motion-strong) 18%, transparent) calc(100% - 22px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--motion-strong) 18%, transparent) 22px,
+    color-mix(in srgb, var(--motion-strong) 56%, transparent) 56px,
+    color-mix(in srgb, var(--motion-strong) 88%, transparent) 92px,
+    var(--motion-strong) 128px,
+    var(--motion-strong) calc(100% - 128px),
+    color-mix(in srgb, var(--motion-strong) 88%, transparent) calc(100% - 92px),
+    color-mix(in srgb, var(--motion-strong) 56%, transparent) calc(100% - 56px),
+    color-mix(in srgb, var(--motion-strong) 18%, transparent) calc(100% - 22px),
+    transparent 100%
+  );
 }
 
 .om-fr-showcase-rail::-webkit-scrollbar {
@@ -9331,10 +9567,11 @@ div.om-studio-output:hover {
 
 .om-fr-showcase-card {
   position: relative;
-  flex: 0 0 280px;
-  height: clamp(330px, 45.5vh, 428px);
+  flex: 0 0 auto;
+  height: clamp(360px, 49vh, 448px);
+  aspect-ratio: 4 / 5;
   padding: 0;
-  border-radius: 14px;
+  border-radius: 16px;
   border: 0;
   background: var(--om-fr-surface);
   overflow: hidden;
@@ -9343,7 +9580,8 @@ div.om-studio-output:hover {
 }
 
 .om-fr-showcase-card--wide {
-  flex: 0 0 440px;
+  flex: 0 0 auto;
+  aspect-ratio: 4 / 3;
 }
 
 .om-fr-hero[data-track="game"] .om-fr-showcase-card {
@@ -9419,22 +9657,12 @@ div.om-studio-output:hover {
 }
 
 .om-fr-showcase-edge-fade {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 72px;
-  pointer-events: none;
-  z-index: 2;
+  display: none;
 }
 
-.om-fr-showcase-edge-fade--left {
-  left: 0;
-  background: linear-gradient(90deg, var(--motion-scrim-solid) 0%, transparent 100%);
-}
-
+.om-fr-showcase-edge-fade--left,
 .om-fr-showcase-edge-fade--right {
-  right: 0;
-  background: linear-gradient(270deg, var(--motion-scrim-solid) 0%, transparent 100%);
+  display: none;
 }
 
 .om-fr-carousel-nav {
@@ -9571,7 +9799,7 @@ div.om-studio-output:hover {
 }
 
 .om-fr-proof-modes button[aria-selected="true"] {
-  background: var(--motion-raised);
+  background: light-dark(var(--motion-raised), var(--motion-chrome-active));
   color: var(--motion-strong);
 }
 
@@ -9604,7 +9832,7 @@ div.om-studio-output:hover {
 
 .om-fr-proof-submit-btn:hover,
 .om-fr-proof-submit-btn[data-ready="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 16%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 16%, transparent), var(--motion-hover)) !important;
   border-color: color-mix(in srgb, var(--motion-strong) 26%, transparent) !important;
   color: var(--motion-strong) !important;
 }
@@ -9658,7 +9886,8 @@ div.om-studio-output:hover {
 .om-fr-sections {
   display: flex;
   flex-direction: column;
-  gap: clamp(120px, 15vh, 168px);
+  gap: clamp(88px, 11vh, 132px);
+  padding-top: clamp(28px, 4vh, 48px);
   padding-top: clamp(32px, 4vh, 56px);
   padding-bottom: clamp(92px, 12vh, 136px);
 }
@@ -10243,7 +10472,7 @@ div.om-studio-output:hover {
 }
 
 .om-fr-agent-switch-btn[aria-selected="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 8%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
   font-weight: var(--motion-weight-semibold);
 }
@@ -10302,15 +10531,17 @@ div.om-studio-output:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 999px;
   background: var(--motion-raised);
-  color: var(--motion-strong);
+  color: var(--motion-muted);
   cursor: pointer;
+  transition: background-color 140ms var(--motion-ease-out), color 140ms var(--motion-ease-out);
 }
 
+.om-fr-agent-send[data-ready="true"],
 .om-fr-agent-send:hover {
   background: var(--motion-action);
   color: var(--motion-on-action);
@@ -10474,8 +10705,8 @@ div.om-studio-output:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 6px 6px 16px;
-  border-radius: 12px;
+  padding: 6px 6px 6px 20px;
+  border-radius: 999px;
   background: var(--om-fr-surface);
   border: 1px solid var(--om-fr-whisper);
 }
@@ -10972,8 +11203,9 @@ div.om-studio-output:hover {
   position: fixed;
   inset: 0;
   z-index: 220;
-  background: color-mix(in srgb, var(--motion-scrim-solid) 78%, transparent);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--motion-scrim-solid) 76%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }
 
 .om-ads-recreate-dialog {
@@ -10992,7 +11224,7 @@ div.om-studio-output:hover {
   gap: 26px;
   padding: 22px 24px;
   border-radius: 20px;
-  background: var(--motion-raised, var(--motion-bg));
+  background: var(--motion-floating-surface);
   color: var(--motion-text);
   border: 1px solid var(--om-fr-whisper);
   box-shadow: 0 32px 80px color-mix(in srgb, var(--motion-scrim-solid) 56%, transparent);
@@ -11231,7 +11463,7 @@ div.om-studio-output:hover {
 
 .om-ads-recreate-pack-tile:hover {
   border-color: color-mix(in srgb, var(--motion-accent) 44%, transparent) !important;
-  background: color-mix(in srgb, var(--motion-strong) 5%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 5%, transparent), var(--motion-hover)) !important;
 }
 
 .om-ads-recreate-pack-tile[data-spec="event-banner"],
@@ -11560,7 +11792,7 @@ div.om-studio-output:hover {
 
 .om-ads-recreate-upload:hover,
 .om-ads-recreate-upload[data-filled="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 7.5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 7.5%, transparent), var(--motion-hover));
 }
 
 .om-ads-recreate-upload-ico {
@@ -11637,7 +11869,7 @@ div.om-studio-output:hover {
 
 [data-motion-studio] .om-ads-recreate-input:hover,
 .om-ads-recreate-input:hover {
-  background: color-mix(in srgb, var(--motion-strong) 6.5%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 6.5%, transparent), var(--motion-hover)) !important;
 }
 
 [data-motion-studio] .om-ads-recreate-input:focus,
@@ -11676,7 +11908,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-recreate-ratio-btn[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 12%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 12%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
 }
 
@@ -11725,7 +11957,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-recreate-upsell:hover {
-  background: color-mix(in srgb, var(--motion-strong) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 8%, transparent), var(--motion-hover));
 }
 
 .om-ads-recreate-upsell-copy {
@@ -11818,7 +12050,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-filter-pill[aria-selected="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 9%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 9%, transparent), var(--motion-chrome-active));
   border-color: transparent;
   color: var(--motion-strong);
   font-weight: var(--motion-weight-semibold);
@@ -12104,32 +12336,38 @@ div.om-studio-output:hover {
   align-items: center;
   flex-shrink: 0;
   gap: 2px;
-  padding: 2px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--motion-strong) 5%, transparent);
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 10%, transparent);
+  background: color-mix(in srgb, var(--motion-bg) 52%, transparent);
 }
 
 .om-ads-source-switch button {
-  padding: 3px 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
-  color: var(--motion-muted);
+  color: color-mix(in srgb, var(--motion-strong) 56%, transparent);
   font-family: inherit;
-  font-size: 11px;
-  font-weight: var(--motion-weight-medium);
+  font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 140ms var(--motion-ease-out), color 140ms var(--motion-ease-out);
+  transition: background 140ms var(--motion-ease-out), color 140ms var(--motion-ease-out), box-shadow 140ms var(--motion-ease-out);
 }
 
 .om-ads-source-switch button:hover {
-  color: var(--motion-text);
+  color: var(--motion-strong);
 }
 
 .om-ads-source-switch button[aria-selected="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 12%, transparent);
-  color: var(--motion-strong);
+  background: var(--motion-strong);
+  color: var(--motion-bg);
+  font-weight: 600;
+  box-shadow: var(--motion-shadow-sm);
 }
 
 .om-ads-url-wrap {
@@ -12167,7 +12405,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-clean-textarea:hover {
-  background: color-mix(in srgb, var(--motion-strong) 6.5%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 6.5%, transparent), var(--motion-hover)) !important;
 }
 
 .om-ads-clean-textarea:focus {
@@ -12200,7 +12438,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-clean-input:hover {
-  background: color-mix(in srgb, var(--motion-strong) 6.5%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 6.5%, transparent), var(--motion-hover)) !important;
 }
 
 .om-ads-clean-input:focus {
@@ -12264,7 +12502,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-offer-toggle:hover {
-  background: color-mix(in srgb, var(--motion-strong) 6.5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 6.5%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -12323,11 +12561,11 @@ div.om-studio-output:hover {
 }
 
 .om-ads-flow-style-item:hover {
-  background: color-mix(in srgb, var(--motion-strong) 7.5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 7.5%, transparent), var(--motion-hover));
 }
 
 .om-ads-flow-style-item[data-selected="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 12%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 12%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
 }
 
@@ -12367,56 +12605,134 @@ div.om-studio-output:hover {
   gap: 6px;
 }
 
+.om-ads-step3-pane {
+  gap: 16px;
+}
+
+.om-ads-step3-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px 4px;
+}
+
+.om-ads-step3-section-head strong {
+  color: var(--motion-strong);
+  font-size: 13px;
+  font-weight: var(--motion-weight-semibold);
+  letter-spacing: -0.01em;
+}
+
+.om-ads-step3-section-head span {
+  color: var(--motion-muted);
+  font-size: 11.5px;
+  font-weight: var(--motion-weight-regular);
+}
+
+.om-ads-deliv-section {
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--motion-strong) 8%, transparent);
+}
+
+.om-ads-goal-item,
 .om-ads-flow-deliv-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  padding: 9px 11px;
-  border: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 7%, transparent);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--motion-strong) 3.5%, transparent);
+  background: color-mix(in srgb, var(--motion-strong) 2.5%, transparent);
   color: var(--motion-muted);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 140ms var(--motion-ease-out), color 140ms var(--motion-ease-out), opacity 140ms var(--motion-ease-out);
+  transition: background 140ms var(--motion-ease-out), border-color 140ms var(--motion-ease-out), color 140ms var(--motion-ease-out), opacity 140ms var(--motion-ease-out);
 }
 
+.om-ads-goal-item:hover,
 .om-ads-flow-deliv-item:hover {
-  background: color-mix(in srgb, var(--motion-strong) 7.5%, transparent);
+  background: color-mix(in srgb, var(--motion-strong) 5.5%, transparent);
+  border-color: color-mix(in srgb, var(--motion-strong) 14%, transparent);
 }
 
+.om-ads-goal-item[data-selected="true"],
 .om-ads-flow-deliv-item[data-included="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 8.5%, transparent);
+  background: color-mix(in srgb, var(--motion-strong) 7%, transparent);
+  border-color: color-mix(in srgb, var(--motion-strong) 22%, transparent);
   color: var(--motion-strong);
 }
 
 .om-ads-flow-deliv-item[data-included="false"] {
-  opacity: 0.55;
+  opacity: 0.72;
 }
 
+.om-ads-goal-left,
 .om-ads-flow-deliv-left {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
+}
+
+.om-ads-goal-radio {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--motion-strong) 28%, transparent);
+  background: transparent;
+  flex-shrink: 0;
+  transition: border-color 140ms var(--motion-ease-out), background 140ms var(--motion-ease-out);
+}
+
+.om-ads-goal-item[data-selected="true"] .om-ads-goal-radio {
+  border-color: var(--motion-action);
+  background: var(--motion-action);
+}
+
+.om-ads-goal-item[data-selected="true"] .om-ads-goal-radio::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--motion-on-action);
+}
+
+.om-ads-goal-ratio {
+  color: var(--motion-muted);
+  font-family: var(--motion-font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.om-ads-goal-item[data-selected="true"] .om-ads-goal-ratio {
+  color: var(--motion-strong);
 }
 
 .om-ads-flow-deliv-check {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 5px;
-  background: color-mix(in srgb, var(--motion-strong) 8%, transparent);
-  color: var(--motion-muted);
+  border: 1.5px solid color-mix(in srgb, var(--motion-strong) 28%, transparent);
+  background: transparent;
+  color: transparent;
   flex-shrink: 0;
+  transition: border-color 140ms var(--motion-ease-out), background 140ms var(--motion-ease-out), color 140ms var(--motion-ease-out);
 }
 
 .om-ads-flow-deliv-item[data-included="true"] .om-ads-flow-deliv-check {
+  border-color: var(--motion-action);
   background: var(--motion-action);
   color: var(--motion-on-action);
 }
@@ -12519,7 +12835,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-flow-back-btn:hover {
-  background: color-mix(in srgb, var(--motion-strong) 12%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 12%, transparent), var(--motion-hover));
 }
 
 .om-ads-rail-subhead {
@@ -12638,7 +12954,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-rail-next:hover {
-  background: color-mix(in srgb, var(--motion-strong) 13%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 13%, transparent), var(--motion-hover));
 }
 
 .om-ads-rail-link {
@@ -12688,7 +13004,7 @@ div.om-studio-output:hover {
 
 .om-ads-style-pill:hover,
 .om-ads-inspector .om-studio-choose-chip:hover {
-  background: color-mix(in srgb, var(--motion-strong) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 8%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -12696,7 +13012,7 @@ div.om-studio-output:hover {
 .om-ads-style-pill[data-selected="true"],
 .om-ads-inspector .om-studio-choose-chip[data-included="true"] {
   border: 0;
-  background: color-mix(in srgb, var(--motion-strong) 13%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 13%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
 }
 
@@ -12716,7 +13032,7 @@ div.om-studio-output:hover {
 
 .om-ads-inspector .om-studio-product-entry:hover,
 .om-ads-inspector .om-studio-product-selected:hover {
-  background: color-mix(in srgb, var(--motion-strong) 7.5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 7.5%, transparent), var(--motion-hover));
 }
 
 .om-ads-inspector .om-studio-product-entry-icon {
@@ -12782,6 +13098,27 @@ div.om-studio-output:hover {
   background: var(--motion-action-hover);
   transform: none;
   box-shadow: none;
+}
+
+@keyframes om-ads-shell-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.om-ads-shell--clean {
+  animation: om-ads-shell-enter 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-ads-shell--clean {
+    animation: none;
+  }
 }
 
 /* --- Unified Low-Noise Campaign Board --- */
@@ -12873,7 +13210,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-dna-style:hover {
-  background: color-mix(in srgb, var(--motion-strong) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -13288,7 +13625,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-hover-dock button:hover {
-  background: color-mix(in srgb, var(--motion-strong) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -13436,7 +13773,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-compact-url:hover {
-  background: color-mix(in srgb, var(--motion-strong) 6.5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 6.5%, transparent), var(--motion-hover));
 }
 
 .om-ads-compact-url:focus-within {
@@ -13473,7 +13810,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-compact-url-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-strong) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 14%, transparent), var(--motion-hover));
 }
 
 .om-ads-compact-url-btn:disabled {
@@ -13866,7 +14203,7 @@ div.om-studio-output:hover {
 }
 
 .om-onb-url-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-strong) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 14%, transparent), var(--motion-hover));
 }
 
 .om-onb-url-btn:disabled {
@@ -14604,7 +14941,7 @@ div.om-studio-output:hover {
 .om-ads-real-card:hover,
 .om-ads-real-card:focus-visible {
   border-color: color-mix(in srgb, var(--motion-strong) 34%, transparent);
-  background: color-mix(in srgb, var(--motion-strong) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 6%, transparent), var(--motion-hover));
   outline: none;
 }
 
@@ -14684,7 +15021,7 @@ div.om-studio-output:hover {
 
 .om-ads-real-copy-btn:hover {
   border-color: color-mix(in srgb, var(--motion-strong) 36%, transparent);
-  background: color-mix(in srgb, var(--motion-strong) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 8%, transparent), var(--motion-hover));
 }
 
 .om-ads-real-copy-card p {
@@ -14782,12 +15119,12 @@ div.om-studio-output:hover {
 
 .om-ads-game-option:hover {
   border-color: color-mix(in srgb, var(--motion-strong) 22%, transparent) !important;
-  background: color-mix(in srgb, var(--motion-strong) 6%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 6%, transparent), var(--motion-hover)) !important;
 }
 
 .om-ads-game-option[aria-selected="true"] {
   border-color: color-mix(in srgb, var(--motion-strong) 22%, transparent) !important;
-  background: color-mix(in srgb, var(--motion-strong) 11%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 11%, transparent), var(--motion-chrome-active)) !important;
 }
 
 .om-ads-game-option-thumb {
@@ -14895,7 +15232,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-pack-chip[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 11%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 11%, transparent), var(--motion-chrome-active)) !important;
   color: var(--motion-strong) !important;
   font-weight: var(--motion-weight-semibold) !important;
 }
@@ -14923,7 +15260,7 @@ div.om-studio-output:hover {
 
 .om-fr-track-link:hover {
   color: var(--motion-strong) !important;
-  background: color-mix(in srgb, var(--motion-strong) 5%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 5%, transparent), var(--motion-hover)) !important;
   border-color: color-mix(in srgb, var(--motion-strong) 10%, transparent) !important;
 }
 
@@ -14976,7 +15313,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-size-spec-row:hover {
-  background: color-mix(in srgb, var(--motion-strong) 8%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 8%, transparent), var(--motion-hover)) !important;
 }
 
 .om-ads-size-spec-row[aria-checked="true"] {
@@ -15085,7 +15422,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-pack-all-toggle[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 11%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 11%, transparent), var(--motion-chrome-active)) !important;
   color: var(--motion-strong) !important;
   font-weight: var(--motion-weight-semibold) !important;
 }
@@ -15128,7 +15465,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-delivery-tab[aria-selected="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 10%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 10%, transparent), var(--motion-chrome-active)) !important;
   color: var(--motion-strong) !important;
   font-weight: var(--motion-weight-semibold) !important;
 }
@@ -15181,7 +15518,7 @@ div.om-studio-output:hover {
 .om-ads-ui-overlay-toggle:hover,
 .om-ads-sim-trigger:hover,
 .om-ads-export-trigger:hover {
-  background: color-mix(in srgb, var(--motion-strong) 10%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 10%, transparent), var(--motion-hover)) !important;
   color: var(--motion-strong) !important;
 }
 
@@ -15272,12 +15609,12 @@ div.om-studio-output:hover {
 }
 
 .om-ads-progress-slot:hover {
-  background: color-mix(in srgb, var(--motion-strong) 8%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 8%, transparent), var(--motion-hover)) !important;
 }
 
 .om-ads-progress-slot[data-active="true"] {
   border-color: color-mix(in srgb, var(--motion-strong) 22%, transparent) !important;
-  background: color-mix(in srgb, var(--motion-strong) 8%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 8%, transparent), var(--motion-chrome-active)) !important;
 }
 
 .om-ads-progress-slot[data-status="making"] {
@@ -15827,7 +16164,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-social-copy-btn:hover {
-  background: color-mix(in srgb, var(--motion-strong) 12%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 12%, transparent), var(--motion-hover)) !important;
   color: var(--motion-strong) !important;
 }
 
@@ -16150,7 +16487,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-source-switch--full button[aria-selected="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 13%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 13%, transparent), var(--motion-chrome-active)) !important;
   color: var(--motion-strong) !important;
   font-weight: var(--motion-weight-semibold) !important;
 }
@@ -16182,7 +16519,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-deliv-row:hover {
-  background: color-mix(in srgb, var(--motion-strong) 5.5%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 5.5%, transparent), var(--motion-hover)) !important;
 }
 
 .om-ads-deliv-row[data-included="true"] {
@@ -16286,7 +16623,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-sync-icon-btn:hover {
-  background: color-mix(in srgb, var(--motion-strong) 8%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 8%, transparent), var(--motion-hover)) !important;
   color: var(--motion-strong) !important;
 }
 
@@ -16313,7 +16650,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-game-more-btn:hover {
-  background: color-mix(in srgb, var(--motion-strong) 7%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 7%, transparent), var(--motion-hover)) !important;
   color: var(--motion-strong) !important;
 }
 
@@ -16391,7 +16728,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-collapse-row:hover {
-  background: color-mix(in srgb, var(--motion-strong) 4%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 4%, transparent), var(--motion-hover)) !important;
   color: var(--motion-strong) !important;
 }
 
@@ -16566,7 +16903,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-style-pill:hover {
-  background: color-mix(in srgb, var(--motion-strong) 9%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 9%, transparent), var(--motion-hover)) !important;
   color: var(--motion-strong) !important;
 }
 
@@ -16643,7 +16980,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-preview-close-btn:hover {
-  background: color-mix(in srgb, var(--motion-strong) 16%, var(--motion-raised)) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 16%, var(--motion-raised)), var(--motion-hover)) !important;
 }
 
 .om-ads-preview-shell {
@@ -16893,7 +17230,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-lightbox-dl-link:hover {
-  background: color-mix(in srgb, var(--motion-strong) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 14%, transparent), var(--motion-hover));
 }
 
 /* ==========================================================================
@@ -17586,7 +17923,7 @@ div.om-studio-output:hover {
   flex-direction: column;
   border-radius: 16px;
   overflow: hidden;
-  background: var(--motion-raised, var(--motion-bg));
+  background: var(--motion-floating-surface);
   border: 1px solid color-mix(in srgb, var(--motion-strong) 10%, transparent);
   box-shadow: 0 28px 80px color-mix(in srgb, var(--motion-scrim-solid) 72%, transparent);
 }
@@ -17629,7 +17966,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-export-close:hover {
-  background: color-mix(in srgb, var(--motion-strong) 8%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 8%, transparent), var(--motion-hover)) !important;
   color: var(--motion-strong) !important;
 }
 
@@ -17661,7 +17998,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-export-channel-row:hover {
-  background: color-mix(in srgb, var(--motion-strong) 5%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 5%, transparent), var(--motion-hover)) !important;
 }
 
 .om-ads-export-channel-row[aria-checked="true"] {
@@ -17779,7 +18116,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-cat-tab[aria-selected="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 12%, transparent) !important;
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 12%, transparent), var(--motion-chrome-active)) !important;
   color: var(--motion-strong) !important;
   font-weight: var(--motion-weight-semibold) !important;
 }
@@ -17799,7 +18136,7 @@ div.om-studio-output:hover {
 }
 
 .om-ads-cat-tab[aria-selected="true"] .om-ads-cat-tab-count {
-  background: color-mix(in srgb, var(--motion-strong) 16%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-strong) 16%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
 }
 
@@ -17807,430 +18144,3 @@ div.om-studio-output:hover {
   color: var(--motion-accent);
 }
 
-.om-ads-cat-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* Deliverable-First 5-Category Grids (Covers / Social / Store Shots / Video / Offers) */
-.om-ads-deliv-grid {
-  display: grid;
-  gap: 14px;
-}
-
-.om-ads-deliv-grid--4 {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.om-ads-deliv-grid--3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.om-ads-deliv-grid--video {
-  grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr);
-}
-
-.om-ads-deliv-grid--video .om-ads-store-asset-media {
-  aspect-ratio: auto;
-  height: 256px;
-}
-
-.om-ads-deliv-ratio-stage {
-  position: relative;
-  width: 100%;
-  height: 154px;
-  padding: 14px;
-  border-radius: 12px;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--motion-strong) 3%, var(--motion-inset));
-  border: 1px solid color-mix(in srgb, var(--motion-strong) 6%, transparent);
-  transition: border-color var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.om-ads-deliv-ratio-stage:hover {
-  border-color: color-mix(in srgb, var(--motion-strong) 16%, transparent);
-}
-
-.om-ads-deliv-ratio-stage--tall {
-  height: 196px;
-}
-
-.om-ads-deliv-ratio-stage--video {
-  height: 256px;
-}
-
-.om-ads-deliv-ratio-frame {
-  position: relative;
-  max-width: 100%;
-  max-height: 100%;
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.om-ads-deliv-ratio-frame[data-ratio="2-1"] {
-  width: 100%;
-  aspect-ratio: 2 / 1;
-}
-
-.om-ads-deliv-ratio-frame[data-ratio="16-9"] {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-}
-
-.om-ads-deliv-ratio-frame[data-ratio="1-1"] {
-  height: 100%;
-  aspect-ratio: 1 / 1;
-}
-
-.om-ads-deliv-ratio-frame[data-ratio="2-3"] {
-  height: 100%;
-  aspect-ratio: 2 / 3;
-}
-
-.om-ads-deliv-ratio-frame[data-ratio="3-4"] {
-  height: 100%;
-  aspect-ratio: 3 / 4;
-}
-
-.om-ads-deliv-ratio-frame[data-ratio="9-16"] {
-  height: 100%;
-  aspect-ratio: 9 / 16;
-}
-
-.om-ads-deliv-ratio-frame img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transition: transform 240ms ease;
-}
-
-.om-ads-deliv-ratio-stage:hover .om-ads-deliv-ratio-frame img {
-  transform: scale(1.03);
-}
-
-.om-ads-deliv-card-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-/* Single Source Reference Context Strip (Game Mode Blueprint -> Generated Flow) */
-.om-ads-ref-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--motion-panel) 92%, var(--motion-strong) 4%);
-  border: 1px solid color-mix(in srgb, var(--motion-border) 75%, transparent);
-}
-
-.om-ads-ref-strip[data-ready="true"] {
-  border-color: color-mix(in srgb, var(--motion-success) 36%, var(--motion-border));
-}
-
-.om-ads-ref-strip-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.om-ads-ref-strip-thumb {
-  width: 60px;
-  height: 36px;
-  border-radius: 7px;
-  object-fit: cover;
-  flex-shrink: 0;
-  border: 1px solid color-mix(in srgb, var(--motion-strong) 14%, transparent);
-}
-
-.om-ads-ref-strip-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.om-ads-ref-strip-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-
-.om-ads-ref-strip-kicker {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--motion-strong) 9%, transparent);
-  color: var(--motion-muted);
-  white-space: nowrap;
-}
-
-.om-ads-ref-strip-title strong {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--motion-strong);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.om-ads-ref-strip-copy p {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--motion-muted);
-  line-height: 1.4;
-}
-
-.om-ads-ref-reset-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border-radius: 8px;
-  font-size: 11.5px;
-  color: var(--motion-muted);
-  background: color-mix(in srgb, var(--motion-strong) 6%, transparent);
-  border: 1px solid color-mix(in srgb, var(--motion-border) 70%, transparent);
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: color 140ms ease, background 140ms ease;
-}
-
-.om-ads-ref-reset-btn:hover {
-  color: var(--motion-strong);
-  background: color-mix(in srgb, var(--motion-strong) 11%, transparent);
-}
-
-/* Pre-Generation Minimal Proportion Artboards */
-.om-ads-blueprint {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 12px;
-  box-sizing: border-box;
-  background: color-mix(in srgb, var(--motion-strong) 4%, var(--motion-panel));
-  border: 1px solid color-mix(in srgb, var(--motion-strong) 11%, transparent);
-  border-radius: inherit;
-  overflow: hidden;
-  transition: border-color var(--motion-duration-fast) var(--motion-ease-out),
-    background var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.om-ads-clickable-preview:hover .om-ads-blueprint {
-  border-color: color-mix(in srgb, var(--motion-strong) 22%, transparent);
-  background: color-mix(in srgb, var(--motion-strong) 6%, var(--motion-panel));
-}
-
-.om-ads-blueprint[data-variant="icon-squircle"] {
-  border-radius: 22.5%;
-}
-
-.om-ads-blueprint[data-phase="making"] {
-  border-color: color-mix(in srgb, var(--motion-accent) 45%, transparent);
-}
-
-.om-ads-blueprint-spec {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  font-family: var(--motion-font-mono);
-  font-size: 11px;
-  font-weight: var(--motion-weight-medium);
-  letter-spacing: 0.02em;
-  color: color-mix(in srgb, var(--motion-muted) 88%, transparent);
-  text-align: center;
-  line-height: 1.3;
-}
-
-.om-ads-blueprint-spec-line {
-  white-space: nowrap;
-}
-
-.om-ads-blueprint-play {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--motion-strong) 16%, transparent);
-  color: var(--motion-muted);
-}
-
-.om-ads-blueprint-status {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 5px;
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--motion-muted);
-  background: color-mix(in srgb, var(--motion-canvas) 82%, transparent);
-  border: 1px solid color-mix(in srgb, var(--motion-strong) 10%, transparent);
-}
-
-.om-ads-blueprint-status[data-phase="making"] {
-  color: var(--motion-strong);
-  border-color: color-mix(in srgb, var(--motion-accent) 50%, transparent);
-}
-
-/* Generated State Reveal + Per-Slot Art-Directed Framing */
-@keyframes omAdsRevealIn {
-  from {
-    opacity: 0;
-    transform: scale(1.03);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.om-ads-reveal-media {
-  animation: omAdsRevealIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.om-ads-deliv-ratio-frame[data-crop="icon"] img {
-  object-position: 50% 42%;
-  transform: scale(1.16);
-}
-
-.om-ads-deliv-ratio-stage:hover .om-ads-deliv-ratio-frame[data-crop="icon"] img {
-  transform: scale(1.2);
-}
-
-.om-ads-deliv-ratio-frame[data-crop="vertical"] img,
-.om-ads-reveal-media[data-crop="vertical"] {
-  object-position: 58% 45%;
-}
-
-.om-ads-reveal-media[data-crop="shot-1"] {
-  object-position: 35% 50%;
-}
-
-.om-ads-reveal-media[data-crop="shot-2"] {
-  object-position: 70% 35%;
-}
-
-.om-ads-reveal-media[data-crop="shot-3"] {
-  object-position: 50% 62%;
-}
-
-.om-ads-gen-banner-lockup {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  padding: 8px 10px;
-  background: linear-gradient(
-    to top,
-    color-mix(in srgb, var(--motion-canvas) 78%, transparent) 0%,
-    transparent 62%
-  );
-  pointer-events: none;
-}
-
-.om-ads-gen-banner-lockup strong {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--motion-strong);
-  text-transform: uppercase;
-  text-shadow: 0 1px 4px color-mix(in srgb, var(--motion-canvas) 85%, transparent);
-}
-
-.om-ads-gen-shot-callout {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  padding: 3px 9px;
-  border-radius: 6px;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--motion-strong);
-  background: color-mix(in srgb, var(--motion-canvas) 72%, transparent);
-  border: 1px solid color-mix(in srgb, var(--motion-strong) 16%, transparent);
-  backdrop-filter: blur(8px);
-  pointer-events: none;
-}
-
-@media (max-width: 1180px) {
-  .om-ads-progress-slots {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .om-ads-deliv-grid--4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .om-ads-deliv-grid--3,
-  .om-ads-deliv-grid--video,
-  .om-ads-store-mockup-body,
-  .om-ads-social-mockup-grid,
-  .om-ads-ingame-grid,
-  .om-ads-steam-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 720px) {
-  .om-ads-deliv-grid--4 {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .om-ads-cat-bar {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .om-ads-cat-tabs {
-    max-width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .om-ads-cat-tabs::-webkit-scrollbar {
-    display: none;
-  }
-  .om-ads-ref-strip {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
-  .om-ads-platform-block-head {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-  }
-  .om-ads-preview-dock {
-    width: min(94vw, 480px);
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-    border-radius: 16px;
-  }
-  .om-ads-preview-dock-actions {
-    justify-content: flex-end;
-    flex-wrap: wrap;
-  }
-  .om-fr-hero[data-track="game"] .om-fr-showcase-card {
-    height: 204px;
-  }
-}

@@ -1,3 +1,5 @@
+import { motionLaneEnabled } from '../utils/motionLane';
+import { dispatchPrivateAccountChanged } from './swrCache';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
@@ -277,7 +279,8 @@ function EntitlementMarketingModal({
           if (sessionAnnounced) return;
           sessionAnnounced = true;
           clearAuthPendingDraft();
-          window.dispatchEvent(new Event('motion:account-changed'));
+          // The lane callback already published the cross-tab result, including same-account retries.
+          dispatchPrivateAccountChanged(false, motionLaneEnabled());
         };
         const popupUrl = buildLoginUrl(returnTo, { hookId, entryId, popup: true, popupAttemptId: attemptId });
         void openAuthPopup(popupUrl, {

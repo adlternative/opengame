@@ -1,11 +1,55 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import ts from 'typescript';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const readRepoFile = (relPath: string) => readFileSync(path.join(repoRoot, relPath), 'utf8');
 const statRepoFile = (relPath: string) => statSync(path.join(repoRoot, relPath));
+
+/** Follow only eager local value imports; type imports and lazy routes do not enter the initial chunk. */
+function eagerImportPaths(source: string): string[] {
+  const ast = ts.createSourceFile('route.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const paths: string[] = [];
+  for (const node of ast.statements) {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const clause = node.importClause;
+      if (clause?.isTypeOnly) continue;
+      if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)
+        && !clause.name && clause.namedBindings.elements.length > 0 && clause.namedBindings.elements.every(item => item.isTypeOnly)) continue;
+      paths.push(node.moduleSpecifier.text);
+    }
+    if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      if (node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.every(item => item.isTypeOnly)) continue;
+      paths.push(node.moduleSpecifier.text);
+    }
+  }
+  return paths;
+}
+
+function eagerImportGraph(entry: string, read: (file: string) => string, resolve: (from: string, specifier: string) => string | null): Map<string, string[]> {
+  const graph = new Map<string, string[]>();
+  const visit = (file: string, chain: string[]) => {
+    if (graph.has(file)) return;
+    graph.set(file, chain);
+    for (const specifier of eagerImportPaths(read(file))) {
+      const target = resolve(file, specifier);
+      if (target) visit(target, [...chain, target]);
+    }
+  };
+  visit(entry, [entry]);
+  return graph;
+}
+
+function resolveLocalModule(from: string, specifier: string): string | null {
+  if (!specifier.startsWith('.')) return null;
+  const base = path.resolve(repoRoot, path.dirname(from), specifier);
+  const candidates = [base, ...['.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.tsx'].map(extension => base + extension)];
+  if (base.endsWith('.js')) candidates.push(base.slice(0, -3) + '.ts');
+  const file = candidates.find(candidate => existsSync(candidate) && statSync(candidate).isFile() && /\.(?:[cm]?js|tsx?)$/.test(candidate));
+  return file ? path.relative(repoRoot, file).split(path.sep).join('/') : null;
+}
 
 const MEDIA_IMAGE_BUDGETS_BYTES: ReadonlyArray<{ path: string; maxBytes: number }> = [
   { path: 'studio/src/motion/scene-art/apollo-11.webp', maxBytes: 160 * 1024 },
@@ -67,11 +111,33 @@ describe('Studio media and route bundle performance budgets (Wave 2)', () => {
       'studio/src/motion/FableModelHubView.tsx',
       'studio/src/motion/FableShowcasePrimitives.tsx',
       'studio/src/motion/model-hubs/fableCollection.ts',
-      'studio/src/scenario/ScenarioStudioView.tsx',
     ]) {
       const source = readRepoFile(relPath);
       expect(source, `${relPath} should import gameCatalogRuntime instead of gameCatalog`).not.toMatch(/from\s+['"][^'"]*\/gameCatalog['"]/);
       expect(source, `${relPath} should import gameCatalogRuntime`).toMatch(/from\s+['"][^'"]*gameCatalogRuntime['"]/);
     }
   });
+
+  it('keeps the commerce workbench eager graph free of bundled game templates without requiring an unused game adapter', () => {
+    const graph = eagerImportGraph('studio/src/scenario/ScenarioStudioView.tsx', readRepoFile, resolveLocalModule);
+    const forbidden = [...graph].filter(([file]) => /(?:^|\/)game(?:Bundled)?Catalog\.[cm]?[jt]sx?$/.test(file));
+    expect(forbidden.map(([, chain]) => chain.join(' -> '))).toEqual([]);
+    for (const [file] of graph) {
+      expect(readRepoFile(file), file).not.toMatch(/import\.meta\.glob[^;]*templates\/games\//s);
+    }
+  });
+
+  it('checks transitive value imports and re-exports while excluding type-only and lazy imports', () => {
+    const files: Record<string, string> = {
+      entry: `import type { Game } from 'gameCatalog'; import { type Card } from 'gameCatalog'; import { show } from 'helper'; const lazy = () => import('lazy');`,
+      helper: `export { games } from 'gameCatalog';`,
+      gameCatalog: 'export const games = [];',
+    };
+    const graph = eagerImportGraph('entry', file => files[file], (_from, specifier) => specifier);
+    expect([...graph.keys()]).toEqual(['entry', 'helper', 'gameCatalog']);
+    expect(graph.get('gameCatalog')).toEqual(['entry', 'helper', 'gameCatalog']);
+    expect(graph.has('lazy')).toBe(false);
+    expect(eagerImportPaths(`import type { Game } from 'gameCatalog'; export type { Card } from 'gameCatalog';`)).toEqual([]);
+  });
+
 });

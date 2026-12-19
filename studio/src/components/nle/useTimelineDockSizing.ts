@@ -10,7 +10,7 @@ export function useTimelineDockSizing(source: string) {
   const footer = useRef<HTMLDivElement>(null);
   const content = useRef(128);
   const measure = useCallback(() => {
-    if (mvp) controller?.setTimelineContentHeight?.(content.current + (toolbar.current?.offsetHeight ?? 0) + (footer.current?.offsetHeight ?? 0) + 8, source);
+    if (mvp) controller?.setTimelineContentHeight?.(content.current + (toolbar.current?.offsetHeight ?? 0) + (footer.current?.offsetHeight ?? 0), source);
   }, [controller, mvp, source]);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(measure);

@@ -76,6 +76,8 @@ export interface GatewayTaskError {
   readonly outcomeUnknown?: boolean;
   /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
   readonly upstreamCode?: string;
+  /** Explicit upstream cooldown delay in milliseconds parsed from `Retry-After` or reset metadata. */
+  readonly retryAfterMs?: number;
 }
 
 export interface GatewayTaskPollResult {
@@ -205,11 +207,19 @@ export class GatewayError extends Error {
   readonly outcomeUnknown: boolean;
   /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
   readonly upstreamCode?: string;
+  /** Explicit upstream cooldown delay in milliseconds parsed from `Retry-After` or reset metadata. */
+  readonly retryAfterMs?: number;
 
   constructor(
     code: string,
     message?: string,
-    options: { status?: number; retryable?: boolean; outcomeUnknown?: boolean; upstreamCode?: string } = {},
+    options: {
+      status?: number;
+      retryable?: boolean;
+      outcomeUnknown?: boolean;
+      upstreamCode?: string;
+      retryAfterMs?: number;
+    } = {},
   ) {
     super(message ?? GATEWAY_ERROR_MESSAGES[code] ?? 'OpenDesign model gateway request failed');
     this.name = 'GatewayError';
@@ -218,6 +228,7 @@ export class GatewayError extends Error {
     this.retryable = options.retryable ?? false;
     this.outcomeUnknown = options.outcomeUnknown ?? OUTCOME_UNKNOWN_CODES.has(code);
     this.upstreamCode = options.upstreamCode;
+    this.retryAfterMs = options.retryAfterMs;
   }
 }
 
@@ -232,22 +243,32 @@ export function normalizeGatewayErrorCode(code: string): string {
 }
 
 export function classifyGatewayError(
-  { rawCode, status, retryable }: { rawCode?: string; status?: number; retryable?: boolean },
+  {
+    rawCode,
+    status,
+    retryable,
+    retryAfterMs,
+  }: { rawCode?: string; status?: number; retryable?: boolean; retryAfterMs?: number },
   fallbackCode?: string,
 ): GatewayTaskError {
   const upstreamCode = rawCode ?? (status !== undefined ? `http_${status}` : undefined);
   let code = rawCode ? normalizeGatewayErrorCode(rawCode) : fallbackCode;
   if (status === 408 || status === 504) code = 'upstream_timeout';
-  if (status === 429 && !(code && CONCURRENCY_GATE_ERROR_CODES.has(code))) {
+  if (status === 429 && !(code && (CONCURRENCY_GATE_ERROR_CODES.has(code) || code === 'model_limit_exceeded'))) {
     code = 'rate_limited';
   }
   code ??= defaultGatewayErrorCode(status);
+  const validRetryAfterMs =
+    typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0
+      ? Math.round(retryAfterMs)
+      : undefined;
   return {
     code,
     message: normalizeGatewayErrorMessage(code, status),
     retryable: retryable ?? false,
     outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
     ...(upstreamCode ? { upstreamCode } : {}),
+    ...(validRetryAfterMs !== undefined ? { retryAfterMs: validRetryAfterMs } : {}),
   };
 }
 

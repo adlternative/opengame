@@ -8,11 +8,13 @@ import { applyImageToHtml, scenarioStarterPage, type EmbedImageTarget } from '..
 import { generatedScenarioMediaName } from '../shared/scenario-media-names.ts';
 import { isAutomaticScenarioPrompt, scenarioStepPrompt } from '../shared/scenario-prompts.ts';
 import {
+  isScenarioJobPending,
   SCENARIO_LIMITS,
   type IterationOutput,
   type PoolItem,
   type PoolRef,
   type ScenarioBundleReceipt,
+  type ScenarioJobState,
   type ScenarioRun,
   type ScenarioRunSummary,
   type ScenarioStepState,
@@ -33,6 +35,8 @@ import type { WorkspaceStore } from '../workspace.ts';
 import type { OmTracking } from '../shared/tracking.ts';
 import { slug } from '../tracking/core.ts';
 import { BundleBuildError, buildScenarioBundle } from './scenario-bundle.ts';
+import { summarizeRun } from './scenario-run-summary.ts';
+import type { ScenarioRecordStore } from '../src/contracts/scenario-store.ts';
 
 function safeScenarioSlug(value: string): string {
   return slug.test(value) ? value : 'other';
@@ -67,10 +71,14 @@ export class ScenarioError extends Error {
 export type ScenarioHost = {
   origin: () => string;
   assets: (input: Record<string, unknown>) => Promise<any>;
-  design: DesignProjects;
+  design?: DesignProjects;
   resolveAsset: DesignAssetResolver;
+  readAssetBytes?: (ref: { assetId: string; versionId: string }) => Promise<{ data: Buffer; filename: string }>;
+  readMotionCatalog?: () => Promise<MotionCatalog>;
   createMotionProject: (input: Record<string, unknown>) => Promise<any>;
   exportMotionArchive: (input: { action: 'export'; requestId: string; projectIds: string[] }) => Promise<any>;
+  readMotionArchiveBytes?: (archive: any) => Promise<Buffer>;
+  signBundleDownload?: (input: { bundleId: string; runId: string }) => { signedDownloadUrl: string; expiresAt: number };
 };
 
 type RequestReceipt = { inputHash: string; result: unknown };
@@ -189,36 +197,6 @@ function isProviderUnavailableMessage(message: string): boolean {
   return /selected model is unavailable|configure an available provider|api key required|no .* provider/i.test(message);
 }
 
-function summarizeRun(run: ScenarioRun): ScenarioRunSummary {
-  const scenario = findScenario(run.scenarioId);
-  const validStepIds = scenario ? new Set(scenario.steps.map(step => step.id)) : null;
-  const stepStates = Object.entries(run.steps)
-    .filter(([stepId]) => !validStepIds || validStepIds.has(stepId))
-    .map(([, step]) => step);
-  const doneSteps = stepStates.filter(step => step.status === 'done').length;
-  let pendingJobs = 0;
-  for (const step of stepStates) {
-    for (const iter of step.iterations) {
-      if (iter.job && (iter.job.state === 'queued' || iter.job.state === 'running')) {
-        pendingJobs += 1;
-      }
-    }
-  }
-  return {
-    id: run.id,
-    scenarioId: run.scenarioId,
-    title: run.title,
-    createdAt: run.createdAt,
-    updatedAt: run.updatedAt,
-    archivedAt: run.archivedAt,
-    revision: run.revision,
-    activeStepId: run.activeStepId,
-    poolCount: run.pool.length,
-    doneSteps,
-    pendingJobs,
-  };
-}
-
 function computeDefaultBindings(run: ScenarioRun, scenario: ScenarioDefinition): ScenarioRun {
   const poolById = new Map(run.pool.map(item => [item.id, item]));
   const activePoolOutputs = (stepId: string, kinds?: PoolKind[]): string[] => {
@@ -251,10 +229,9 @@ function computeDefaultBindings(run: ScenarioRun, scenario: ScenarioDefinition):
 
     if (def.type === 'image' && !Object.hasOwn(bindings, 'references')) {
       if (def.scenes?.includes('image-blend') || def.scenes?.includes('image-edit')) {
-        const personaRefs = run.pool
+        bindings.references = run.pool
           .filter(item => item.kind === 'image' && item.source === 'upload' && item.tags.some(t => t === 'persona' || t === 'product'))
           .map(item => item.id);
-        bindings.references = def.scenes?.includes('image-blend') ? personaRefs : [];
       } else {
         bindings.references = [];
       }
@@ -328,13 +305,15 @@ export class ScenarioRuns {
   private readonly requestsDir: string;
   private readonly bundlesDir: string;
   private readonly lockPath: string;
+  private readonly records?: ScenarioRecordStore;
   private store?: WorkspaceStore;
   private tracking?: OmTracking;
 
-  constructor(dataDirectory: string, store?: WorkspaceStore, tracking?: OmTracking) {
+  constructor(dataDirectory: string, store?: WorkspaceStore, tracking?: OmTracking, records?: ScenarioRecordStore) {
     this.dataDirectory = path.resolve(dataDirectory);
     this.store = store;
     this.tracking = tracking;
+    this.records = records;
     this.root = path.join(this.dataDirectory, 'scenarios');
     this.runsDir = path.join(this.root, 'runs');
     this.requestsDir = path.join(this.root, 'requests');
@@ -384,6 +363,7 @@ export class ScenarioRuns {
   }
 
   private async ensureDirs() {
+    if (this.records) return;
     await Promise.all([
       mkdir(this.runsDir, { recursive: true, mode: 0o700 }),
       mkdir(this.requestsDir, { recursive: true, mode: 0o700 }),
@@ -392,6 +372,7 @@ export class ScenarioRuns {
   }
 
   private async lock<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.records) return this.records.withLock(fn);
     await this.ensureDirs();
     return withProcessLock(this.lockPath, fn);
   }
@@ -405,8 +386,10 @@ export class ScenarioRuns {
   }
 
   private async readReceipt<T>(scope: string, requestId: string, inputHash: string): Promise<T | null> {
-    const file = this.receiptPath(scope, requestId);
-    const existing = await jsonFile<RequestReceipt | null>(file, null);
+    const rid = validateRequestId(requestId);
+    const existing = this.records
+      ? await this.records.readReceipt(scope, rid)
+      : await jsonFile<RequestReceipt | null>(this.receiptPath(scope, rid), null);
     if (!existing) return null;
     if (existing.inputHash !== inputHash) {
       throw new ScenarioError('INVALID_ARGUMENT', 'requestId already used with different arguments');
@@ -415,14 +398,21 @@ export class ScenarioRuns {
   }
 
   private async writeReceipt(scope: string, requestId: string, inputHash: string, result: unknown) {
-    await atomicJson(this.receiptPath(scope, requestId), { inputHash, result });
+    const rid = validateRequestId(requestId);
+    if (this.records) {
+      await this.records.writeReceipt(scope, rid, { inputHash, result });
+      return;
+    }
+    await atomicJson(this.receiptPath(scope, rid), { inputHash, result });
   }
 
   private async readRunRaw(runId: string): Promise<ScenarioRun> {
-    const file = this.runPath(runId);
-    const run = await jsonFile<ScenarioRun | null>(file, null);
-    if (!run || run.schemaVersion !== 1 || run.id !== runId) {
-      throw new ScenarioError('RUN_NOT_FOUND', `Scenario run ${runId} not found`);
+    const validId = validateUuid(runId, 'runId');
+    const run = this.records
+      ? ((await this.records.read(validId)) as ScenarioRun | null)
+      : await jsonFile<ScenarioRun | null>(this.runPath(validId), null);
+    if (!run || run.schemaVersion !== 1 || run.id !== validId) {
+      throw new ScenarioError('RUN_NOT_FOUND', `Scenario run ${validId} not found`);
     }
     return run;
   }
@@ -432,14 +422,28 @@ export class ScenarioRuns {
     if (Buffer.byteLength(serialized, 'utf8') > SCENARIO_LIMITS.runBytes) {
       throw new ScenarioError('LIMIT_EXCEEDED', 'Scenario run exceeds 2 MB size limit. Start a new run.');
     }
+    if (this.records) {
+      await this.records.save(run);
+      return;
+    }
     await atomicJson(this.runPath(run.id), run);
   }
 
-  private async readMotionCatalog(): Promise<MotionCatalog> {
+  private async readMotionCatalog(host?: ScenarioHost): Promise<MotionCatalog> {
+    if (host?.readMotionCatalog) {
+      return host.readMotionCatalog();
+    }
     if (this.store) {
       return this.store.projectCatalog();
     }
     return jsonFile<MotionCatalog>(path.join(this.dataDirectory, 'projects.json'), { projects: [], sessions: [] });
+  }
+
+  private requireDesign(host: ScenarioHost): DesignProjects {
+    if (!host.design) {
+      throw new ScenarioError('UNSUPPORTED', 'Design Studio is not enabled on this server');
+    }
+    return host.design;
   }
 
   private requireScenario(scenarioId: unknown): ScenarioDefinition {
@@ -632,25 +636,35 @@ export class ScenarioRuns {
     if (input.scenarioId !== undefined) this.requireScenario(input.scenarioId);
     const offset = Math.max(0, Math.floor(Number(input.offset ?? 0) || 0));
     const limit = Math.max(1, Math.min(100, Math.floor(Number(input.limit ?? 50) || 50)));
-    const names = await readdir(this.runsDir).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return [];
-      throw error;
-    });
-
     const loaded: ScenarioRun[] = [];
-    for (const name of names) {
-      if (!name.endsWith('.json')) continue;
-      const runId = name.slice(0, -5);
-      if (!UUID_RE.test(runId)) continue;
-      try {
-        const parsed = await jsonFile<ScenarioRun | null>(path.join(this.runsDir, name), null);
-        if (!parsed || parsed.schemaVersion !== 1 || parsed.id !== runId || !findScenario(parsed.scenarioId)) {
-          console.warn(`[scenario-runs] Skipping invalid scenario run file: ${name}`);
+    if (this.records) {
+      const rows = await this.records.list();
+      for (const raw of rows) {
+        const parsed = raw as unknown as ScenarioRun | null;
+        if (!parsed || parsed.schemaVersion !== 1 || !UUID_RE.test(parsed.id) || !findScenario(parsed.scenarioId)) {
           continue;
         }
         loaded.push(parsed);
-      } catch (error) {
-        console.warn(`[scenario-runs] Skipping unreadable scenario run file ${name}:`, error instanceof Error ? error.message : String(error));
+      }
+    } else {
+      const names = await readdir(this.runsDir).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      for (const name of names) {
+        if (!name.endsWith('.json')) continue;
+        const runId = name.slice(0, -5);
+        if (!UUID_RE.test(runId)) continue;
+        try {
+          const parsed = await jsonFile<ScenarioRun | null>(path.join(this.runsDir, name), null);
+          if (!parsed || parsed.schemaVersion !== 1 || parsed.id !== runId || !findScenario(parsed.scenarioId)) {
+            console.warn(`[scenario-runs] Skipping invalid scenario run file: ${name}`);
+            continue;
+          }
+          loaded.push(parsed);
+        } catch (error) {
+          console.warn(`[scenario-runs] Skipping unreadable scenario run file ${name}:`, error instanceof Error ? error.message : String(error));
+        }
       }
     }
 
@@ -945,7 +959,7 @@ export class ScenarioRuns {
           } else if (ref.type === 'design') {
             let project;
             try {
-              project = await host.design.get(ref.projectId, host.origin());
+              project = await this.requireDesign(host).get(ref.projectId, host.origin());
             } catch (error) {
               if (error instanceof DesignError && error.code === 'NOT_FOUND') {
                 throw new ScenarioError('INVALID_ARGUMENT', `Design project ${ref.projectId} not found`);
@@ -961,7 +975,7 @@ export class ScenarioRuns {
               tags,
             });
           } else if (ref.type === 'motion') {
-            const catalog = await this.readMotionCatalog();
+            const catalog = await this.readMotionCatalog(host);
             const proj = catalog.projects.find(p => p.id === ref.projectId && !p.trashedAt);
             if (!proj) throw new ScenarioError('INVALID_ARGUMENT', `Motion project ${ref.projectId} not found`);
             const session = catalog.sessions?.find(s => s.artifacts.some(a => a.projectId === proj.id));
@@ -1119,13 +1133,21 @@ export class ScenarioRuns {
         }
 
         const outputs = input.iteration.outputs ?? [];
+        let briefPatch: Record<string, string | string[]> | null = null;
         for (const out of outputs) {
           if (out.type === 'pool' && !poolIds.has(out.poolItemId)) {
             throw new ScenarioError('POOL_ITEM_NOT_FOUND', `Output pool item ${out.poolItemId} not found`);
           }
           if (out.type === 'brief') {
-            validateBriefPatch(scenario, out.values);
+            const validated = validateBriefPatch(scenario, out.values);
+            briefPatch = briefPatch ? { ...briefPatch, ...validated } : validated;
           }
+        }
+
+        if (briefPatch) {
+          const previousBrief = run.brief;
+          run.brief = { ...previousBrief, ...briefPatch };
+          this.seedPrompts(run, scenario, previousBrief);
         }
 
         const created = this.pushIteration(step, {
@@ -1150,7 +1172,9 @@ export class ScenarioRuns {
         }
 
         step.activeIterationId = created.id;
-        if (step.status === 'todo') {
+        if (stepDef.type === 'brief' && briefPatch && (step.status === 'todo' || step.status === 'in-progress')) {
+          step.status = 'done';
+        } else if (step.status === 'todo') {
           step.status = 'in-progress';
         }
         return { run, iteration: created };
@@ -1257,6 +1281,12 @@ export class ScenarioRuns {
             jobId: job.id,
             state: job.state,
             ...(typeof job.phase === 'string' ? { phase: job.phase } : {}),
+            ...(job.queueReason === 'concurrency_limit' || job.queueReason === 'server_busy'
+              ? { queueReason: job.queueReason }
+              : {}),
+            ...(typeof job.concurrencyLimit === 'number' && Number.isFinite(job.concurrencyLimit) && job.concurrencyLimit >= 1
+              ? { concurrencyLimit: job.concurrencyLimit }
+              : {}),
             modality: input.modality,
             model: input.model,
             ...(job.error ? { error: job.error } : {}),
@@ -1283,7 +1313,7 @@ export class ScenarioRuns {
     const pending: { stepId: string; iterationId: string; jobId: string; modality: 'image' | 'video' | 'audio' }[] = [];
     for (const step of Object.values(snapshot.steps)) {
       for (const iter of step.iterations) {
-        if (iter.job && (iter.job.state === 'queued' || iter.job.state === 'running')) {
+        if (iter.job && isScenarioJobPending(iter.job.state)) {
           pending.push({ stepId: step.stepId, iterationId: iter.id, jobId: iter.job.jobId, modality: iter.job.modality });
         }
       }
@@ -1296,8 +1326,10 @@ export class ScenarioRuns {
     type SyncUpdate = {
       stepId: string;
       iterationId: string;
-      state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+      state: ScenarioJobState;
       phase?: string;
+      queueReason?: 'concurrency_limit' | 'server_busy';
+      concurrencyLimit?: number;
       error?: string;
       resolvedAssets: { assetId: string; versionId: string; label: string; kind: PoolKind }[];
     };
@@ -1342,6 +1374,12 @@ export class ScenarioRuns {
         iterationId: item.iterationId,
         state: job.state,
         ...(typeof job.phase === 'string' ? { phase: job.phase } : {}),
+        ...(job.queueReason === 'concurrency_limit' || job.queueReason === 'server_busy'
+          ? { queueReason: job.queueReason }
+          : {}),
+        ...(typeof job.concurrencyLimit === 'number' && Number.isFinite(job.concurrencyLimit) && job.concurrencyLimit >= 1
+          ? { concurrencyLimit: job.concurrencyLimit }
+          : {}),
         ...(job.error ? { error: job.error } : {}),
         resolvedAssets,
       });
@@ -1357,10 +1395,20 @@ export class ScenarioRuns {
         const iter = step?.iterations.find(candidate => candidate.id === update.iterationId);
         if (!step || !iter || !iter.job) continue;
 
-        if (iter.job.state !== update.state || iter.job.phase !== update.phase || iter.job.error !== update.error) {
+        if (
+          iter.job.state !== update.state
+          || iter.job.phase !== update.phase
+          || iter.job.queueReason !== update.queueReason
+          || iter.job.concurrencyLimit !== update.concurrencyLimit
+          || iter.job.error !== update.error
+        ) {
           iter.job.state = update.state;
           if (update.phase !== undefined) iter.job.phase = update.phase;
           else delete iter.job.phase;
+          if (update.queueReason !== undefined) iter.job.queueReason = update.queueReason;
+          else delete iter.job.queueReason;
+          if (update.concurrencyLimit !== undefined) iter.job.concurrencyLimit = update.concurrencyLimit;
+          else delete iter.job.concurrencyLimit;
           if (update.error !== undefined) iter.job.error = update.error;
           else delete iter.job.error;
           changed = true;
@@ -1487,39 +1535,49 @@ export class ScenarioRuns {
         }
         const pageTitle = input.title ? validateTitle(input.title) : `${snapshot.title} · ${stepDef.title}`.slice(0, 120);
 
-        if (input.mode === 'template') {
-          if (!input.templateId) throw new ScenarioError('INVALID_ARGUMENT', 'templateId is required for template mode');
-          const project = await host.design.create(
-            { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, templateId: input.templateId, title: pageTitle },
-            host.origin(),
-          );
-          return project;
-        }
-        if (input.mode === 'blank') {
-          const project = await host.design.create(
+        const design = this.requireDesign(host);
+        try {
+          if (input.mode === 'template') {
+            if (!input.templateId) throw new ScenarioError('INVALID_ARGUMENT', 'templateId is required for template mode');
+            const project = await design.create(
+              { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, templateId: input.templateId, title: pageTitle },
+              host.origin(),
+            );
+            return project;
+          }
+          if (input.mode === 'blank') {
+            const project = await design.create(
+              { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, title: pageTitle },
+              host.origin(),
+            );
+            return project;
+          }
+          // starter
+          const created = await design.create(
             { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, title: pageTitle },
             host.origin(),
           );
-          return project;
+          const files = scenarioStarterPage(stepDef.page.recipe, snapshot.brief, snapshot.locale);
+          const written = await design.write(
+            created.id,
+            {
+              requestId: derivedRequestId(input.requestId, 'design-write'),
+              expectedRevision: created.revision,
+              files,
+              summary: 'Scenario starter page',
+              source: 'manual',
+            },
+            host.origin(),
+          );
+          return written.project;
+        } catch (error) {
+          if (error instanceof DesignError) {
+            if (error.code === 'VERSION_CONFLICT') throw new ScenarioError('DESIGN_CONFLICT', error.message);
+            if (error.code === 'UNSUPPORTED') throw new ScenarioError('UNSUPPORTED', error.message);
+            throw new ScenarioError('INVALID_ARGUMENT', error.message);
+          }
+          throw error;
         }
-        // starter
-        const created = await host.design.create(
-          { requestId: derivedRequestId(input.requestId, 'design-create'), scenario: stepDef.page.designScenario, title: pageTitle },
-          host.origin(),
-        );
-        const files = scenarioStarterPage(stepDef.page.recipe, snapshot.brief, snapshot.locale);
-        const written = await host.design.write(
-          created.id,
-          {
-            requestId: derivedRequestId(input.requestId, 'design-write'),
-            expectedRevision: created.revision,
-            files,
-            summary: 'Scenario starter page',
-            source: 'manual',
-          },
-          host.origin(),
-        );
-        return written.project;
       },
       (run, scenario, project) => {
         const stepDef = this.requireStep(scenario, input.stepId);
@@ -1601,13 +1659,23 @@ export class ScenarioRuns {
           throw error;
         }
 
+        const design = this.requireDesign(host);
+        let assetBytes: Buffer | undefined;
+        let sourcePath = resolved.filename;
+        if (host.readAssetBytes) {
+          const loadedAsset = await host.readAssetBytes({ assetId: poolItem.ref.assetId, versionId: poolItem.ref.versionId });
+          assetBytes = loadedAsset.data;
+          sourcePath = loadedAsset.filename || sourcePath;
+        }
+
         try {
-          const imported = await host.design.importBinaryFile(
+          const imported = await design.importBinaryFile(
             input.designProjectId,
             {
               requestId: derivedRequestId(input.requestId, 'import'),
               expectedRevision: input.expectedDesignRevision,
-              sourcePath: resolved.filename,
+              sourcePath,
+              ...(assetBytes ? { bytes: assetBytes } : {}),
               expectedSha256: resolved.version.sha256,
               name: poolItem.label || resolved.asset.name,
               versionId: resolved.version.id,
@@ -1617,9 +1685,9 @@ export class ScenarioRuns {
             host.origin(),
           );
           const entry = imported.project.entry;
-          const file = await host.design.readFile(input.designProjectId, entry);
+          const file = await design.readFile(input.designProjectId, entry);
           const updatedHtml = applyImageToHtml(file.content, input.target, `./${imported.path}`, input.alt ?? poolItem.label);
-          const written = await host.design.write(
+          const written = await design.write(
             input.designProjectId,
             {
               requestId: derivedRequestId(input.requestId, 'write'),
@@ -1683,7 +1751,7 @@ export class ScenarioRuns {
       async (_snapshot, scenario) => {
         this.requireStep(scenario, input.stepId);
         try {
-          return await host.design.get(input.designProjectId, host.origin());
+          return await this.requireDesign(host).get(input.designProjectId, host.origin());
         } catch (error) {
           if (error instanceof DesignError && error.code === 'NOT_FOUND') {
             throw new ScenarioError('INVALID_ARGUMENT', `Design project ${input.designProjectId} not found`);
@@ -1819,7 +1887,10 @@ export class ScenarioRuns {
     );
   }
 
-  async linkMotion(input: { runId: string; expectedRevision: number; requestId: string; stepId: string; projectId: string }): Promise<{ run: ScenarioRun }> {
+  async linkMotion(
+    input: { runId: string; expectedRevision: number; requestId: string; stepId: string; projectId: string },
+    host?: ScenarioHost,
+  ): Promise<{ run: ScenarioRun }> {
     return this.runSideEffectMutation(
       input.runId,
       `link-motion:${input.runId}:${input.stepId}`,
@@ -1828,7 +1899,7 @@ export class ScenarioRuns {
       { expectedRevision: input.expectedRevision, stepId: input.stepId, projectId: input.projectId },
       async (_snapshot, scenario) => {
         this.requireStep(scenario, input.stepId);
-        const catalog = await this.readMotionCatalog();
+        const catalog = await this.readMotionCatalog(host);
         const proj = catalog.projects.find(p => p.id === input.projectId && !p.trashedAt);
         if (!proj) throw new ScenarioError('INVALID_ARGUMENT', `Motion project ${input.projectId} not found`);
         const session = catalog.sessions?.find(s => s.artifacts.some(a => a.projectId === proj.id));
@@ -1889,13 +1960,18 @@ export class ScenarioRuns {
         activeOnly: input.activeOnly,
         includeStandaloneHtml: input.includeStandaloneHtml,
         includeMotionSource: input.includeMotionSource,
-      });
+      }, this.records);
       this.trackRun(run, 'export', 'success', Date.now() - startedAt);
       return { bundle };
     } catch (error) {
       this.trackRun(run, 'export', 'failure', Date.now() - startedAt);
       if (error instanceof BundleBuildError) {
         throw new ScenarioError(error.code, error.message.replace(/^[A-Z_]+:\s*/, ''));
+      }
+      if (error instanceof DesignError) {
+        if (error.code === 'VERSION_CONFLICT') throw new ScenarioError('DESIGN_CONFLICT', error.message);
+        if (error.code === 'UNSUPPORTED') throw new ScenarioError('UNSUPPORTED', error.message);
+        throw new ScenarioError('INVALID_ARGUMENT', error.message);
       }
       throw error;
     }
@@ -1942,7 +2018,7 @@ export async function scenarioOperation(runs: ScenarioRuns, args: any, host: Sce
     case 'embed_image': return runs.embedImage(args, host);
     case 'link_design': return runs.linkDesign(args, host);
     case 'create_motion': return runs.createMotion(args, host);
-    case 'link_motion': return runs.linkMotion(args);
+    case 'link_motion': return runs.linkMotion(args, host);
     case 'export': return runs.exportBundle(args, host);
     default:
       throw new ScenarioError('INVALID_ARGUMENT', `Unknown scenario command: ${String(args.command)}`);

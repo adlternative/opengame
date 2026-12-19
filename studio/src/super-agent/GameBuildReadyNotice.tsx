@@ -1,5 +1,6 @@
 // App-level half of "play while you wait": follows the build the player left behind and, wherever they
 // are in the app, shows its progress and brings them back to the game once it is ready.
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { useEffect } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { reportGameClick } from '../motion/game/gameTracking';
@@ -27,11 +28,12 @@ export function GameBuildReadyNotice({
   useEffect(() => {
     if (!chatId || phase !== 'building') return;
     let cancelled = false;
+    const epoch = getPrivateStorageEpoch();
     const check = async () => {
       try {
         const res = await getSuperAgentChat(chatId, { fresh: true });
         const state = res?.conversation?.state;
-        if (cancelled || !state) return;
+        if (cancelled || !state || !isCurrentPrivateStorageEpoch(epoch)) return;
         const current = readBuildWait();
         if (!current || current.chatId !== chatId || current.phase !== 'building') return;
         const { artifacts, replaced } = collapseSupersededProjectArtifacts(res.conversation?.artifacts ?? []);
@@ -53,7 +55,7 @@ export function GameBuildReadyNotice({
       } catch (error) {
         // The chat was deleted: nothing will ever finish, so stop following it. Other failures retry next tick.
         const message = error instanceof Error ? error.message : '';
-        if (!cancelled && /CONVERSATION_NOT_FOUND|\(404\)/.test(message)) {
+        if (!cancelled && isCurrentPrivateStorageEpoch(epoch) && /CONVERSATION_NOT_FOUND|\(404\)/.test(message)) {
           const current = readBuildWait();
           if (current?.chatId === chatId) writeBuildWait(null);
         }

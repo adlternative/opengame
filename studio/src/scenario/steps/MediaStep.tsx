@@ -1,10 +1,12 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { assetDownloadUrl, assetMediaUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../../shared/asset-library';
-import { modelReferenceLimit, type Model } from '../../../../shared/gateway';
-import { generationOptions, type GenerationOption } from '../../../../shared/generation-options';
+import { modelReferenceLimit } from '../../../../shared/gateway';
+import { usesInputImageRatio, type GenerationOption } from '../../../../shared/generation-options';
+import { durationKeys, pickMinimalFields, workflowMusicDurationField } from './mediaStepParams';
 import type { PoolItem, ScenarioRun, StepIteration } from '../../../../shared/scenario-runs';
-import { resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
+import { prepareScenarioMediaParameters } from '../../../../shared/scenario-media-parameters';
+import { appendScenarioCreativeContext, resolveScenarioStepPrompt } from '../../../../shared/scenario-prompts';
 import { MenuItem, Select, Tab, TabPanel, Tabs, TabsList } from '../../components/ui';
 import { FilterChip } from '../../components/ui/FilterChip';
 import { FieldTextarea } from '../../components/ui/FormField';
@@ -18,6 +20,7 @@ import { uploadLibraryAsset } from '../../motion/assetClient';
 import { needsImage, sceneDestination, studioScenes } from '../../motion/creativeStudios';
 import { DurationControl } from '../../motion/GenerationParameters';
 import { providerDisplayName } from '../../motion/imageMenuModels';
+import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
 import { ScenarioApiError } from '../scenarioClient';
 import type { StepProps } from '../stepContract';
@@ -61,33 +64,6 @@ function findUpstreamScript(run: ScenarioRun | null): string {
     }
   }
   return '';
-}
-
-const durationKeys = new Set(['duration', 'duration_seconds', 'music_length_ms']);
-const minimalFieldKeys = new Set(['aspect_ratio', 'ratio', 'image_size', 'n', 'num_images', 'voice', ...durationKeys]);
-
-function workflowMusicDurationField(model: Model | undefined) {
-  if (model?.modelId === 'elevenlabs-music-v2' && model.mode === 'text-to-audio'
-    && (model.provider === 'account' || model.provider === 'opendesign')) {
-    const account = model.provider === 'account';
-    const unit = account ? 1 : 1000;
-    // Cover the workflow's short-film durations without exposing long music results that the current account path cannot save.
-    return {
-      unit,
-      field: { key: account ? 'duration' : 'music_length_ms', label: 'Duration (seconds)', kind: 'number', min: 3 * unit, max: 60 * unit, step: unit, default: 3 * unit } as const,
-    };
-  }
-}
-
-function pickMinimalFields(model: Model | undefined, hasInputImage: boolean): GenerationOption[] {
-  if (!model) return [];
-  const options = generationOptions(model, hasInputImage);
-  if (!options) return [];
-  return options.fields.filter(
-    field =>
-      (field.kind === 'choice' && field.choices && field.choices.length > 0 && (minimalFieldKeys.has(field.key) || field.presentation === 'ratio' || field.presentation === 'count')) ||
-      (field.kind === 'number' && (minimalFieldKeys.has(field.key) || field.presentation === 'count')),
-  ).slice(0, 3);
 }
 
 function secondsDurationField(field: GenerationOption): GenerationOption | undefined {
@@ -225,16 +201,15 @@ export function MediaStep(props: StepProps) {
     : 1;
 
   // Minimal parameters
-  const hasEditingInput = modality === 'image' && hasInputImage;
+  const hasEditingInput = hasInputImage;
+  const inputRatioLocked = Boolean(selectedModel && usesInputImageRatio(selectedModel, hasInputImage));
   const musicDuration = useMemo(() => workflowMusicDurationField(selectedModel), [selectedModel]);
   const paramFields = useMemo<GenerationOption[]>(
-    () => musicDuration ? [musicDuration.field] : pickMinimalFields(selectedModel, hasEditingInput),
-    [musicDuration, selectedModel, hasEditingInput],
+    () => musicDuration ? [musicDuration.field] : pickMinimalFields(selectedModel, hasEditingInput).filter(field => !inputRatioLocked || (field.presentation !== 'ratio' && field.key !== 'ratio' && field.key !== 'aspect_ratio')),
+    [musicDuration, selectedModel, hasEditingInput, inputRatioLocked],
   );
   const briefDuration = run?.brief.durationSeconds;
-  const briefAspect = scenario.id === 'motion-full-chain' && step.id === 'storyboard'
-    ? run?.brief.aspect || scenario.briefFields.find(field => field.id === 'aspect')?.options?.[0]?.id
-    : undefined;
+  const briefAspect = run?.brief.aspect || (scenario.id === 'motion-full-chain' && step.id === 'storyboard' ? scenario.briefFields.find(field => field.id === 'aspect')?.options?.[0]?.id : undefined);
   const [paramOverrides, setParamOverrides] = useState<Record<string, unknown>>({});
 
   useEffect(() => {
@@ -257,8 +232,14 @@ export function MediaStep(props: StepProps) {
       const value = Math.round(seconds) * unit;
       defaults[field.key] = Math.min(field.max, Math.max(field.min, value));
     }
+    const requestedSeconds = Number(briefDuration);
+    if (modality === 'video' && Number.isFinite(requestedSeconds) && requestedSeconds > 0) {
+      for (const field of paramFields.filter(field => durationKeys.has(field.key))) {
+        if (field.choices?.some(choice => choice.value === requestedSeconds) || (field.kind === 'number' && requestedSeconds >= (field.min ?? 0) && requestedSeconds <= (field.max ?? Infinity))) defaults[field.key] = requestedSeconds;
+      }
+    }
     return { ...defaults, ...paramOverrides };
-  }, [briefAspect, briefDuration, musicDuration, paramFields, paramOverrides]);
+  }, [briefAspect, briefDuration, musicDuration, paramFields, paramOverrides, modality]);
 
   // Generation / upload / workspace picker state
   const [providerUnavailable, setProviderUnavailable] = useState(false);
@@ -296,7 +277,7 @@ export function MediaStep(props: StepProps) {
 
   const handleGenerate = async (override?: { prompt?: string; model?: string; parameters?: Record<string, unknown>; inputs?: string[]; scene?: string; mode?: 'text-to-image' | 'text-to-video' | 'text-to-audio' | 'text-to-speech' }) => {
     const targetModel = override?.model ?? selectedModel?.id;
-    const targetPrompt = (override?.prompt ?? prompt).trim();
+    const targetPrompt = appendScenarioCreativeContext((override?.prompt ?? prompt).trim(), scenario, run?.brief ?? {}, locale);
     if (!targetModel || !targetPrompt) return;
 
     const targetRefs = override?.inputs ?? referenceIds;
@@ -312,6 +293,9 @@ export function MediaStep(props: StepProps) {
 
     setGenerating(true);
     try {
+      const model = availableModels.find(model => model.id === targetModel);
+      if (!model) throw new Error('Selected model is not available.');
+      const validatedParams = prepareScenarioMediaParameters(model, chosenParams, targetRefs.some(id => pool.byId.get(id)?.kind === 'image'));
       await api.mutate(`generate:${step.id}`, 'generate', {
         stepId: step.id,
         modality,
@@ -319,7 +303,7 @@ export function MediaStep(props: StepProps) {
         ...(targetMode ? { mode: targetMode } : {}),
         prompt: targetPrompt,
         ...(modality !== 'image' ? { locale } : {}),
-        ...(Object.keys(chosenParams).length ? { parameters: chosenParams } : {}),
+        ...(Object.keys(validatedParams).length ? { parameters: validatedParams } : {}),
         ...(targetRefs.length ? { referencePoolItemIds: targetRefs } : {}),
         ...(targetScene ? { scene: targetScene } : {}),
       });
@@ -494,7 +478,7 @@ export function MediaStep(props: StepProps) {
 
   const isJobActive = Boolean(
     activeIteration?.job &&
-      (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running'),
+      (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running' || activeIteration.job.state === 'cancelling'),
   );
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   useEffect(() => {
@@ -511,10 +495,14 @@ export function MediaStep(props: StepProps) {
   }, [activeIteration, isJobActive]);
 
   const formattedElapsed = `${Math.floor(elapsedSeconds / 60)}:${String(elapsedSeconds % 60).padStart(2, '0')}`;
-  const activeJobPhaseTitle = activeIteration?.job?.state === 'queued'
-    ? (activeIteration.job.phase === 'queued_busy'
-      ? t('Service busy · retrying automatically…')
-      : t('Waiting in queue…'))
+  const activeJobPhaseTitle = activeIteration?.job?.state === 'cancelling'
+    ? t('Cancelling…')
+    : activeIteration?.job?.state === 'queued'
+    ? (activeIteration.job.queueReason === 'concurrency_limit'
+      ? t('Queued · waiting for slot…')
+      : activeIteration.job.phase === 'queued_busy'
+        ? t('Service busy · retrying automatically…')
+        : t('Waiting in queue…'))
     : modality === 'image'
       ? t('Creating image…')
       : modality === 'video'
@@ -698,6 +686,8 @@ export function MediaStep(props: StepProps) {
           />
         </div>
 
+        {modality === 'video' && <p className="om-step-muted" role="status">{t('This step generates one model-length clip. Assemble longer videos in Motion; a single request does not promise 30 seconds.')}</p>}
+        {inputRatioLocked && <p className="om-step-muted" role="status" data-input-ratio="adaptive">{t('Video follows the first-frame ratio. Prepare a 9:16 first frame for vertical video; this model does not accept an independent fixed ratio.')}</p>}
         {catalogFailed ? (
           <div className="om-step-inline-error">
             <span>{t('Could not load available models.')}</span>
@@ -874,7 +864,7 @@ export function MediaStep(props: StepProps) {
 
       {activeIteration && (() => {
         const outputStatus: 'running' | 'failed' | 'ready' =
-          activeIteration.job && (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running')
+          activeIteration.job && (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running' || activeIteration.job.state === 'cancelling')
             ? 'running'
             : activeIteration.job && (activeIteration.job.state === 'failed' || activeIteration.job.state === 'cancelled')
               ? 'failed'
@@ -890,8 +880,13 @@ export function MediaStep(props: StepProps) {
             )}
           </div>
 
-          {activeIteration.job && (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running') ? (
+          {activeIteration.job && (activeIteration.job.state === 'queued' || activeIteration.job.state === 'running' || activeIteration.job.state === 'cancelling') ? (
             <div className="om-step-job-progress" role="status" aria-live="polite">
+              <ConcurrencyQueueUpgradeBar
+                jobs={state.iterations.flatMap(it => (it.job ? [it.job] : []))}
+                pageName="creative_studio"
+                studioId="motion"
+              />
               <div className="om-step-job-stage" data-modality={modality} data-state={activeIteration.job.state}>
                 <div className="om-step-job-stage-icon" aria-hidden="true">
                   <RemixIcon name="loader-4-line" size={22} className="om-scenario-spin" />
@@ -910,13 +905,16 @@ export function MediaStep(props: StepProps) {
               </div>
               <div className="om-step-job-bar">
                 <span className="om-step-muted">
-                  {t('Generating with {model}…', { model: activeJobModelLabel })}
+                  {activeIteration.job.state === 'cancelling'
+                    ? t('Cancelling…')
+                    : t('Generating with {model}…', { model: activeJobModelLabel })}
                 </span>
                 <Button
                   variant="ghost"
                   size="sm"
                   icon={<RemixIcon name="stop-fill" size={12} />}
-                  loading={cancellingId === activeIteration.id}
+                  disabled={activeIteration.job.state === 'cancelling'}
+                  loading={cancellingId === activeIteration.id || activeIteration.job.state === 'cancelling'}
                   onClick={() => void handleCancelJob(activeIteration.id)}
                 >
                   {t('Cancel')}

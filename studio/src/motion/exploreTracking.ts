@@ -131,6 +131,7 @@ type HubArea = Extract<Click['area'], `hub_${string}`>;
 export function reportHubClick(hub: string, area: HubArea, element: Click['element'],
   fields: {
     video?: string; template?: string; position?: number; model?: string; signedIn?: boolean; filter?: string;
+    remixSource?: Click['remix_source'];
     action?: Click['template_action']; hookId?: Click['hook_id']; entryId?: string;
     campaignId?: Click['campaign_id']; promptEdited?: boolean; copyStatus?: Click['copy_status'];
     collection?: string; game?: GameCard | null; destination?: Click['destination'];
@@ -145,13 +146,14 @@ export function reportHubClick(hub: string, area: HubArea, element: Click['eleme
     // The v2 dictionary names a campaign claim `cta_primary`, as on the campaign banner.
     page: 'explore', area, element: element === 'claim_offer' ? 'cta_primary' : element,
     position,
-    option_value: sanitizeSnakeEnum(filter ?? action ?? copyStatus ?? modelId?.replace(/\//g, '-') ?? video ?? collection ?? hub),
+    option_value: sanitizeSnakeEnum(fields.remixSource ?? filter ?? action ?? copyStatus ?? modelId?.replace(/\//g, '-') ?? video ?? collection ?? hub),
     template_id: sanitizeV2EntityId(template), work_id: sanitizeV2EntityId(game?.id),
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
   });
   send('ui_click', { page_name: 'model_hub', area, element, ...slugField('hub_id', hub), ...slugField('hub_video_id', video), ...slugField('collection_id', collection), ...(game ? gameFields(game) : {}), ...(destination ? { destination } : {}), ...slugField('template_id', template), ...modelFields(model),
     ...(position === undefined ? {} : { position }), ...(signedIn === undefined ? {} : { signed_in: signedIn }), ...filterId, ...(action ? { template_action: action } : {}),
     ...(hookId ? { hook_id: hookId } : {}), ...(entryId ? { entry_id: entryId } : {}), ...(campaignId ? { campaign_id: campaignId } : {}),
+    ...(fields.remixSource ? { remix_source: fields.remixSource } : {}),
     ...(promptEdited === undefined ? {} : { prompt_edited: promptEdited }), ...(copyStatus ? { copy_status: copyStatus } : {}),
     ...(interactionMethod ? { interaction_method: interactionMethod } : {}), ...yearEnd });
 }

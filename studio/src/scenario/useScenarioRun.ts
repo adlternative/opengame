@@ -40,7 +40,7 @@ export function countPendingJobs(run: ScenarioRun | null): number {
   let total = 0;
   for (const step of Object.values(run.steps)) {
     for (const iteration of step.iterations) {
-      if (iteration.job && (iteration.job.state === 'queued' || iteration.job.state === 'running')) {
+      if (iteration.job && (iteration.job.state === 'queued' || iteration.job.state === 'running' || iteration.job.state === 'cancelling')) {
         total += 1;
       }
     }
@@ -52,7 +52,7 @@ export function countStepPendingJobs(state: ScenarioStepState | undefined): numb
   if (!state) return 0;
   let total = 0;
   for (const iteration of state.iterations) {
-    if (iteration.job && (iteration.job.state === 'queued' || iteration.job.state === 'running')) {
+    if (iteration.job && (iteration.job.state === 'queued' || iteration.job.state === 'running' || iteration.job.state === 'cancelling')) {
       total += 1;
     }
   }
@@ -91,7 +91,7 @@ export type UseScenarioRunResult = ScenarioRunApi & {
   deferred: boolean;
   error: string | null;
   pendingJobs: number;
-  startNewRun: () => Promise<ScenarioRun>;
+  startNewRun: (options?: { brief?: Record<string, string> }) => Promise<ScenarioRun>;
   reload: () => void;
 };
 
@@ -157,6 +157,12 @@ export function useScenarioRun({
   const applyRun = useCallback((next: ScenarioRun | null, detectNewPool = false) => {
     const prev = runRef.current;
     if (detectNewPool && prev && next && prev.id === next.id) {
+      for (const [stepId, state] of Object.entries(next.steps)) {
+        const current = state.iterations.find(item => item.id === state.activeIterationId) ?? state.iterations.at(-1);
+        if (current?.job?.state !== 'failed') continue;
+        const previous = prev.steps[stepId]?.iterations.find(item => item.id === current.id);
+        if (previous?.job?.state !== 'failed') onToastRef.current(current.job.error || tRef.current('Generation failed.'), 'error', 'feedback');
+      }
       const prevIds = new Set(prev.pool.map(item => item.id));
       const added = next.pool.filter(item => !prevIds.has(item.id)).map(item => item.id);
       if (added.length > 0) {
@@ -196,7 +202,7 @@ export function useScenarioRun({
     ensurePromiseRef.current = null;
   }, [scenarioId]);
 
-  const startNewRun = useCallback((): Promise<ScenarioRun> => {
+  const startNewRun = useCallback((options?: { brief?: Record<string, string> }): Promise<ScenarioRun> => {
     if (newRunPromiseRef.current) return newRunPromiseRef.current;
     const intent = 'create-new-run';
     beginBusy(intent);
@@ -204,6 +210,7 @@ export function useScenarioRun({
       await briefSaveRef?.current?.();
       const res = await scenarioClient.create({
         requestId: makeScenarioRequestId('new'),
+        ...(options?.brief ? { brief: options.brief } : {}),
         scenarioId,
         locale,
       });
@@ -337,12 +344,13 @@ export function useScenarioRun({
     return promise;
   }, [applyRun, beginBusy, endBusy, locale, scenarioId]);
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback((options?: { throwOnError?: boolean }): Promise<void> => {
     if (refreshPromiseRef.current) {
-      return refreshPromiseRef.current;
+      // fail-open: Passive refresh suppresses background read errors.
+      return options?.throwOnError ? refreshPromiseRef.current : refreshPromiseRef.current.catch(() => {});
     }
     const current = runRef.current;
-    if (!current) return;
+    if (!current) return Promise.resolve();
     const promise = (async () => {
       try {
         const hasPending = countPendingJobs(current) > 0;
@@ -351,14 +359,13 @@ export function useScenarioRun({
         if (runRef.current?.id === res.run.id) {
           applyRun(res.run, true);
         }
-      } catch {
-        // Background refresh failures stay silent; explicit user actions surface errors.
       } finally {
         refreshPromiseRef.current = null;
       }
     })();
     refreshPromiseRef.current = promise;
-    return promise;
+    // fail-open: Passive refresh stays quiet; task reconciliation sets throwOnError to surface failed reads.
+    return options?.throwOnError ? promise : promise.catch(() => {});
   }, [applyRun]);
 
   const mutate = useCallback(

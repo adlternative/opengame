@@ -17,6 +17,14 @@ export const DESIGN_DECK_BRIDGE = `
     return Array.from(document.querySelectorAll(deckSlideSelector)).filter(slide => !slide.parentElement?.closest(deckSlideSelector));
   }
 
+  // The template's custom element owns visibility through its shadow DOM, not an active class.
+  function deckStage(slides) {
+    const stage = slides[0]?.parentElement;
+    return stage?.localName === 'deck-stage' && typeof stage.goTo === 'function'
+      && Number.isInteger(stage.index) && stage.length === slides.length
+      && slides.every(slide => slide.parentElement === stage) ? stage : null;
+  }
+
   function deckVisibleSlides(slides) {
     return slides.map((slide, index) => {
       const style = getComputedStyle(slide);
@@ -55,18 +63,34 @@ export const DESIGN_DECK_BRIDGE = `
       deckApplyVisibility(slides);
     }
     if (!deckMode?.enabled || !slides.length) return;
-    deckActive = Math.max(0, deckAuthoredIndex(slides));
     deckNative = Array.from(document.scripts).some(script => {
       if (script.matches('[data-om-design-bridge], [data-om-preview-bridge]')) return false;
       const source = script.textContent || '';
       return /['"]od:slide['"]/.test(source) && /od:(deck-ready|slide-state)/.test(source);
     });
-    if (!deckNative && deckMode.singlePage && deckVisibleSlides(slides).length > 1) {
+    if (deckNative) return;
+    const stage = deckStage(slides);
+    deckActive = stage ? stage.index : Math.max(0, deckAuthoredIndex(slides));
+    if (!stage && deckMode.singlePage && deckVisibleSlides(slides).length > 1) {
       deckIsolated = true;
       deckApplyVisibility(slides);
     }
-    if (!deckNative) deckAnnounce(slides.length);
+    deckAnnounce(slides.length);
   }
+
+  // Both goTo() and navigation inside the frame emit slidechange after the slide is visible.
+  document.addEventListener('slidechange', event => {
+    if (!deckMode?.enabled || deckNative || event.target.localName !== 'deck-stage') return;
+    const slides = deckSlides();
+    const stage = deckStage(slides);
+    if (stage !== event.target) return;
+    if (deckIsolated) {
+      deckIsolated = false;
+      deckApplyVisibility(slides);
+    }
+    deckActive = stage.index;
+    deckAnnounce(stage.length);
+  });
 
   function deckResetScroll(slide) {
     for (let element = slide.parentElement; element; element = element.parentElement) {
@@ -107,6 +131,13 @@ export const DESIGN_DECK_BRIDGE = `
       if (command !== deckCommand) return;
       const slides = deckSlides();
       if (!slides.length) return;
+      const stage = deckStage(slides);
+      if (stage) {
+        const target = deckRequestedIndex(message, stage.length, stage.index);
+        if (target === stage.index) deckAnnounce(stage.length);
+        else stage.goTo(target);
+        return;
+      }
       const authored = deckAuthoredIndex(slides);
       const target = deckRequestedIndex(message, slides.length, deckActive);
       if (!deckIsolated && authored >= 0 && authored !== deckActive) {

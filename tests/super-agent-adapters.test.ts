@@ -413,7 +413,7 @@ async function handleRpc(msg) {
       ],
     });
     notif({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '| Check | Result |\\n| --- | --- |\\n| Node | v26.11.1 |\\n' } });
-    notif({ sessionUpdate: 'usage_update', inputTokens: 120, outputTokens: 45, totalTokens: 165 });
+    notif({ sessionUpdate: 'usage_update', prompt_cache_hit_tokens: 70, cache_write_input_tokens: 0, inputTokens: 120, outputTokens: 45, totalTokens: 165 });
     send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn', usage: { total_tokens: 165 } } });
   }
 }
@@ -455,7 +455,9 @@ rl.on('line', line => {
     assert.equal(done.threadId, 'acp-sess-1');
     assert.equal(done.turnActivity, undefined);
     assert.ok(typeof done.lastTurnDurationMs === 'number' && done.lastTurnDurationMs >= 0);
-    assert.equal(done.lastTurnUsage?.totalTokens, 165);
+    assert.ok(done.modelDurationMs! >= 0);
+    assert.deepEqual(done.lastTurnUsage, { inputTokens: 120, cachedInputTokens: 70, cacheWriteInputTokens: 0, outputTokens: 45, totalTokens: 165 });
+    assert.deepEqual(done.turnUsageDeltas?.['1'], done.lastTurnUsage);
 
     const reasoningMsg = done.messages.find(m => m.role === 'reasoning');
     assert.ok(reasoningMsg && reasoningMsg.status === 'completed');
@@ -700,7 +702,7 @@ test('SuperAgentConversations normalizes Codex reasoning, commandExecution, file
     const done = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
 
     assert.equal(done.state, 'idle');
-    assert.equal(done.lastTurnUsage?.totalTokens, 100);
+    assert.deepEqual(done.lastTurnUsage, { inputTokens: 80, outputTokens: 20, totalTokens: 100 });
     assert.deepEqual(
       done.messages.filter(m => m.role === 'reasoning').map(m => ({ text: m.text, status: m.status })),
       [{ text: 'Checking repository files', status: 'completed' }],
@@ -749,7 +751,7 @@ test('SuperAgentConversations captures Claude thinking_delta, Bash/Edit classifi
         type: 'assistant',
         message: { content: [{ type: 'text', text: 'Listed workspace files.' }] },
       });
-      await onEvent({ type: 'result', is_error: false, usage: { input_tokens: 40, output_tokens: 15 } });
+      await onEvent({ type: 'result', is_error: false, duration_api_ms: 23, usage: { input_tokens: 40, cache_read_input_tokens: 20, cache_creation_input_tokens: 5, output_tokens: 15 } });
     },
   });
 
@@ -763,7 +765,8 @@ test('SuperAgentConversations captures Claude thinking_delta, Bash/Edit classifi
     const done = await service.waitForChat(chat.id, AbortSignal.timeout(15_000));
 
     assert.equal(done.state, 'idle');
-    assert.equal(done.lastTurnUsage?.totalTokens, 55);
+    assert.equal(done.modelDurationMs, 23);
+    assert.deepEqual(done.lastTurnUsage, { inputTokens: 65, cachedInputTokens: 20, cacheWriteInputTokens: 5, outputTokens: 15, totalTokens: 80 });
     const reasoning = done.messages.find(m => m.role === 'reasoning');
     assert.ok(reasoning?.text.includes('Inspecting project structure'));
     const bashMsg = done.messages.find(m => m.role === 'tool' && m.toolEvent?.tool === 'Bash');
@@ -1193,7 +1196,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     }
     if (mode !== 'missing-confirmation') result = { configOptions: state(mode === 'accepted' ? params.value : official) };
   }
-  if (method === 'session/prompt') result = { stopReason: 'end_turn' };
+  if (method === 'session/prompt') result = { stopReason: 'end_turn', usage: { inputTokens: 20, cachedReadTokens: 0, cachedWriteTokens: 4, outputTokens: 3, totalTokens: 23 } };
   console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
 });
 `, 'utf8');
@@ -1209,6 +1212,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   for (const { mode, requested, sentSelection, sentPrompt } of settings) {
     const tracePath = path.join(directory, mode + '.jsonl');
     const resolved: string[] = [];
+    const usages: unknown[] = [];
     const run = runAcpAdapter({
       agentDef: {
         ...definition,
@@ -1226,7 +1230,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         onThreadId: noop, onModelResolved: id => { resolved.push(id); },
         onStatus: noop, onTitleSuggested: noop, onReasoningDelta: noop, onReasoningComplete: noop,
         onMessageDelta: noop, onMessageComplete: noop, onToolStarted: noop, onToolUpdated: noop,
-        onToolFinished: noop, onPlanUpdate: noop, onUsageUpdate: noop, onApprovalRequest: async () => true,
+        onToolFinished: noop, onPlanUpdate: noop, onUsageUpdate: usage => { usages.push(usage); }, onApprovalRequest: async () => true,
       },
     });
     if (sentPrompt) await run;
@@ -1237,6 +1241,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       ...(sentSelection ? [{ method: 'session/set_config_option', value: account }] : []),
       ...(sentPrompt ? [{ method: 'session/prompt' }] : []),
     ], mode);
+    assert.deepEqual(usages, sentPrompt ? [{ inputTokens: 20, cachedInputTokens: 0, cacheWriteInputTokens: 4, outputTokens: 3, totalTokens: 23 }] : [], mode);
     assert.deepEqual(resolved, sentPrompt ? ['deepseek-account/deepseek-flash'] : [], mode);
   }
 });

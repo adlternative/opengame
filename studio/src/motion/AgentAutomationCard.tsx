@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CONTENT_BATCH_API,
   type ContentBatchBundleReceipt,
@@ -8,12 +8,56 @@ import {
 import {
   TRIGGERS_API,
   type TriggerKind,
+  type TriggerRunErrorCode,
   type TriggerSummary,
 } from '../../../shared/triggers';
 import { Select } from '../components/ui/Select';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+
+function WebhookInstructions({ trigger, secret }: { trigger: TriggerSummary; secret?: string }) {
+  const { t } = useI18n();
+  const path = trigger.webhookPath ?? `${TRIGGERS_API}/${encodeURIComponent(trigger.id)}/fire`;
+  return (
+    <details className="om-runtime-protocol-doc" open={!!secret}>
+      <summary className="om-muted">{t('Webhook authentication')}</summary>
+      <div className="om-runtime-row-main om-endpoint-preview">
+        <code>POST {path}</code>
+        {secret && <span>{t('Save the webhook secret now. It is shown only once.')}</span>}
+        <code>Authorization: Bearer {secret ?? '<webhookSecret>'}</code>
+        <span>{t('Or sign the exact request body bytes with HMAC-SHA256. Use the raw 32-byte key derived below.')}</span>
+        <code>key = HMAC-SHA256(UTF8(webhookSecret), UTF8("openmotion/webhook/v2"))</code>
+        <code>digest = hex(HMAC-SHA256(key, bodyBytes))</code>
+        <code>{'X-OpenMotion-Signature: sha256=<digest>'}</code>
+        {!secret && <span>{t('Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.')}</span>}
+      </div>
+    </details>
+  );
+}
+
+const TRIGGER_FAILURE_HINTS: Record<TriggerRunErrorCode, string> = {
+  paid_generation_needs_approval:
+    'Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.',
+  paid_generation_forbidden: 'Paid generation is turned off for this workspace.',
+  webhook_paid_generation: "Webhooks can't run paid generation. Use a scheduled or manual run instead.",
+};
+
+/** Explains a failed last run; a trigger whose last run succeeded keeps its usual row. */
+function TriggerLastRunFailure({ trigger }: { trigger: TriggerSummary }) {
+  const { t } = useI18n();
+  if (trigger.lastRunState !== 'failed') return null;
+  const hint = trigger.lastRunErrorCode ? TRIGGER_FAILURE_HINTS[trigger.lastRunErrorCode] : undefined;
+  return (
+    <p className="om-runtime-row-failure" data-trigger-failure={trigger.lastRunErrorCode ?? 'unknown'}>
+      <RemixIcon name="alert-line" size={13} aria-hidden="true" />
+      <span>
+        <strong>{t('Last run failed')}</strong>
+        {hint && <> · {t(hint)}</>}
+      </span>
+    </p>
+  );
+}
 
 export function AgentAutomationCard({
   showToast,
@@ -22,6 +66,7 @@ export function AgentAutomationCard({
 }) {
   const { t } = useI18n();
   const [batches, setBatches] = useState<ContentBatchSummary[]>([]);
+  const manualToken = useRef<string | null>(null);
   const [triggers, setTriggers] = useState<TriggerSummary[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -33,7 +78,7 @@ export function AgentAutomationCard({
   const [newTriggerKind, setNewTriggerKind] = useState<TriggerKind>('manual');
   const [newTriggerTool, setNewTriggerTool] = useState('openmotion_get_project');
   const [creatingTrigger, setCreatingTrigger] = useState(false);
-  const [createdSecret, setCreatedSecret] = useState<string | null>(null);
+  const [createdWebhook, setCreatedWebhook] = useState<{ trigger: TriggerSummary; secret: string } | null>(null);
 
   const refreshAll = useCallback(async () => {
     try {
@@ -46,6 +91,7 @@ export function AgentAutomationCard({
         if (Array.isArray(data?.batches)) setBatches(data.batches);
       }
       if (triggerRes.ok) {
+        manualToken.current = triggerRes.headers.get('X-OpenMotion-Manual-Token');
         const data = await triggerRes.json();
         if (Array.isArray(data?.triggers)) setTriggers(data.triggers);
       }
@@ -134,7 +180,7 @@ export function AgentAutomationCard({
 
   async function handleCreateTrigger() {
     setCreatingTrigger(true);
-    setCreatedSecret(null);
+    setCreatedWebhook(null);
     try {
       const response = await fetch(TRIGGERS_API, {
         method: 'POST',
@@ -156,8 +202,8 @@ export function AgentAutomationCard({
         throw new Error(err?.error || 'Could not create trigger');
       }
       const data = await response.json();
-      if (typeof data?.webhookSecret === 'string') {
-        setCreatedSecret(data.webhookSecret);
+      if (data?.trigger?.kind === 'webhook' && typeof data.webhookSecret === 'string') {
+        setCreatedWebhook({ trigger: data.trigger, secret: data.webhookSecret });
       }
       setNewTriggerName('');
       showToast(t('Automation trigger created'), 'info');
@@ -172,9 +218,12 @@ export function AgentAutomationCard({
   async function handleFireTrigger(id: string) {
     setBusyId(id);
     try {
-      const response = await fetch(`${TRIGGERS_API}/${encodeURIComponent(id)}/fire`, {
+      const response = await fetch(`${TRIGGERS_API}/${encodeURIComponent(id)}/manual`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(manualToken.current ? { 'X-OpenMotion-Manual-Token': manualToken.current } : {}),
+        },
         body: JSON.stringify({ source: 'studio' }),
       });
       if (!response.ok) {
@@ -197,6 +246,7 @@ export function AgentAutomationCard({
         method: 'DELETE',
       });
       if (!response.ok) throw new Error('Could not delete trigger');
+      setCreatedWebhook(current => current?.trigger.id === id ? null : current);
       showToast(t('Trigger removed'), 'info');
       void refreshAll();
     } catch (error) {
@@ -365,9 +415,7 @@ export function AgentAutomationCard({
               {t(creatingTrigger ? 'Creating…' : 'Create trigger')}
             </Button>
           </div>
-          {createdSecret && (
-            <pre className="om-code-block">{`Authorization: Bearer ${createdSecret}`}</pre>
-          )}
+          {createdWebhook && <WebhookInstructions {...createdWebhook} />}
         </div>
       </details>
 
@@ -387,6 +435,8 @@ export function AgentAutomationCard({
                   <p className="om-muted">
                     {trigger.target.kind} · {trigger.runCount} {t('runs')}
                   </p>
+                  <TriggerLastRunFailure trigger={trigger} />
+                  {trigger.kind === 'webhook' && <WebhookInstructions trigger={trigger} />}
                 </div>
               </div>
               <div className="om-runtime-row-actions">

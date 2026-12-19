@@ -23,11 +23,11 @@
 }
 
 [data-motion-studio] .om-disclosure-row:is(:hover, :has(.om-disclosure-row-action [aria-expanded="true"])) {
-  background: light-dark(var(--motion-neutral-n2), var(--motion-neutral-n10));
+  background: var(--motion-nav-hover);
 }
 
 [data-motion-studio] .om-disclosure-row[data-active="true"] {
-  background: light-dark(var(--motion-neutral-n3), var(--motion-neutral-n9));
+  background: light-dark(var(--motion-neutral-n3), var(--motion-chrome-active));
   color: var(--motion-strong);
 }
 

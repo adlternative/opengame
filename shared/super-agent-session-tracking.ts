@@ -241,6 +241,7 @@ export async function recordSuperAgentTurnTrace(
     const safeTok = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : undefined;
     const inputTokens = safeTok(input.usage?.inputTokens);
     const cachedInputTokens = safeTok(input.usage?.cachedInputTokens);
+    const cacheWriteInputTokens = safeTok(input.usage?.cacheWriteInputTokens);
     const outputTokens = safeTok(input.usage?.outputTokens);
     const reasoningOutputTokens = safeTok(input.usage?.reasoningOutputTokens ?? input.usage?.thoughtTokens);
     const totalTokens = safeTok(input.usage?.totalTokens)
@@ -259,6 +260,7 @@ export async function recordSuperAgentTurnTrace(
       ...(input.chat.reasoning && input.chat.reasoning !== 'default' ? { reasoning_effort: input.chat.reasoning } : {}),
       ...(inputTokens !== undefined ? { input_tokens: inputTokens } : {}),
       ...(cachedInputTokens !== undefined ? { cached_input_tokens: cachedInputTokens } : {}),
+      ...(cacheWriteInputTokens !== undefined ? { cache_write_input_tokens: cacheWriteInputTokens } : {}),
       ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
       ...(reasoningOutputTokens !== undefined ? { reasoning_output_tokens: reasoningOutputTokens } : {}),
       ...(totalTokens !== undefined ? { tokens_used_total: totalTokens } : {}),

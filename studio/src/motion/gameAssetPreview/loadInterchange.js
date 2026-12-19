@@ -1,35 +1,23 @@
 import * as THREE from 'three';
-import { companionPath, readPreviewBytes } from './formats';
+import { gltfGuidance, resolveGltfResources } from './gltfResources';
+import { readPreviewBytes } from './formats';
 
 const megabyte = 1024 ** 2;
 const text = bytes => new TextDecoder().decode(bytes);
-export const gltfGuidance = 'Use uncompressed glTF with its local buffers and textures.';
+export { gltfGuidance };
 export const fbxGuidance = 'Use FBX with embedded PNG or JPEG textures.';
 
 async function loadGltf(bytes, props, signal, manager, urls) {
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
-  const json = JSON.parse(text(bytes));
-  const resources = [...json.buffers ?? [], ...json.images ?? []];
-  if (resources.length > 256 || json.extensionsUsed?.some(name => /draco|meshopt|basisu/i.test(name))) throw new Error(gltfGuidance);
-  if (json.accessors?.some(accessor => !Number.isSafeInteger(accessor.count) || accessor.count < 0 || accessor.count > 4_000_000)) throw new Error(gltfGuidance);
-  let budget = 96 * megabyte - bytes.byteLength;
-  const resolved = new Map();
-  for (const resource of resources) {
-    const uri = resource.uri;
-    if (uri === undefined) continue;
-    if (typeof uri !== 'string') throw new Error(gltfGuidance);
-    if (/^data:(?:application\/(?:octet-stream|gltf-buffer)|image\/(?:png|jpeg|webp|avif));base64,[\da-z+/=]*$/i.test(uri)) continue;
-    if (!resolved.has(uri)) {
-      const url = props.resolveFileUrl?.(companionPath(props.path, uri));
-      if (!url) throw new Error(gltfGuidance);
-      const blob = await readPreviewBytes(url, signal, Math.min(budget, 48 * megabyte));
-      budget -= blob.size;
-      const objectUrl = URL.createObjectURL(blob);
-      resolved.set(uri, objectUrl);
-      urls.add(objectUrl);
-    }
-    resource.uri = resolved.get(uri);
-  }
+  const json = await resolveGltfResources(bytes, props.path, (path, limit) => {
+    const url = props.resolveFileUrl?.(path);
+    if (!url) throw new Error(gltfGuidance);
+    return readPreviewBytes(url, signal, limit);
+  }, (_path, blob) => {
+    const objectUrl = URL.createObjectURL(blob);
+    urls.add(objectUrl);
+    return objectUrl;
+  });
   // All declared URIs have been validated. GLTFLoader also makes its own blob URLs for embedded buffer views.
   manager.setURLModifier(url => {
     if (url.startsWith('blob:') || /^data:(?:application|image)\//.test(url)) return url;

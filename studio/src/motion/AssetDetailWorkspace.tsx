@@ -6,6 +6,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { AssetPreview, assetProjectLabel } from './AssetBrowser';
 import { ResizablePane } from './ResizablePane';
 import { Tooltip } from '../components/ui/Tooltip';
+import './assetDetailContrast.css';
 
 function formatAssetSize(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB'];

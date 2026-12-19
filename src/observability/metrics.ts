@@ -8,6 +8,7 @@ import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { finalVideoTool } from '../../shared/phase1-tools.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
 import { QUEUE_NAMES, type QueueName } from '../contracts/jobs.ts';
+import { createBullMqJobWaitHistogram, observeBullMqJobWait, type BullMqClaimedJobTiming } from './bullmq-job-wait.ts';
 
 export const metricsRegistry = new Registry();
 export const METRICS_CONTENT_TYPE = metricsRegistry.contentType;
@@ -205,8 +206,11 @@ function normalizeDependencyOp(op: string): string {
 // Metric Definitions
 // ---------------------------------------------------------------------------
 
+/** Product prefix for metric names exported by this service. */
+export const METRIC_NAME_PREFIX = 'opengame_';
+
 export const httpRequestsTotal = new Counter({
-  name: 'opengame_http_requests_total',
+  name: `${METRIC_NAME_PREFIX}http_requests_total`,
   help: 'Total HTTP requests served by opengame-api.',
   labelNames: ['method', 'route', 'status'] as const,
   registers: [metricsRegistry],
@@ -223,6 +227,36 @@ export const httpRequestDurationSeconds = new Histogram({
 export const httpInFlight = new Gauge({
   name: 'opengame_http_in_flight',
   help: 'Current number of in-flight HTTP requests in opengame-api.',
+  registers: [metricsRegistry],
+});
+
+// Pod-local scratch disk usage. A background sampler sets these values, so a scrape never walks the disk.
+// `dir` is a bounded label: `tmp` (the whole temporary directory) or `font_cache` (the font download cache).
+export const scratchDirBytes = new Gauge({
+  name: `${METRIC_NAME_PREFIX}tmp_bytes`,
+  help: 'Bytes allocated on disk under a pod-local scratch directory, from the latest background scan.',
+  labelNames: ['dir'] as const,
+  registers: [metricsRegistry],
+});
+
+export const scratchDirFiles = new Gauge({
+  name: `${METRIC_NAME_PREFIX}tmp_files`,
+  help: 'Number of files under a pod-local scratch directory, from the latest background scan.',
+  labelNames: ['dir'] as const,
+  registers: [metricsRegistry],
+});
+
+export const scratchDirScanTimestampSeconds = new Gauge({
+  name: `${METRIC_NAME_PREFIX}tmp_scan_timestamp_seconds`,
+  help: 'Unix time of the latest completed scan of a pod-local scratch directory.',
+  labelNames: ['dir'] as const,
+  registers: [metricsRegistry],
+});
+
+export const scratchCacheEvictedBytesTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}tmp_cache_evicted_bytes_total`,
+  help: 'Bytes removed from a bounded pod-local cache to keep it within its size budget.',
+  labelNames: ['dir'] as const,
   registers: [metricsRegistry],
 });
 
@@ -349,13 +383,15 @@ export const bullMqJobsStalledTotal = new Counter({
   registers: [metricsRegistry],
 });
 
+const BULLMQ_JOB_DURATION_METRIC = 'opengame_bullmq_job_duration_seconds';
 export const bullMqJobDurationSeconds = new Histogram({
-  name: 'opengame_bullmq_job_duration_seconds',
+  name: BULLMQ_JOB_DURATION_METRIC,
   help: 'BullMQ job execution duration in seconds.',
   labelNames: ['queue', 'outcome'] as const,
   buckets: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600],
   registers: [metricsRegistry],
 });
+export const bullMqJobWaitSeconds = createBullMqJobWaitHistogram(metricsRegistry, BULLMQ_JOB_DURATION_METRIC);
 
 export const dependencyOperationsTotal = new Counter({
   name: 'opengame_dependency_operations_total',
@@ -484,10 +520,12 @@ export interface BullMqWorkerEventsSource {
   on(event: 'completed', listener: (...args: unknown[]) => void): unknown;
   on(event: 'failed', listener: (...args: unknown[]) => void): unknown;
   on(event: 'stalled', listener: (...args: unknown[]) => void): unknown;
+  on(event: 'active', listener: (job: BullMqClaimedJobTiming) => void): unknown;
 }
 
 export function instrumentBullMqWorker(queue: QueueName | string, worker: BullMqWorkerEventsSource): void {
   const queueLabel = normalizeBullMqQueueLabel(queue);
+  worker.on('active', (job) => observeBullMqJobWait(bullMqJobWaitSeconds, queueLabel, job));
   worker.on('completed', () => {
     bullMqJobsCompletedTotal.inc({ queue: queueLabel });
   });

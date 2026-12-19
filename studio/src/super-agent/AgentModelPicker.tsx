@@ -7,6 +7,7 @@ import { agentSupportsOpenMotionTools, type AgentModel, type LocalAgent } from '
 import type { SuperAgentEngine } from '../../../shared/super-agent';
 import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
@@ -100,8 +101,7 @@ export function resolveReasoningForModel(
 
 function readFavoriteModels(): FavoriteModelEntry[] {
   try {
-    if (typeof localStorage === 'undefined') return [];
-    const raw = localStorage.getItem(FAVORITES_STORAGE_KEY);
+    const raw = readStorage('local', FAVORITES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -115,8 +115,7 @@ function readFavoriteModels(): FavoriteModelEntry[] {
 
 function writeFavoriteModels(items: FavoriteModelEntry[]): void {
   try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(items.slice(0, 40)));
+    writeStorage('local', FAVORITES_STORAGE_KEY, JSON.stringify(items.slice(0, 40)));
   } catch {
     // Ignore storage quota / private mode failures
   }
@@ -124,8 +123,7 @@ function writeFavoriteModels(items: FavoriteModelEntry[]): void {
 
 function readAgentMemory(): Record<string, AgentMemoryEntry> {
   try {
-    if (typeof localStorage === 'undefined') return {};
-    const raw = localStorage.getItem(AGENT_MEMORY_STORAGE_KEY);
+    const raw = readStorage('local', AGENT_MEMORY_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -137,8 +135,7 @@ function readAgentMemory(): Record<string, AgentMemoryEntry> {
 
 function writeAgentMemory(map: Record<string, AgentMemoryEntry>): void {
   try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(AGENT_MEMORY_STORAGE_KEY, JSON.stringify(map));
+    writeStorage('local', AGENT_MEMORY_STORAGE_KEY, JSON.stringify(map));
   } catch {
     // Ignore storage quota / private mode failures
   }
@@ -169,6 +166,7 @@ export function AgentModelPicker({
   onOpenAgentSettings,
   modelLocked,
   mediaToolsExpected = true,
+  compact = false,
   side = 'top',
 }: {
   open: boolean;
@@ -194,6 +192,7 @@ export function AgentModelPicker({
   onOpenAgentSettings: () => void;
   /** False when the current conversation runs without media tools (for example coding mode). */
   mediaToolsExpected?: boolean;
+  compact?: boolean;
   side?: 'top' | 'bottom';
 }) {
   const { locale, t } = useI18n();
@@ -254,6 +253,7 @@ export function AgentModelPicker({
       : selection.model !== 'default'
       ? (activeAgent?.label ?? selection.engine)
       : t('Default');
+  const engineLabel = activeAgent?.label ?? selection.engine;
   const triggerSecondaryTone = activeReasoningMatched ? 'reasoning' : selection.engine;
 
   const currentRuntimePatch = activeRuntime
@@ -389,35 +389,37 @@ export function AgentModelPicker({
   }, [selectedModelMeta, selection.engine, activeReasoningMatched]);
 
   const hasThinkingColumn = Boolean(thinkingTarget);
+  const compactTrigger = compact && !noRunnableAgent;
+  const ready = runtimeOnline && currentEngineChoice?.ready;
+  const triggerTitle = modelLocked ? t('Start a new conversation to use another model')
+    : cloud ? triggerPrimaryLabel : noRunnableAgent ? t('Connect Agent') : [
+    engineLabel,
+    compactTrigger && triggerPrimaryLabel === engineLabel ? t('Default') : triggerPrimaryLabel,
+    activeReasoningMatched && formatReasoningLabel(activeReasoningMatched, t),
+    compactTrigger && activeRuntime && activeRuntime.kind !== 'local-direct' && t(activeRuntime.name),
+  ].filter(Boolean).join(' · ');
 
   return (
     <Popover
       open={open}
       onOpenChange={onOpenChange}
       side={side}
-      align="start"
+      align={compactTrigger ? 'end' : 'start'}
       initialFocus={false}
       aria-label={t('Agent & model')}
-      className="om-agent-settings-popover om-sa-model-popover"
+      className="om-sa-model-popover"
       trigger={
         <Button
           variant="plain"
           type="button"
           className="om-sa-model-trigger"
           disabled={disabled || modelLocked}
-          title={
-            modelLocked
-              ? t('Start a new conversation to use another model')
-              : cloud
-                ? triggerPrimaryLabel
-                : noRunnableAgent
-                  ? t('Connect Agent')
-                  : activeReasoningMatched
-                    ? `${activeAgent?.label ?? selection.engine} · ${triggerPrimaryLabel} · ${formatReasoningLabel(activeReasoningMatched, t)}`
-                    : `${activeAgent?.label ?? selection.engine} · ${triggerPrimaryLabel}`
-          }
+          title={triggerTitle}
+          aria-label={compactTrigger ? `${t('Agent & model')} · ${triggerTitle} · ${ready ? t('Available') : t('Unavailable')}` : undefined}
+          data-compact={compactTrigger || undefined}
           data-unavailable={noRunnableAgent || undefined}
         >
+          {compactTrigger && <span className="om-sa-status-dot" data-ready={ready || undefined} aria-hidden="true" />}
           {noRunnableAgent ? (
             <span className="om-sa-model-avatar" aria-hidden="true"><RemixIcon name="plug-line" size={14} /></span>
           ) : cloud && !cloudHasResolvedModel ? (
@@ -432,18 +434,18 @@ export function AgentModelPicker({
             )}
           </span>}
           <span className="om-sa-model-trigger-name">{noRunnableAgent ? t('Connect Agent') : triggerPrimaryLabel}</span>
-          {!noRunnableAgent && triggerSecondaryLabel && (
+          {!compactTrigger && !noRunnableAgent && triggerSecondaryLabel && (
             <span className="om-sa-model-trigger-sub" data-tone={triggerSecondaryTone}>
               {triggerSecondaryLabel}
             </span>
           )}
-          {activeRuntime && activeRuntime.kind !== 'local-direct' && !cloud && (
+          {!compactTrigger && activeRuntime && activeRuntime.kind !== 'local-direct' && !cloud && (
             <span className="om-sa-runtime-chip">
               <RemixIcon name={activeRuntime.kind === 'local-bridge' ? 'link' : 'plug-line'} size={11} />
               <span>{t(activeRuntime.name)}</span>
             </span>
           )}
-          <RemixIcon name="arrow-down-s-line" size={15} />
+          {!compactTrigger && <RemixIcon name="arrow-down-s-line" size={15} />}
         </Button>
       }
     >
@@ -904,16 +906,16 @@ export function AgentModelPicker({
         {campaign && !isUltra && (() => {
           const yearEndSource = productCampaignSource('header_pricing');
           const yearEndHandoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
-          const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+          const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
           const yearEndHref = yearEndHandoff
             ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
-            : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all' });
+            : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all', account });
           const openYearEndBar = (event: MouseEvent<HTMLAnchorElement>) => {
             const clickedId = campaignEntryId;
             const method = interactionMethod(event);
             event.currentTarget.href = yearEndHandoff
               ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
-              : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', ...(cloudWeb ? { persistAuthContext: true } : {}) });
+              : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', account, ...(cloudWeb ? { persistAuthContext: true } : {}) });
             // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
             if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'game' });
             else markYearEndCheckoutReturn(clickedId);

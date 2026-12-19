@@ -268,7 +268,7 @@
 }
 
 .om-sa-build-wait-play.om-button[data-secondary="true"]:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-text);
   opacity: 1;
 }

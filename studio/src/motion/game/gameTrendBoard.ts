@@ -2,6 +2,7 @@
 // multi-axis creation brief builder for OpenGame's live market trend board (`game-trend-board.json`)
 // and live market trends snapshot (`game-market-trends.json`).
 import { useEffect, useSyncExternalStore } from 'react';
+import { getGameFetch } from '../../gameHostBoundary/api';
 import type { GameCard, GameGenre } from '../../../../shared/game-contract';
 import { EXTERNAL_PLAYABLE_PROVIDER_HOSTS } from '../../../../shared/external-playable-feed';
 import {
@@ -919,21 +920,20 @@ function canFetchRelativeEndpoint(endpointUrl: string, fetcher: typeof fetch): b
   if (fetcher !== globalThis.fetch) return true;
   if (typeof (fetcher as unknown as { mock?: unknown }).mock === 'object') return true;
   if (import.meta.env?.MODE === 'test') return false;
-  if (typeof window !== 'undefined' && (!window.location?.origin || window.location.origin === 'null')) {
-    return false;
-  }
-  return true;
+  const origin = typeof window === 'undefined' ? undefined : window.location?.origin;
+  return typeof window === 'undefined' || (!!origin && origin !== 'null');
 }
 
 export function canAutoFetchProductTrendBoard(): boolean {
-  return !trendBoardSeededForTest && typeof fetch === 'function' && canFetchRelativeEndpoint(TREND_BOARD_FEED_ENDPOINT, fetch);
+  const fetcher = getGameFetch();
+  return !trendBoardSeededForTest && !!fetcher && canFetchRelativeEndpoint(TREND_BOARD_FEED_ENDPOINT, fetcher);
 }
 
 export async function fetchProductTrendBoardCatalog(
   endpointUrl = TREND_BOARD_FEED_ENDPOINT,
-  fetcher: typeof fetch = fetch,
+  fetcher: typeof fetch = getGameFetch()!,
 ): Promise<ProductTrendBoardCatalog> {
-  const isDefault = endpointUrl === TREND_BOARD_FEED_ENDPOINT && fetcher === fetch;
+  const isDefault = endpointUrl === TREND_BOARD_FEED_ENDPOINT && fetcher === getGameFetch();
   if (isDefault) {
     if (trendBoardSeededForTest) return trendBoardState.catalog;
     if (trendBoardNextFetchAt > 0 && Date.now() < trendBoardNextFetchAt) {
@@ -1064,9 +1064,9 @@ function getLiveMarketTrendsSnapshot(): MarketTrendsSnapshot {
 
 export async function fetchLiveMarketTrendsSnapshot(
   endpointUrl = MARKET_TRENDS_FEED_ENDPOINT,
-  fetcher: typeof fetch = fetch,
+  fetcher: typeof fetch = getGameFetch()!,
 ): Promise<MarketTrendsSnapshot> {
-  const isDefault = endpointUrl === MARKET_TRENDS_FEED_ENDPOINT && fetcher === fetch;
+  const isDefault = endpointUrl === MARKET_TRENDS_FEED_ENDPOINT && fetcher === getGameFetch();
   if (isDefault) {
     if (marketTrendsSeededForTest) return liveMarketTrendsState;
     if (marketTrendsNextFetchAt > 0 && Date.now() < marketTrendsNextFetchAt) {

@@ -181,7 +181,16 @@
     "Year-End Sale game studio hero": "年终特惠游戏创作主横幅",
     "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "年终本轮倒计时剩余 {hours} 小时 {minutes} 分 {seconds} 秒",
     "Floating game prompt": "悬浮游戏创作输入框",
-    "Dismiss floating game prompt": "收起悬浮输入框"
+    "Dismiss floating game prompt": "收起悬浮输入框",
+    "Upgrade Plan": "升级会员",
+    "Upgrade Now": "立即开通会员",
+    "View Plans": "查看会员方案",
+    "**Go from $7/mo** · instant cloud access": "**Go $7/月起** · 低门槛一站式开通",
+    "**Images, video, SFX & 3D** in one plan": "**原画、视频、音效与 3D** 会员一站畅享",
+    "**Go from $7/mo** · save more annually": "**Go $7/月起** · 年付更省更划算",
+    "**Lock in annual pricing** · prorated credit": "**锁定年付低价** · 剩余周期按比例折抵",
+    "**Prorated upgrade** · pay only the difference": "**补差价无缝升级** · 剩余年付余额直抵",
+    "**From $200/mo** · up to $8,000/mo pool": "**$200/月起** · 最高 $8,000/月顶配额度池"
   },
   "ja": {
     "Black Friday campaign banner": "ブラックフライデーキャンペーンバナー",
@@ -365,7 +374,16 @@
     "Year-End Sale game studio hero": "年末セール ゲーム制作スタジオヒーロー",
     "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "年末セール本ラウンド終了まで残り {hours}時間 {minutes}分 {seconds}秒",
     "Floating game prompt": "フローティングゲーム入力欄",
-    "Dismiss floating game prompt": "フローティング入力欄を閉じる"
+    "Dismiss floating game prompt": "フローティング入力欄を閉じる",
+    "Upgrade Plan": "プランをアップグレード",
+    "Upgrade Now": "今すぐアップグレード",
+    "View Plans": "プランを見る",
+    "**Go from $7/mo** · instant cloud access": "**Go 月額$7〜** · すぐにクラウド利用開始",
+    "**Images, video, SFX & 3D** in one plan": "**画像・動画・効果音・3D** を1プランで完結",
+    "**Go from $7/mo** · save more annually": "**Go 月額$7〜** · 年払いでさらにお得",
+    "**Lock in annual pricing** · prorated credit": "**年額価格を確定** · 残期間分を日割り充当",
+    "**Prorated upgrade** · pay only the difference": "**差額のみでアップグレード** · 残額を自動充当",
+    "**From $200/mo** · up to $8,000/mo pool": "**月額$200〜** · 最大$8,000/月の最上位枠"
   },
   "ko": {
     "Black Friday campaign banner": "블랙프라이데이 캠페인 배너",
@@ -549,7 +567,16 @@
     "Year-End Sale game studio hero": "연말 세일 게임 스튜디오 히어로",
     "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "연말 세일 이번 라운드 종료까지 {hours}시간 {minutes}분 {seconds}초 남음",
     "Floating game prompt": "플로팅 게임 입력창",
-    "Dismiss floating game prompt": "플로팅 입력창 닫기"
+    "Dismiss floating game prompt": "플로팅 입력창 닫기",
+    "Upgrade Plan": "멤버십 업그레이드",
+    "Upgrade Now": "지금 업그레이드",
+    "View Plans": "요금제 보기",
+    "**Go from $7/mo** · instant cloud access": "**Go 월 $7부터** · 즉시 클라우드 이용",
+    "**Images, video, SFX & 3D** in one plan": "**이미지·영상·효과음·3D** 한 요금제로 완성",
+    "**Go from $7/mo** · save more annually": "**Go 월 $7부터** · 연간 결제 시 더 절약",
+    "**Lock in annual pricing** · prorated credit": "**연간 요금 고정** · 남은 기간 일할 차감",
+    "**Prorated upgrade** · pay only the difference": "**차액만 결제해 업그레이드** · 잔여 금액 자동 적용",
+    "**From $200/mo** · up to $8,000/mo pool": "**월 $200부터** · 최대 월 $8,000 플래그십 한도"
   },
   "de": {
     "Black Friday campaign banner": "Black-Friday-Aktionsbanner",
@@ -733,7 +760,16 @@
     "Year-End Sale game studio hero": "Jahresend-Sale Game-Studio-Hero",
     "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Jahresend-Runde endet in {hours} Stunden {minutes} Minuten {seconds} Sekunden",
     "Floating game prompt": "Schwebende Spiel-Eingabezeile",
-    "Dismiss floating game prompt": "Schwebende Eingabezeile schließen"
+    "Dismiss floating game prompt": "Schwebende Eingabezeile schließen",
+    "Upgrade Plan": "Abo upgraden",
+    "Upgrade Now": "Jetzt upgraden",
+    "View Plans": "Tarife ansehen",
+    "**Go from $7/mo** · instant cloud access": "**Go ab 7 $/Monat** · sofortiger Cloud-Zugang",
+    "**Images, video, SFX & 3D** in one plan": "**Bilder, Video, SFX & 3D** in einem Tarif",
+    "**Go from $7/mo** · save more annually": "**Go ab 7 $/Monat** · jährlich noch günstiger",
+    "**Lock in annual pricing** · prorated credit": "**Jahrespreis sichern** · anteilige Gutschrift",
+    "**Prorated upgrade** · pay only the difference": "**Anteiliges Upgrade** · nur Differenz zahlen",
+    "**From $200/mo** · up to $8,000/mo pool": "**Ab 200 $/Monat** · bis zu 8.000 $/Monat Kontingent"
   },
   "fr": {
     "Black Friday campaign banner": "Bannière de la campagne Black Friday",
@@ -917,7 +953,16 @@
     "Year-End Sale game studio hero": "Bannière principale Offre de fin d’année studio de jeu",
     "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "La session de fin d’année se termine dans {hours} heures {minutes} minutes {seconds} secondes",
     "Floating game prompt": "Barre de création de jeu flottante",
-    "Dismiss floating game prompt": "Fermer la barre de création flottante"
+    "Dismiss floating game prompt": "Fermer la barre de création flottante",
+    "Upgrade Plan": "Passer au forfait supérieur",
+    "Upgrade Now": "S'abonner maintenant",
+    "View Plans": "Voir les forfaits",
+    "**Go from $7/mo** · instant cloud access": "**Go dès 7 $/mois** · accès cloud immédiat",
+    "**Images, video, SFX & 3D** in one plan": "**Images, vidéo, SFX et 3D** dans un seul forfait",
+    "**Go from $7/mo** · save more annually": "**Go dès 7 $/mois** · plus avantageux à l'année",
+    "**Lock in annual pricing** · prorated credit": "**Tarif annuel garanti** · crédit au prorata",
+    "**Prorated upgrade** · pay only the difference": "**Mise à niveau au prorata** · payez la différence",
+    "**From $200/mo** · up to $8,000/mo pool": "**Dès 200 $/mois** · jusqu'à 8 000 $/mois de quota"
   },
   "ru": {
     "Black Friday campaign banner": "Баннер акции «Чёрная пятница»",
@@ -1101,7 +1146,16 @@
     "Year-End Sale game studio hero": "Главный баннер новогодней распродажи игровой студии",
     "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Текущий раунд новогодней распродажи завершится через {hours} ч {minutes} мин {seconds} с",
     "Floating game prompt": "Плавающая строка создания игры",
-    "Dismiss floating game prompt": "Скрыть плавающую строку ввода"
+    "Dismiss floating game prompt": "Скрыть плавающую строку ввода",
+    "Upgrade Plan": "Улучшить тариф",
+    "Upgrade Now": "Подключить сейчас",
+    "View Plans": "Смотреть тарифы",
+    "**Go from $7/mo** · instant cloud access": "**Go от $7/мес** · мгновенный доступ к облаку",
+    "**Images, video, SFX & 3D** in one plan": "**Изображения, видео, SFX и 3D** в одном тарифе",
+    "**Go from $7/mo** · save more annually": "**Go от $7/мес** · выгоднее при годовой оплате",
+    "**Lock in annual pricing** · prorated credit": "**Фиксация годовой цены** · перерасчёт остатка",
+    "**Prorated upgrade** · pay only the difference": "**Доплата только разницы** · зачёт остатка года",
+    "**From $200/mo** · up to $8,000/mo pool": "**От $200/мес** · пул лимитов до $8 000/мес"
   },
   "es": {
     "Black Friday campaign banner": "Banner de la campaña Black Friday",
@@ -1285,7 +1339,16 @@
     "Year-End Sale game studio hero": "Banner principal de oferta de fin de año del estudio de juegos",
     "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "La ronda de fin de año termina en {hours} horas {minutes} minutos {seconds} segundos",
     "Floating game prompt": "Barra flotante para crear juegos",
-    "Dismiss floating game prompt": "Ocultar barra flotante"
+    "Dismiss floating game prompt": "Ocultar barra flotante",
+    "Upgrade Plan": "Mejorar plan",
+    "Upgrade Now": "Mejorar ahora",
+    "View Plans": "Ver planes",
+    "**Go from $7/mo** · instant cloud access": "**Go desde $7/mes** · acceso inmediato en la nube",
+    "**Images, video, SFX & 3D** in one plan": "**Imágenes, video, SFX y 3D** en un solo plan",
+    "**Go from $7/mo** · save more annually": "**Go desde $7/mes** · ahorra más con pago anual",
+    "**Lock in annual pricing** · prorated credit": "**Asegura precio anual** · crédito prorrateado",
+    "**Prorated upgrade** · pay only the difference": "**Mejora prorrateada** · paga solo la diferencia",
+    "**From $200/mo** · up to $8,000/mo pool": "**Desde $200/mes** · cuota de hasta $8,000/mes"
   },
   "pt-BR": {
     "Black Friday campaign banner": "Banner da campanha Black Friday",
@@ -1469,7 +1532,16 @@
     "Year-End Sale game studio hero": "Banner principal da oferta de fim de ano do estúdio de jogos",
     "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "A rodada de fim de ano termina em {hours} horas {minutes} minutos {seconds} segundos",
     "Floating game prompt": "Barra flutuante para criar jogos",
-    "Dismiss floating game prompt": "Fechar barra flutuante"
+    "Dismiss floating game prompt": "Fechar barra flutuante",
+    "Upgrade Plan": "Fazer upgrade",
+    "Upgrade Now": "Assinar agora",
+    "View Plans": "Ver planos",
+    "**Go from $7/mo** · instant cloud access": "**Go a partir de US$ 7/mês** · acesso imediato na nuvem",
+    "**Images, video, SFX & 3D** in one plan": "**Imagens, vídeo, SFX e 3D** em um só plano",
+    "**Go from $7/mo** · save more annually": "**Go a partir de US$ 7/mês** · economize no anual",
+    "**Lock in annual pricing** · prorated credit": "**Garanta o preço anual** · crédito proporcional",
+    "**Prorated upgrade** · pay only the difference": "**Upgrade proporcional** · pague só a diferença",
+    "**From $200/mo** · up to $8,000/mo pool": "**A partir de US$ 200/mês** · até US$ 8.000/mês"
   },
   "it": {
     "Black Friday campaign banner": "Banner della campagna Black Friday",
@@ -1653,7 +1725,16 @@
     "Year-End Sale game studio hero": "Hero offerta di fine anno per lo studio giochi",
     "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Il turno di fine anno termina tra {hours} ore {minutes} minuti {seconds} secondi",
     "Floating game prompt": "Barra fluttuante per creare giochi",
-    "Dismiss floating game prompt": "Chiudi barra fluttuante"
+    "Dismiss floating game prompt": "Chiudi barra fluttuante",
+    "Upgrade Plan": "Aggiorna piano",
+    "Upgrade Now": "Abbonati ora",
+    "View Plans": "Vedi i piani",
+    "**Go from $7/mo** · instant cloud access": "**Go da 7 $/mese** · accesso cloud immediato",
+    "**Images, video, SFX & 3D** in one plan": "**Immagini, video, SFX e 3D** in un unico piano",
+    "**Go from $7/mo** · save more annually": "**Go da 7 $/mese** · risparmia con il piano annuale",
+    "**Lock in annual pricing** · prorated credit": "**Blocca il prezzo annuale** · credito proporzionale",
+    "**Prorated upgrade** · pay only the difference": "**Upgrade proporzionale** · paghi solo la differenza",
+    "**From $200/mo** · up to $8,000/mo pool": "**Da 200 $/mese** · fino a 8.000 $/mese di quota"
   },
   "tr": {
     "Black Friday campaign banner": "Black Friday kampanya banner'ı",
@@ -1837,6 +1918,15 @@
     "Year-End Sale game studio hero": "Yıl Sonu İndirimi oyun stüdyosu ana afişi",
     "Year-End round ends in {hours} hours {minutes} minutes {seconds} seconds": "Yıl sonu turunun bitmesine {hours} saat {minutes} dakika {seconds} saniye kaldı",
     "Floating game prompt": "Yüzen oyun oluşturma çubuğu",
-    "Dismiss floating game prompt": "Yüzen giriş çubuğunu kapat"
+    "Dismiss floating game prompt": "Yüzen giriş çubuğunu kapat",
+    "Upgrade Plan": "Planı Yükselt",
+    "Upgrade Now": "Şimdi Yükselt",
+    "View Plans": "Planları Gör",
+    "**Go from $7/mo** · instant cloud access": "**Go ayda $7'dan** · anında bulut erişimi",
+    "**Images, video, SFX & 3D** in one plan": "**Görsel, video, SFX ve 3D** tek planda",
+    "**Go from $7/mo** · save more annually": "**Go ayda $7'dan** · yıllık ödemede daha avantajlı",
+    "**Lock in annual pricing** · prorated credit": "**Yıllık fiyatı sabitle** · kalan süre mahsup edilir",
+    "**Prorated upgrade** · pay only the difference": "**Kıstelyevm yükseltme** · yalnızca farkı öde",
+    "**From $200/mo** · up to $8,000/mo pool": "**Ayda $200'dan** · aylık $8.000'a kadar kota"
   }
 }

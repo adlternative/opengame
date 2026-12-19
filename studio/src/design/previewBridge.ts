@@ -56,7 +56,6 @@ export function looksLikeDeck(html: string): boolean {
  * and a tiny postMessage bridge for element picking, hover highlighting and deck navigation.
  */
 export function buildBridgeSrcDoc(rawHtml: string, baseHref: string, token: string, pickEnabled: boolean): string {
-  const escapedBase = baseHref.replace(/"/g, '&quot;');
   const safeToken = JSON.stringify(token);
   const bridge = `<script data-om-design-bridge>
 (function(){
@@ -146,11 +145,18 @@ ${DESIGN_DECK_BRIDGE}
 })();
 </script>`;
 
+  let out = withPreviewBase(rawHtml, baseHref);
+  if (/<\/body>/i.test(out)) out = out.replace(/<\/body>/i, `${bridge}\n</body>`);
+  else out += `\n${bridge}`;
+  return out;
+}
+
+/** Keep relative assets on the signed file's directory when Vite renders a fetched preview. */
+export function withPreviewBase(rawHtml: string, baseHref: string): string {
+  const escapedBase = baseHref.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   const baseTag = `<base href="${escapedBase}" />`;
   let out = rawHtml;
   if (/<head\b[^>]*>/i.test(out)) out = out.replace(/<head\b[^>]*>/i, m => `${m}\n${baseTag}`);
   else out = `${baseTag}\n${out}`;
-  if (/<\/body>/i.test(out)) out = out.replace(/<\/body>/i, `${bridge}\n</body>`);
-  else out += `\n${bridge}`;
   return out;
 }

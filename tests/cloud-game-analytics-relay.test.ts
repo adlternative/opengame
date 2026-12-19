@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Hono } from 'hono';
 import { JSDOM } from 'jsdom';
@@ -52,6 +53,39 @@ test('parseConfig validates GAME_RUNTIME_TRACERT_SPM_A and GAME_RUNTIME_TRACERT_
       }),
     /GAME_RUNTIME_TRACERT_ENDPOINT/,
   );
+});
+
+test('parseConfig keeps the game runtime Tracert site separate from the creator site', () => {
+  const baseEnv = {
+    NODE_ENV: 'test',
+    AUTH_MODE: 'dev',
+    MODEL_GATEWAY_MODE: 'mock',
+    DATABASE_URL: 'postgres://test:test@127.0.0.1:5432/test',
+    REDIS_URL: 'redis://127.0.0.1:6379',
+  };
+  // The built-in creator site (3) is never a valid player-runtime site.
+  assert.throws(
+    () => parseConfig({ ...baseEnv, GAME_RUNTIME_TRACERT_SPM_A: '3' }),
+    /GAME_RUNTIME_TRACERT_SPM_A must differ from the creator Tracert site/,
+  );
+  // An operator-configured creator site is rejected as well.
+  assert.throws(
+    () => parseConfig({ ...baseEnv, APP_TRACERT_SPM_A: '7', GAME_RUNTIME_TRACERT_SPM_A: '7' }),
+    /GAME_RUNTIME_TRACERT_SPM_A must differ from the creator Tracert site/,
+  );
+  const split = parseConfig({ ...baseEnv, APP_TRACERT_SPM_A: '3', GAME_RUNTIME_TRACERT_SPM_A: '5' });
+  assert.equal(split.APP_TRACERT_SPM_A, '3');
+  assert.equal(split.GAME_RUNTIME_TRACERT_SPM_A, '5');
+});
+
+test('Tracert site constants match the bundled creator config and stay disjoint', async () => {
+  const sites = await import('../shared/tracking-runtime-config.ts') as Record<string, unknown>;
+  const bundled = JSON.parse(
+    readFileSync(new URL('../shared/tracking-config.json', import.meta.url), 'utf8'),
+  ) as { tracert?: { spmA?: number } };
+  assert.equal(sites.CREATOR_TRACERT_SPM_A, 3);
+  assert.equal(sites.GAME_RUNTIME_TRACERT_SPM_A, 5);
+  assert.equal(bundled.tracert?.spmA, sites.CREATOR_TRACERT_SPM_A);
 });
 
 test('tracertRelayRoutes relays valid Collector v1 batches without Origin: null and blocks abuse', async () => {

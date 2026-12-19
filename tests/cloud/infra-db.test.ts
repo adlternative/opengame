@@ -274,7 +274,7 @@ describe('S3 Tenant-Scoped Keyspace, Dual Clients & CORS Spec', () => {
       'If-None-Match',
       'If-Match',
       'Content-Type',
-      'Content-Length',
+      'Content-Length', 'x-game-export-proof',
     ]);
     assert.deepEqual([...S3_CANONICAL_CORS_SPEC.ExposeHeaders], [
       'Content-Range',

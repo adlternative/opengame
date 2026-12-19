@@ -73,7 +73,7 @@ const accountMusic: Model = withOptions({
   id: 'account:elevenlabs-music-v2',
   provider: 'account',
   modelId: 'elevenlabs-music-v2',
-  label: 'ElevenLabs Music',
+  label: 'ElevenLabs Music V2',
   modality: 'audio',
   mode: 'text-to-audio',
   source: 'live',
@@ -103,7 +103,7 @@ const elevenSpeech: Model = withOptions({
   id: 'account:elevenlabs-v3',
   provider: 'account',
   modelId: 'elevenlabs-v3',
-  label: 'ElevenLabs Voice',
+  label: 'ElevenLabs V3',
   modality: 'audio',
   mode: 'text-to-speech',
   source: 'live',
@@ -826,7 +826,7 @@ describe('SoundStudioWorkspace', () => {
     expect(generatedRow.querySelector('.om-sound-row-title')?.textContent).toBe('Today is a good day');
     // Voice chip resolves model default voice even for legacy empty-parameter records.
     expect(generatedRow.querySelector('.om-sound-voice-chip')?.textContent).toBe('Rachel');
-    expect(generatedRow.querySelector('.om-sound-row-source')?.textContent).toBe('Eleven v3');
+    expect(generatedRow.querySelector('.om-sound-row-source')?.textContent).toBe('ElevenLabs V3');
     // Raw byte counts belong in details, not cluttered into list rows; day group avoids repeating date.
     const generatedDesc = generatedRow.querySelector('.om-sound-row-desc')?.textContent ?? '';
     const uploadedDesc = uploadedRow.querySelector('.om-sound-row-desc')?.textContent ?? '';
@@ -885,15 +885,27 @@ describe('SoundStudioWorkspace', () => {
     expect(genRow.querySelector('.om-sound-row-spinner')).not.toBeNull();
     expect(genRow.querySelector('.om-sound-wave-generating')).not.toBeNull();
     expect(genRow.textContent).toContain('Rachel');
-    expect(genRow.textContent).toContain('Eleven v3');
+    expect(genRow.textContent).toContain('ElevenLabs V3');
     expect(host.querySelectorAll('.om-sound-day-group').length).toBeGreaterThanOrEqual(1);
 
-    // Busy-requeued job shows reassuring status badge while keeping Cancel active.
+    // Busy-requeued job shows reassuring status badge while keeping Cancel active, and concurrency-queued job shows slot-wait copy.
     const queuedBusyJob: GenerationJob = { ...runningJob, state: 'queued', phase: 'queued_busy', updatedAt: now + 500 };
     await updateState({ jobs: [queuedBusyJob] });
     const busyRow = host.querySelector('.om-sound-generating-row')!;
     expect(busyRow.querySelector('[role="status"]')?.textContent).toBe('Service busy · retrying automatically…');
     expect([...busyRow.querySelectorAll<HTMLButtonElement>('button')].some(b => b.textContent === 'Cancel')).toBe(true);
+
+    const prevFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'pro', billingUnavailable: false })));
+    try {
+      const queuedConcurrencyJob: GenerationJob = { ...queuedBusyJob, queueReason: 'concurrency_limit', updatedAt: now + 600 };
+      await updateState({ jobs: [queuedConcurrencyJob] });
+      const concurrencyRow = host.querySelector('.om-sound-generating-row')!;
+      expect(concurrencyRow.querySelector('[role="status"]')?.textContent).toBe('Queued · waiting for slot…');
+      expect(host.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
 
     // Restore running job and verify Cancel action calls onCancelJob.
     await updateState({ jobs: [runningJob] });
@@ -1025,7 +1037,7 @@ describe('SoundStudioWorkspace', () => {
       // 3-node visual pipeline rendered cleanly.
       expect(host.querySelectorAll('.om-sound-pipeline-node')).toHaveLength(3);
       expect(host.querySelector('.om-sound-soon-title')?.textContent).toBe(tab.label);
-      expect(host.querySelector<HTMLAnchorElement>('.om-sound-soon-footer .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/opengame');
+      expect(host.querySelector<HTMLAnchorElement>('.om-sound-soon-footer .om-coming-soon-actions a')?.href).toBe('https://github.com/nexu-io/open-design');
 
       // Clicking pivot CTA routes to nearest live tab.
       const pivotBtn = host.querySelector<HTMLButtonElement>('.om-sound-soon-footer button')!;
@@ -1264,7 +1276,11 @@ describe('SoundStudioWorkspace', () => {
       await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
       expect(host.querySelector('[data-testid="sound-studio-free-gate"]')).toBeNull();
       expect(host.textContent).not.toMatch(/needs setup before generating|Configure a .*provider|This task’s model is unavailable/);
-      expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
+      if (models.length === 0) {
+        expect(host.querySelector('button[aria-label="Generation model"]')).toBeNull();
+      } else {
+        expect(host.querySelector('button[aria-label="Generation model"]')).not.toBeNull();
+      }
       expect(host.querySelector('.om-sound-param-card, .om-sound-advanced')).toBeNull();
       const submit = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
       expect(submit.disabled).toBe(true);
@@ -1329,6 +1345,36 @@ describe('SoundStudioWorkspace', () => {
       clearGuestStudioAutoSubmit('sound/sfx');
       clearPersistedStudioDraft('sound/sfx');
       startAccountLogin.mockClear();
+    }
+  });
+
+  it.each(['music', 'sfx', 'speech'] as const)('disables %s generation when a free account has no compatible models', async tab => {
+    setCachedCloudDisklessMode(true);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ state: 'signed-in', plan: 'free' }));
+    const modal = vi.fn();
+    const unsubscribe = subscribeEntitlementModal(modal);
+    const studio = makeStudio(tab, null, [], []);
+    studio.catalog.catalog = {
+      mode: 'opendesign',
+      models: [],
+      status: { routes: {}, capabilities: [], agents: [], providers: [{
+        id: 'opendesign', label: 'OpenDesign', enabled: true, configured: true,
+        credentialSource: 'environment', verification: 'verified', available: true,
+      }] },
+    };
+    try {
+      await renderSound(studio, { assets: [], initialPrompt: 'A short audio clip' });
+      expect(host.textContent).toContain('No models available');
+      const submit = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+      expect(submit.disabled).toBe(true);
+      await act(async () => {
+        submit.click();
+        host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+      });
+      expect(modal).not.toHaveBeenCalled();
+      expect(assetRequestMock).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
     }
   });
 
@@ -1676,19 +1722,19 @@ describe('SoundStudioWorkspace', () => {
 
     await renderSound(emptyUnifiedStudio, { assets: [] });
     expect(host.textContent).toContain('No models available');
-    expect(buttonLabels()).toContain('Model gateway');
+    expect(buttonLabels()).toContain('Model settings');
 
     setCloudFeatureOverridesForTest({ modelProviders: false });
     await renderSound(emptyUnifiedStudio, { assets: [] });
     expect(host.textContent).toContain('No models available');
-    expect(buttonLabels()).not.toContain('Model gateway');
+    expect(buttonLabels()).not.toContain('Model settings');
     expect(buttonLabels()).not.toContain('Model providers');
 
     // The BYOK setup notice keeps its guidance but drops the provider settings entry.
     await renderSound(makeStudio('music', null, [], []), { assets: [] });
     expect(host.textContent).toContain('Configure a provider or sign in to use media models.');
     expect(buttonLabels()).not.toContain('Model providers');
-    expect(buttonLabels()).not.toContain('Model gateway');
+    expect(buttonLabels()).not.toContain('Model settings');
   });
 
   it('shows low-balance composer warning and failed-row Top up balance action without Check original task', async () => {

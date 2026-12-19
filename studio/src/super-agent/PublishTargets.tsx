@@ -1,3 +1,4 @@
+import { usePublishMarket } from './gamePublish/usePublishMarket';
 import { brand, designSystemAsset, platformIcons } from '../../../packages/design-system/index.js';
 import { Button } from 'open-design-ui/button';
 import { useMemo, useRef, useState } from 'react';
@@ -6,7 +7,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { gamePublishPlatform } from './gamePublish/platforms';
 import { PLAYABLE_NETWORKS } from './gamePublish/playableNetworks';
-import { FEATURED_PUBLISH_TARGETS, resolvePublishMarket, visiblePublishPlatformIds, type PublishMarket } from './gamePublish/publishAudience';
+import { FEATURED_PUBLISH_TARGETS, visiblePublishPlatformIds, type PublishMarket } from './gamePublish/publishAudience';
 import './publishTargets.css';
 
 /** One mark in the tray: design-system artwork when bundled, otherwise the same text badge the Publish panel shows. */
@@ -40,11 +41,11 @@ function TargetMark({ target }: { target: Target }) {
 
 export function PublishTargets() {
   const { t, locale, localeExplicit } = useI18n();
+  const market = usePublishMarket(locale, localeExplicit);
   const [open, setOpen] = useState(false);
   const pinned = useRef(false);
   const displayName = (target: Target) => target.translate ? t(target.name) : target.name;
 
-  const market = resolvePublishMarket(locale, { localeExplicit });
   const { platforms, featured } = useMemo(() => {
     const visiblePlatforms = storeTargets(market);
     const byKey = new Map<string, Target>([...visiblePlatforms, ...networks].map(target => [target.key, target]));

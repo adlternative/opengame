@@ -48,6 +48,9 @@ export interface IsolatedExecuteOptions {
  * Unlike `execute()`, this NEVER inherits `process.env` or `runtimeEnv()` and enforces
  * `assertRenderSubprocessEnvClean(options.env)` before spawning Chromium / Hyperframes.
  */
+/** Characters of stderr `executeIsolated` keeps from a subprocess (the tail). */
+export const ISOLATED_STDERR_MAX_CHARS = 64 * 1024;
+
 export async function executeIsolated(
   command: string,
   args: string[],
@@ -122,7 +125,7 @@ export async function executeIsolated(
     });
     child.stderr.on('data', (data) => {
       const text = String(data);
-      stderr = (stderr + text).slice(-64 * 1024);
+      stderr = (stderr + text).slice(-ISOLATED_STDERR_MAX_CHARS);
       stderrLineBuf = flushLines(text, stderrLineBuf, options.onStderrLine);
     });
     child.on('error', (error) => {

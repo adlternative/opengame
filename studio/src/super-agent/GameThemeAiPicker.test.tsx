@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { I18nProvider } from '../i18n/I18n';
 import { getRemixState, remixTemplateFor, resetGameSkinsForTest } from '../motion/game/gameSkins';
 
@@ -40,7 +41,7 @@ vi.mock('./ExecutionTimeline', () => ({
   GateActionCard: ({ card, onResume }: MockCardProps) => <button data-testid="gate-action-card" data-kind={card.kind} onClick={() => onResume?.()}>top up</button>,
 }));
 const { GameRemixPanel } = await import('./GameRemixPanel');
-const { ThemeDrawError } = await import('../motion/game/themeDrawing');
+const { ThemeDrawError, composeThemeThumb } = await import('../motion/game/themeDrawing');
 type Props = import('./GameRemixPanel').GameRemixPanelProps;
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -139,6 +140,25 @@ describe('Draw a theme with AI', () => {
     finish();
     await flush();
     expect(onChangeSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not store a completed theme if the account changes while composing its thumbnail', async () => {
+    setPrivateSwrIdentity({ userId: 'first', workspaceId: 'first' });
+    draw.gate = null;
+    let finish!: (value: string) => void;
+    vi.mocked(composeThemeThumb).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      render();
+      await askForTheme();
+      expect(finish).toBeTypeOf('function');
+      await act(async () => setPrivateSwrIdentity({ userId: 'second', workspaceId: 'second' }));
+      finish('data:image/webp;base64,THUMB');
+      await flush();
+      expect(Object.keys(getRemixState().aiThemes)).toEqual([]);
+      expect(onChangeSelection).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => setPrivateSwrIdentity(null));
+    }
   });
 
   it('keeps the drawn pictures on failure and retries only the rest', async () => {

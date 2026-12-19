@@ -7,12 +7,13 @@ import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../../utils/platformHost';
 import { RemixIcon } from '../../icons/RemixIcons';
-import { useAccountSummary } from '../AccountSettings';
+import { useAccountSummary, type CloudAccountSummary } from '../AccountSettings';
+import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount } from '../accountOffer';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
 import { workspacePageHref } from '../workspacePageRouting';
 import { yearEndFields } from '../yearEndTracking';
 import { formatBalance, planLabel, quotaShare } from '../BalanceEntry';
-import { campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution';
+import { campaignPlansAttribution, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../campaignAttribution';
 import { useCloudWebMode } from '../entitlementModalBus';
 import { routeUpgradeClick } from '../upgradeRouting';
 import { isGoOrPlusPlanTier, isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../yearEndFlagships';
@@ -412,14 +413,46 @@ export function MonetizationGateModal() {
   const hookId = gate.hookId ?? (isPlanNotIncluded ? 'studio_free_gate' : defaultGateHookId(gate.kind));
   const source = gateEntrySource(gate);
   const pageName = gate.pageName ?? 'creative_studio';
-  const pricingHref = isMediaTopUp ? directAttributedBillingUrl({
-    target: 'r', entryId: resolvedEntryId, touchpoint: hookId, studioId: gate.studioId, modality: gate.modality,
-  }) : campaignPricingUrl(locale, source, resolvedEntryId, {
-    hookId,
-    studioId: gate.studioId ?? 'unknown',
-    modality: gate.modality ?? 'all',
-    ...(isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
-  });
+  const storedHostedAccount = getHostedSubscriptionAccount();
+  const rawCloudAccount = account as CloudAccountSummary | null;
+  const hostedAccount = rawCloudAccount
+    ? {
+        ...storedHostedAccount,
+        ...rawCloudAccount,
+        appUserId: rawCloudAccount.appUserId ?? storedHostedAccount?.appUserId,
+        activeWorkspace: rawCloudAccount.activeWorkspace ?? storedHostedAccount?.activeWorkspace,
+        authMode: rawCloudAccount.authMode ?? storedHostedAccount?.authMode,
+      }
+    : storedHostedAccount;
+  const useHostedRechargeHandoff = Boolean(isMediaTopUp && cloudWeb && !isDesktopApp() && hostedAccount?.authMode !== 'dev');
+  const pricingHref = isMediaTopUp
+    ? useHostedRechargeHandoff
+      ? buildCloudSubscriptionUrl(
+          { hookId, entryId: resolvedEntryId, studioId: gate.studioId, modality: gate.modality },
+          hostedAccount,
+          { requireAuth: true, billing: 'recharge', persistAuthContext: false },
+        )
+      : directAttributedBillingUrl({
+          target: 'r', entryId: resolvedEntryId, touchpoint: hookId, studioId: gate.studioId, modality: gate.modality,
+        })
+    : campaignPricingUrl(locale, source, resolvedEntryId, {
+        hookId,
+        studioId: gate.studioId ?? 'unknown',
+        modality: gate.modality ?? 'all',
+        ...(isPlanNotIncluded ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+      });
+  const useCloudNativeHandoff = cloudWeb && !isDesktopApp() && !isMediaTopUp;
+  const primaryHref = useCloudNativeHandoff
+    ? buildCloudSubscriptionUrl(
+      campaignPlansAttribution(source, resolvedEntryId, {
+        hookId,
+        studioId: gate.studioId ?? 'unknown',
+        modality: gate.modality ?? 'all',
+      }),
+      undefined,
+      { requireAuth: true, persistAuthContext: false },
+    )
+    : pricingHref;
   const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
   const isUltra = isUltraPlanTier(accountPlanRaw);
   const isUltraMediaQuota = isUltra && isMediaQuota;
@@ -482,10 +515,41 @@ export function MonetizationGateModal() {
       { studio: gate?.studioId },
     );
     if (isMediaTopUp) {
-      if (isDesktopApp()) {
+      if (useHostedRechargeHandoff) {
+        event.currentTarget.href = buildCloudSubscriptionUrl(
+          { hookId, entryId: activeEntryId, studioId: gate?.studioId, modality: gate?.modality },
+          hostedAccount,
+          { requireAuth: true, billing: 'recharge', persistAuthContext: true },
+        );
+      } else if (isDesktopApp()) {
         event.preventDefault();
         void openExternalUrl(pricingHref).catch(() => {});
       }
+      setPollTimedOut(false);
+      setPolling(true);
+      return;
+    }
+    if (useCloudNativeHandoff) {
+      event.currentTarget.href = buildCloudSubscriptionUrl(
+        campaignPlansAttribution(source, activeEntryId, {
+          hookId,
+          studioId: gate?.studioId ?? 'unknown',
+          modality: gate?.modality ?? 'all',
+          ...(activeTpl?.gameId ? { gameId: activeTpl.gameId } : {}),
+          ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
+        }),
+        undefined,
+        { requireAuth: true },
+      );
+      reportEntitlementModalClick(pageName, 'open_pricing', hookId, {
+        ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
+        ...(gate?.modality ? { modality: gate.modality } : {}),
+        ...(activeTpl?.gameId ? { game_id: activeTpl.gameId } : {}),
+        ...(activeTpl?.templateId ? { template_id: activeTpl.templateId } : {}),
+        entry_id: activeEntryId,
+        destination: 'amr_plans',
+        ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
+      });
       setPollTimedOut(false);
       setPolling(true);
       return;
@@ -817,7 +881,7 @@ export function MonetizationGateModal() {
               {t('Subscription & usage')}
             </a> : <a
               className="om-mg-primary"
-              href={pricingHref}
+              href={primaryHref}
               target="_blank"
               rel="noopener noreferrer"
               onClick={handleOpenPricing}

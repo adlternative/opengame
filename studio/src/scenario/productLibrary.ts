@@ -16,7 +16,6 @@ export type StudioProduct = {
   createdAt: number;
 };
 
-export const MAX_PRODUCT_IMAGES = 8;
 const STORAGE_KEY = 'openmotion.studio.products.v1';
 
 function isProduct(value: unknown): value is StudioProduct {

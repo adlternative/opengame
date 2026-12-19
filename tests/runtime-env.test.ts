@@ -9,7 +9,7 @@ import { ENV_KEYS, RuntimeEnv } from '../shared/runtime-env.ts';
 describe('runtime environment', () => {
   it('reads only the registered name', () => {
     assert.equal(new RuntimeEnv({ APP_DATA_DIR: '/data' }).get('dataDir'), '/data');
-    // Retired names never reached production and are not read.
+    // Retired names are not read here; local installations adopt the legacy data directory once at startup.
     assert.equal(new RuntimeEnv({ ['MOTION_' + 'DATA_DIR']: '/old' }).get('dataDir'), undefined);
     assert.equal(new RuntimeEnv({ APP_DEPLOYMENT_MODE: 'cloud' }).deploymentMode(), 'cloud');
   });

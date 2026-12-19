@@ -65,7 +65,7 @@ import { clearCommunityTabRequest, requestCommunityFeed } from './game/gameCommu
 import { GameCommunityFeed } from './game/GameCommunityFeed';
 import { resetCommunityServerForTests } from './game/gameCommunityServer';
 import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
-import { navigateWorkspaceHistory, writeWorkspaceHistory } from '../utils/workspaceHistory';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { resetBannerDismissal } from './campaignAttribution';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { gatewayRequest } from './gatewayClient';
@@ -944,6 +944,126 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
     } finally {
       act(() => root.unmount());
     }
+  });
+
+  it.each(['before', 'after'])('sends an Explore arrival recorded %s guest hydration without waiting for the batch timer', async timing => {
+    const request = Promise.withResolvers<Response>();
+    const post = vi.fn((_url: string, _init: RequestInit) => request.promise);
+    vi.stubGlobal('fetch', post);
+    configureTrackingV2(v2RuntimeConfig());
+    if (timing === 'before') setTrackingV2IdentityPending(true);
+    else syncMotionTrackingIdentity({ signedIn: false });
+
+    const view = () => trackV2PageViewed({ page: 'explore', scene: 'gallery', load_ms: 0 }, { arrivalKey: 'explore' });
+    expect(view()).toBe('queued');
+    if (timing === 'before') {
+      const pending = flushTrackingV2();
+      expect(post).not.toHaveBeenCalled();
+      syncMotionTrackingIdentity({ signedIn: false });
+      expect(await pending).toBe('empty');
+    }
+
+    expect(post).toHaveBeenCalledTimes(1);
+    const init = post.mock.calls[0]![1];
+    expect(init.keepalive).toBe(true);
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      expected_authenticated: false,
+      events: [{ event_name: 'page_viewed', properties: { page: 'explore', scene: 'gallery', load_ms: 0 } }],
+    });
+    const guestFlush = flushTrackingV2();
+    const account = Promise.withResolvers<Response>();
+    post.mockImplementation(() => account.promise);
+    syncMotionTrackingIdentity({ signedIn: true, userId: 'acct_new', workspaceId: 'ws_new' });
+    expect(init.signal?.aborted).toBe(false);
+    expect(view()).toBe('duplicate');
+    expect(trackingV2PendingCount()).toBe(0);
+
+    trackV2ElementClicked({ page: 'explore', area: 'header', element: 'nav_item', nav_target: 'game' });
+    const signedInFlush = flushTrackingV2();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(post.mock.calls[1]![1].body))).toMatchObject({
+      expected_authenticated: true, expected_account_id: 'acct_new', expected_workspace_id: 'ws_new',
+      events: [{ event_name: 'element_clicked' }],
+    });
+    // A late guest response cannot remove, disable or re-send the signed-in batch.
+    request.resolve(Response.json({ acceptedCount: 1 }));
+    await guestFlush;
+    expect(trackingV2PendingCount()).toBe(1);
+    const repeatedFlush = flushTrackingV2();
+    account.resolve(Response.json({ acceptedCount: 1 }));
+    await Promise.all([signedInFlush, repeatedFlush]);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(trackingV2PendingCount()).toBe(0);
+  });
+
+  it('isolates the guest homepage from queued work events on immediate sign-in', async () => {
+    const post = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ acceptedCount: 1 }));
+    vi.stubGlobal('fetch', post);
+    configureTrackingV2(v2RuntimeConfig());
+    syncMotionTrackingIdentity({ signedIn: false });
+    trackV2ElementClicked({ page: 'studio', area: 'studio_toolbar', element: 'export', work_id: 'previous' });
+    trackV2PageViewed({ page: 'explore', scene: 'gallery' }, { arrivalKey: 'explore' });
+    syncMotionTrackingIdentity({ signedIn: true, userId: 'acct_new' });
+    const init = post.mock.calls[0]![1];
+    expect(init.signal?.aborted).toBe(false);
+    expect(JSON.parse(String(init.body)).events).toMatchObject([{ event_name: 'page_viewed' }]);
+    expect(await flushTrackingV2()).toBe('empty');
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])('retries a transient failure once with the same guest event unless signed in (%s)', async signIn => {
+    vi.useFakeTimers();
+    try {
+      const post = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 503 }));
+      vi.stubGlobal('fetch', post);
+      configureTrackingV2(v2RuntimeConfig());
+      syncMotionTrackingIdentity({ signedIn: false });
+      trackV2PageViewed({ page: 'explore', scene: 'gallery' }, { arrivalKey: 'explore' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(post).toHaveBeenCalledTimes(1);
+      if (signIn) syncMotionTrackingIdentity({ signedIn: true, userId: 'acct_new' });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(post).toHaveBeenCalledTimes(signIn ? 1 : 2);
+      if (!signIn) expect(post.mock.calls[1]![1].body).toEqual(post.mock.calls[0]![1].body);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps regular batching outside Explore and drops an explicit stale session rejection without replay', async () => {
+    const post = vi.fn(async () => Response.json(
+      { accepted: false, acceptedCount: 0, dropped_stale_identity: true }, { status: 202 },
+    ));
+    vi.stubGlobal('fetch', post);
+    configureTrackingV2(v2RuntimeConfig());
+    syncMotionTrackingIdentity({ signedIn: false });
+    trackV2PageViewed({ page: 'studio', scene: 'game', load_ms: 123 }, { arrivalKey: 'studio:game' });
+    trackV2PageViewed({ page: 'explore', scene: 'community' }, { arrivalKey: 'explore:community' });
+    expect(post).not.toHaveBeenCalled();
+    expect(await flushTrackingV2()).toBe('drop');
+    syncMotionTrackingIdentity({ signedIn: true, userId: 'acct_next' });
+    expect(await flushTrackingV2()).toBe('empty');
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts the guest view on opt-out and ignores its late receipt after re-enabling tracking', async () => {
+    const old = Promise.withResolvers<Response>();
+    const post = vi.fn((_url: string, _init: RequestInit) => old.promise);
+    vi.stubGlobal('fetch', post);
+    configureTrackingV2(v2RuntimeConfig());
+    syncMotionTrackingIdentity({ signedIn: false });
+    trackV2PageViewed({ page: 'explore', scene: 'gallery' }, { arrivalKey: 'explore' });
+    const pending = flushTrackingV2();
+    setMotionTrackingEnabled(false);
+    expect(post.mock.calls[0]![1].signal?.aborted).toBe(true);
+    expect(trackV2PageViewed({ page: 'explore', scene: 'gallery' })).toBe('disabled');
+    setMotionTrackingEnabled(true);
+    trackV2ElementClicked({ page: 'explore', area: 'header', element: 'nav_item', nav_target: 'game' });
+    old.resolve(Response.json({ acceptedCount: 1 }));
+    await pending;
+    expect(trackingV2PendingCount()).toBe(1);
+    expect(await flushTrackingV2()).toBe('accepted');
+    expect(post).toHaveBeenCalledTimes(2);
   });
 
   it('clears queued v2 events on sign-in, account switch, and sign-out while keeping od_device_id unrotated', async () => {
@@ -1826,7 +1946,23 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
     return { batches, events };
   }
 
-  it('R1: WorkspaceFrame syncs V2RouteContext and active page context before child useEffect on cold load and SPA transitions', async () => {
+  it('sends one guest homepage view from the Explore route before a rapid sign-in', async () => {
+    const { events, batches } = stubTrackingFetch();
+    window.history.replaceState({}, '', '/explore');
+    configureTrackingV2(v2RuntimeConfig());
+    syncMotionTrackingIdentity({ signedIn: false });
+    await act(async () => {
+      root!.render(createElement(WorkspaceFrame, { waitForSaves: async () => {} }, createElement('div')));
+    });
+    expect(batches.find(batch => batch.expected_authenticated === false)).toBeDefined();
+    syncMotionTrackingIdentity({ signedIn: true, userId: 'new_user' });
+    await flushTrackingV2();
+    const views = events.filter(event => event.event_name === 'page_viewed');
+    expect(views).toHaveLength(1);
+    expect(views[0]?.properties).toMatchObject({ page: 'explore', scene: 'gallery' });
+  });
+
+  it('R1: WorkspaceFrame syncs V2RouteContext and active page context before child useEffect on cold load and SPA transitions', { timeout: 10_000 }, async () => {
     const { events } = stubTrackingFetch();
     setCloudFeatureOverridesForTest({ gameStudio: true });
     window.history.replaceState({}, '', '/studios/game');
@@ -1885,12 +2021,12 @@ describe('OpenDesign Tracking v2 — OPEND-6953 Track 2 regressions (R1, R2, R5,
 
     // SPA transition to /explore/community updates V2RouteContext and active page synchronously before child useEffect.
     const beforeNavigation = observedInEffect.length;
-    await act(async () => {
-      await navigateWorkspaceHistory('/explore/community');
-    });
+    await act(() => navigateWorkspaceHistory('/explore/community'));
 
     // The route can suspend while its modules load. Assert the first child effect after navigation.
     await act(() => vi.dynamicImportSettled());
+    await vi.waitFor(() => expect(observedInEffect.length).toBeGreaterThan(beforeNavigation), { timeout: 5_000 });
+    await flushTrackingV2();
     expect(observedInEffect[beforeNavigation]).toEqual({
       ctxPage: 'explore',
       ctxScene: 'community',

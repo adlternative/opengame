@@ -61,6 +61,10 @@
     "Batch operation failed": "批量操作失败",
     "Retry failed": "重试失败项",
     "New automation trigger": "新建自动化触发器",
+    "Webhook authentication": "Webhook 身份验证",
+    "Save the webhook secret now. It is shown only once.": "请立即保存 Webhook 密钥。密钥仅显示一次。",
+    "Or sign the exact request body bytes with HMAC-SHA256. Use the raw 32-byte key derived below.": "也可以使用 HMAC-SHA256 对实际发送的请求体字节进行签名。请使用下方派生的 32 字节原始密钥。",
+    "Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.": "请重新创建使用旧版签名的 Webhook，并更新 URL 和密钥。Bearer 身份验证方式不变。",
     "Trigger name": "触发器名称",
     "Trigger kind": "触发类型",
     "Webhook": "Webhook",
@@ -110,7 +114,11 @@
     "An active task is still running. Wait for it to finish, then try updating again.": "当前仍有进行中的任务，请等待任务完成后再更新。",
     "Copy update command": "复制更新命令",
     "Copied update command: {command}": "已复制更新命令：{command}",
-    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "无法自动应用更新，请复制并在项目目录运行 \"{command}\"。"
+    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "无法自动应用更新，请复制并在项目目录运行 \"{command}\"。",
+    "Last run failed": "上次运行失败",
+    "Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.": "定时运行需要付费生成，但当前设置为每次询问。可点「立即触发」授权这一次，或在设置里开启自动生成。",
+    "Paid generation is turned off for this workspace.": "当前工作区已禁止付费生成。",
+    "Webhooks can't run paid generation. Use a scheduled or manual run instead.": "Webhook 不能直接花钱，请改用定时或手动运行。"
   },
   "ja": {
     "Window controls": "ウィンドウ操作",
@@ -174,6 +182,10 @@
     "Batch operation failed": "バッチ操作に失敗しました",
     "Retry failed": "失敗項目を再試行",
     "New automation trigger": "新規自動トリガー",
+    "Webhook authentication": "Webhook 認証",
+    "Save the webhook secret now. It is shown only once.": "Webhook シークレットを今すぐ保存してください。表示されるのは一度だけです。",
+    "Or sign the exact request body bytes with HMAC-SHA256. Use the raw 32-byte key derived below.": "または、送信するリクエスト本文のバイト列を HMAC-SHA256 で署名します。以下の手順で導出した 32 バイトの生の鍵を使います。",
+    "Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.": "旧形式の署名を使う Webhook は再作成し、URL とシークレットを更新してください。Bearer 認証に変更はありません。",
     "Trigger name": "トリガー名",
     "Trigger kind": "トリガー種別",
     "Webhook": "Webhook",
@@ -223,7 +235,11 @@
     "An active task is still running. Wait for it to finish, then try updating again.": "実行中のタスクがあります。完了してから再度更新してください。",
     "Copy update command": "更新コマンドをコピー",
     "Copied update command: {command}": "更新コマンドをコピーしました：{command}",
-    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "自動更新できませんでした。チェックアウト先で \"{command}\" をコピーして実行してください。"
+    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "自動更新できませんでした。チェックアウト先で \"{command}\" をコピーして実行してください。",
+    "Last run failed": "前回の実行に失敗しました",
+    "Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.": "定期実行には有料生成が必要ですが、現在の設定は毎回確認です。「今すぐ実行」で今回だけ許可するか、設定で自動生成をオンにしてください。",
+    "Paid generation is turned off for this workspace.": "このワークスペースでは有料生成がオフです。",
+    "Webhooks can't run paid generation. Use a scheduled or manual run instead.": "Webhook では有料生成を実行できません。定期実行または手動実行を使ってください。"
   },
   "ko": {
     "Window controls": "창 컨트롤",
@@ -287,6 +303,10 @@
     "Batch operation failed": "배치 작업 실패",
     "Retry failed": "실패 항목 재시도",
     "New automation trigger": "새 자동화 트리거",
+    "Webhook authentication": "웹훅 인증",
+    "Save the webhook secret now. It is shown only once.": "웹훅 시크릿을 지금 저장하세요. 한 번만 표시됩니다.",
+    "Or sign the exact request body bytes with HMAC-SHA256. Use the raw 32-byte key derived below.": "또는 아래에서 파생한 32바이트 원시 키로 전송할 요청 본문의 바이트를 그대로 HMAC-SHA256으로 서명하세요.",
+    "Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.": "이전 서명 방식의 웹훅을 다시 만들고 URL과 시크릿을 업데이트하세요. Bearer 인증은 그대로입니다.",
     "Trigger name": "트리거 이름",
     "Trigger kind": "트리거 유형",
     "Webhook": "Webhook",
@@ -336,7 +356,11 @@
     "An active task is still running. Wait for it to finish, then try updating again.": "진행 중인 작업이 있습니다. 작업이 끝난 후 다시 업데이트해 주세요.",
     "Copy update command": "업데이트 명령 복사",
     "Copied update command: {command}": "업데이트 명령을 복사했습니다: {command}",
-    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "자동 업데이트를 적용할 수 없습니다. 체크아웃 폴더에서 \"{command}\"를 복사해 실행하세요."
+    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "자동 업데이트를 적용할 수 없습니다. 체크아웃 폴더에서 \"{command}\"를 복사해 실행하세요.",
+    "Last run failed": "마지막 실행 실패",
+    "Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.": "예약 실행에 유료 생성이 필요하지만 현재 설정은 매번 확인입니다. \"지금 실행\"으로 이번만 승인하거나 설정에서 자동 생성을 켜세요.",
+    "Paid generation is turned off for this workspace.": "이 워크스페이스에서는 유료 생성이 꺼져 있습니다.",
+    "Webhooks can't run paid generation. Use a scheduled or manual run instead.": "Webhook은 유료 생성을 실행할 수 없습니다. 예약 실행이나 수동 실행을 사용하세요."
   },
   "de": {
     "Window controls": "Fenstersteuerung",
@@ -400,6 +424,10 @@
     "Batch operation failed": "Stapelvorgang fehlgeschlagen",
     "Retry failed": "Fehlgeschlagene wiederholen",
     "New automation trigger": "Neuer Automatisierungstrigger",
+    "Webhook authentication": "Webhook-Authentifizierung",
+    "Save the webhook secret now. It is shown only once.": "Speichern Sie das Webhook-Geheimnis jetzt. Es wird nur einmal angezeigt.",
+    "Or sign the exact request body bytes with HMAC-SHA256. Use the raw 32-byte key derived below.": "Alternativ signieren Sie die exakten Bytes des Anfrageinhalts mit HMAC-SHA256. Verwenden Sie die 32 Rohbytes des unten abgeleiteten Schlüssels.",
+    "Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.": "Erstellen Sie Webhooks mit alten Signaturen neu und aktualisieren Sie URL und Geheimnis. Die Bearer-Authentifizierung bleibt unverändert.",
     "Trigger name": "Trigger-Name",
     "Trigger kind": "Trigger-Typ",
     "Webhook": "Webhook",
@@ -449,7 +477,11 @@
     "An active task is still running. Wait for it to finish, then try updating again.": "Es läuft noch eine aktive Aufgabe. Warte, bis sie abgeschlossen ist, und versuche es erneut.",
     "Copy update command": "Update-Befehl kopieren",
     "Copied update command: {command}": "Update-Befehl kopiert: {command}",
-    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Das Update konnte nicht automatisch angewendet werden. Kopiere \"{command}\" und führe es in deinem Checkout aus."
+    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Das Update konnte nicht automatisch angewendet werden. Kopiere \"{command}\" und führe es in deinem Checkout aus.",
+    "Last run failed": "Letzte Ausführung fehlgeschlagen",
+    "Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.": "Geplante Ausführungen brauchen kostenpflichtige Generierung, aber die Einstellungen fragen vorher. Mit „Jetzt ausführen“ diese Ausführung freigeben oder in den Einstellungen die automatische Generierung aktivieren.",
+    "Paid generation is turned off for this workspace.": "Kostenpflichtige Generierung ist in diesem Workspace ausgeschaltet.",
+    "Webhooks can't run paid generation. Use a scheduled or manual run instead.": "Webhooks können keine kostenpflichtige Generierung starten. Nutze stattdessen eine geplante oder manuelle Ausführung."
   },
   "fr": {
     "Window controls": "Contrôles de fenêtre",
@@ -513,6 +545,10 @@
     "Batch operation failed": "Échec de l’opération sur le lot",
     "Retry failed": "Réessayer les échecs",
     "New automation trigger": "Nouveau déclencheur automatisé",
+    "Webhook authentication": "Authentification du webhook",
+    "Save the webhook secret now. It is shown only once.": "Enregistrez le secret du webhook maintenant. Il ne s’affiche qu’une fois.",
+    "Or sign the exact request body bytes with HMAC-SHA256. Use the raw 32-byte key derived below.": "Vous pouvez aussi signer les octets exacts du corps de la requête avec HMAC-SHA256. Utilisez les 32 octets bruts de la clé dérivée ci-dessous.",
+    "Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.": "Recréez les webhooks utilisant les anciennes signatures et mettez à jour leur URL et leur secret. L’authentification Bearer reste inchangée.",
     "Trigger name": "Nom du déclencheur",
     "Trigger kind": "Type de déclencheur",
     "Webhook": "Webhook",
@@ -562,7 +598,11 @@
     "An active task is still running. Wait for it to finish, then try updating again.": "Une tâche active est toujours en cours. Attendez qu’elle se termine avant de réessayer la mise à jour.",
     "Copy update command": "Copier la commande de mise à jour",
     "Copied update command: {command}": "Commande de mise à jour copiée : {command}",
-    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Impossible d’appliquer la mise à jour automatiquement. Copiez et exécutez \"{command}\" dans votre dépôt."
+    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Impossible d’appliquer la mise à jour automatiquement. Copiez et exécutez \"{command}\" dans votre dépôt.",
+    "Last run failed": "Échec de la dernière exécution",
+    "Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.": "Les exécutions planifiées nécessitent une génération payante, mais les réglages demandent d’abord. Cliquez sur « Déclencher maintenant » pour autoriser cette exécution, ou activez la génération automatique dans les réglages.",
+    "Paid generation is turned off for this workspace.": "La génération payante est désactivée pour cet espace de travail.",
+    "Webhooks can't run paid generation. Use a scheduled or manual run instead.": "Les webhooks ne peuvent pas lancer de génération payante. Utilisez plutôt une exécution planifiée ou manuelle."
   },
   "ru": {
     "Window controls": "Управление окном",
@@ -626,6 +666,10 @@
     "Batch operation failed": "Ошибка пакетной операции",
     "Retry failed": "Повторить сбойные",
     "New automation trigger": "Новый триггер автоматизации",
+    "Webhook authentication": "Аутентификация вебхука",
+    "Save the webhook secret now. It is shown only once.": "Сохраните секрет вебхука сейчас. Он отображается только один раз.",
+    "Or sign the exact request body bytes with HMAC-SHA256. Use the raw 32-byte key derived below.": "Или подпишите точную последовательность байтов тела запроса с помощью HMAC-SHA256. Используйте 32 байта ключа, полученного по формуле ниже, без кодирования.",
+    "Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.": "Создайте заново вебхуки со старой подписью и обновите URL и секрет. Аутентификация Bearer не изменилась.",
     "Trigger name": "Имя триггера",
     "Trigger kind": "Тип триггера",
     "Webhook": "Вебхук",
@@ -675,7 +719,11 @@
     "An active task is still running. Wait for it to finish, then try updating again.": "Активная задача всё ещё выполняется. Дождитесь её завершения и повторите обновление.",
     "Copy update command": "Скопировать команду обновления",
     "Copied update command: {command}": "Команда обновления скопирована: {command}",
-    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Не удалось применить обновление автоматически. Скопируйте и выполните \"{command}\" в каталоге проекта."
+    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Не удалось применить обновление автоматически. Скопируйте и выполните \"{command}\" в каталоге проекта.",
+    "Last run failed": "Последний запуск не удался",
+    "Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.": "Запуску по расписанию нужна платная генерация, но в настройках включено подтверждение. Нажмите «Запустить сейчас», чтобы разрешить этот запуск, или включите автоматическую генерацию в настройках.",
+    "Paid generation is turned off for this workspace.": "Платная генерация отключена для этого рабочего пространства.",
+    "Webhooks can't run paid generation. Use a scheduled or manual run instead.": "Webhook не может запускать платную генерацию. Используйте запуск по расписанию или вручную."
   },
   "es": {
     "Window controls": "Controles de ventana",
@@ -739,6 +787,10 @@
     "Batch operation failed": "Error en la operación por lotes",
     "Retry failed": "Reintentar fallidos",
     "New automation trigger": "Nuevo disparador automático",
+    "Webhook authentication": "Autenticación del webhook",
+    "Save the webhook secret now. It is shown only once.": "Guarda el secreto del webhook ahora. Solo se muestra una vez.",
+    "Or sign the exact request body bytes with HMAC-SHA256. Use the raw 32-byte key derived below.": "También puedes firmar los bytes exactos del cuerpo de la solicitud con HMAC-SHA256. Usa los 32 bytes sin codificar de la clave derivada a continuación.",
+    "Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.": "Vuelve a crear los webhooks con firmas antiguas y actualiza la URL y el secreto. La autenticación Bearer no cambia.",
     "Trigger name": "Nombre del disparador",
     "Trigger kind": "Tipo de disparador",
     "Webhook": "Webhook",
@@ -788,7 +840,11 @@
     "An active task is still running. Wait for it to finish, then try updating again.": "Todavía hay una tarea activa en curso. Espera a que termine y vuelve a intentar la actualización.",
     "Copy update command": "Copiar comando de actualización",
     "Copied update command: {command}": "Comando de actualización copiado: {command}",
-    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "No se pudo aplicar la actualización automáticamente. Copia y ejecuta \"{command}\" en tu repositorio."
+    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "No se pudo aplicar la actualización automáticamente. Copia y ejecuta \"{command}\" en tu repositorio.",
+    "Last run failed": "La última ejecución falló",
+    "Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.": "Las ejecuciones programadas necesitan generación de pago, pero la configuración pide confirmar antes. Pulsa «Ejecutar ahora» para autorizar esta ejecución o activa la generación automática en Configuración.",
+    "Paid generation is turned off for this workspace.": "La generación de pago está desactivada en este espacio de trabajo.",
+    "Webhooks can't run paid generation. Use a scheduled or manual run instead.": "Los webhooks no pueden ejecutar generación de pago. Usa una ejecución programada o manual."
   },
   "pt-BR": {
     "Window controls": "Controles da janela",
@@ -852,6 +908,10 @@
     "Batch operation failed": "Falha na operação em lote",
     "Retry failed": "Tentar falhos novamente",
     "New automation trigger": "Novo gatilho de automação",
+    "Webhook authentication": "Autenticação do webhook",
+    "Save the webhook secret now. It is shown only once.": "Salve o segredo do webhook agora. Ele só é exibido uma vez.",
+    "Or sign the exact request body bytes with HMAC-SHA256. Use the raw 32-byte key derived below.": "Ou assine os bytes exatos do corpo da solicitação com HMAC-SHA256. Use os 32 bytes brutos da chave derivada abaixo.",
+    "Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.": "Recrie os webhooks com assinaturas antigas e atualize a URL e o segredo. A autenticação Bearer permanece igual.",
     "Trigger name": "Nome do gatilho",
     "Trigger kind": "Tipo de gatilho",
     "Webhook": "Webhook",
@@ -901,7 +961,11 @@
     "An active task is still running. Wait for it to finish, then try updating again.": "Ainda há uma tarefa ativa em andamento. Aguarde a conclusão e tente atualizar novamente.",
     "Copy update command": "Copiar comando de atualização",
     "Copied update command: {command}": "Comando de atualização copiado: {command}",
-    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Não foi possível aplicar a atualização automaticamente. Copie e execute \"{command}\" no seu checkout."
+    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Não foi possível aplicar a atualização automaticamente. Copie e execute \"{command}\" no seu checkout.",
+    "Last run failed": "A última execução falhou",
+    "Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.": "Execuções agendadas precisam de geração paga, mas as configurações pedem confirmação antes. Clique em \"Disparar agora\" para autorizar esta execução ou ative a geração automática nas configurações.",
+    "Paid generation is turned off for this workspace.": "A geração paga está desativada neste espaço de trabalho.",
+    "Webhooks can't run paid generation. Use a scheduled or manual run instead.": "Webhooks não podem executar geração paga. Use uma execução agendada ou manual."
   },
   "it": {
     "Window controls": "Controlli finestra",
@@ -965,6 +1029,10 @@
     "Batch operation failed": "Operazione batch non riuscita",
     "Retry failed": "Riprova falliti",
     "New automation trigger": "Nuovo trigger di automazione",
+    "Webhook authentication": "Autenticazione webhook",
+    "Save the webhook secret now. It is shown only once.": "Salva ora il segreto del webhook. Viene mostrato una sola volta.",
+    "Or sign the exact request body bytes with HMAC-SHA256. Use the raw 32-byte key derived below.": "In alternativa, firma i byte esatti del corpo della richiesta con HMAC-SHA256. Usa i 32 byte grezzi della chiave derivata qui sotto.",
+    "Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.": "Ricrea i webhook con firme precedenti e aggiorna URL e segreto. L’autenticazione Bearer resta invariata.",
     "Trigger name": "Nome trigger",
     "Trigger kind": "Tipo trigger",
     "Webhook": "Webhook",
@@ -1014,7 +1082,11 @@
     "An active task is still running. Wait for it to finish, then try updating again.": "C’è ancora un’attività in corso. Attendi il completamento e riprova ad aggiornare.",
     "Copy update command": "Copia comando di aggiornamento",
     "Copied update command: {command}": "Comando di aggiornamento copiato: {command}",
-    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Impossibile applicare l’aggiornamento automaticamente. Copia ed esegui \"{command}\" nella directory del progetto."
+    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Impossibile applicare l’aggiornamento automaticamente. Copia ed esegui \"{command}\" nella directory del progetto.",
+    "Last run failed": "Ultima esecuzione non riuscita",
+    "Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.": "Le esecuzioni pianificate richiedono generazione a pagamento, ma le impostazioni chiedono prima conferma. Fai clic su «Esegui ora» per autorizzare questa esecuzione o attiva la generazione automatica nelle impostazioni.",
+    "Paid generation is turned off for this workspace.": "La generazione a pagamento è disattivata per questo spazio di lavoro.",
+    "Webhooks can't run paid generation. Use a scheduled or manual run instead.": "I webhook non possono avviare generazione a pagamento. Usa un’esecuzione pianificata o manuale."
   },
   "tr": {
     "Window controls": "Pencere kontrolleri",
@@ -1078,6 +1150,10 @@
     "Batch operation failed": "Toplu işlem başarısız oldu",
     "Retry failed": "Başarısızları yeniden dene",
     "New automation trigger": "Yeni otomasyon tetikleyicisi",
+    "Webhook authentication": "Webhook kimlik doğrulaması",
+    "Save the webhook secret now. It is shown only once.": "Webhook gizli anahtarını şimdi kaydedin. Yalnızca bir kez gösterilir.",
+    "Or sign the exact request body bytes with HMAC-SHA256. Use the raw 32-byte key derived below.": "Alternatif olarak istek gövdesinin baytlarını olduğu gibi HMAC-SHA256 ile imzalayın. Aşağıda türetilen anahtarın 32 ham baytını kullanın.",
+    "Recreate legacy signed webhooks and update the URL and secret. Bearer authentication is unchanged.": "Eski imzalı webhook’ları yeniden oluşturup URL ve gizli anahtarı güncelleyin. Bearer kimlik doğrulaması değişmedi.",
     "Trigger name": "Tetikleyici adı",
     "Trigger kind": "Tetikleyici türü",
     "Webhook": "Webhook",
@@ -1127,6 +1203,10 @@
     "An active task is still running. Wait for it to finish, then try updating again.": "Etkin bir görev hâlâ çalışıyor. Bitmesini bekleyin ve güncellemeyi yeniden deneyin.",
     "Copy update command": "Güncelleme komutunu kopyala",
     "Copied update command: {command}": "Güncelleme komutu kopyalandı: {command}",
-    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Güncelleme otomatik olarak uygulanamadı. Proje klasörünüzde \"{command}\" komutunu kopyalayıp çalıştırın."
+    "Could not apply update automatically. Copy and run \"{command}\" in your checkout.": "Güncelleme otomatik olarak uygulanamadı. Proje klasörünüzde \"{command}\" komutunu kopyalayıp çalıştırın.",
+    "Last run failed": "Son çalıştırma başarısız oldu",
+    "Scheduled runs need paid generation, but Settings asks first. Click Fire now to approve this run, or turn on automatic generation in Settings.": "Zamanlanmış çalıştırmalar ücretli üretim gerektiriyor, ancak ayarlar önce onay istiyor. Bu çalıştırmayı onaylamak için \"Şimdi çalıştır\"a tıklayın veya ayarlardan otomatik üretimi açın.",
+    "Paid generation is turned off for this workspace.": "Bu çalışma alanında ücretli üretim kapalı.",
+    "Webhooks can't run paid generation. Use a scheduled or manual run instead.": "Webhook'lar ücretli üretim çalıştıramaz. Bunun yerine zamanlanmış veya manuel çalıştırma kullanın."
   }
 }

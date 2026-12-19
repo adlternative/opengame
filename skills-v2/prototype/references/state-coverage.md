@@ -20,8 +20,8 @@ Every surface that fetches, transforms, or accepts data must render all five.
 | **Populated** | Data present, primary case | The state the design was actually drawn for |
 | **Edge** | Extreme volume, long strings, missing optional fields, RTL or long-word content, partial network | Layout that does not break |
 
-Render-and-screenshot test: every list, table, card, form, and panel in the
-artifact has all five. Missing states are the most common silent failure of
+Check all five states for every list, table, card, form, and panel. Use assertions
+for behavior and representative screenshots within the shared review budget. Missing states are the most common silent failure of
 AI-generated UI.
 
 **Test matrix.** Concrete edge scenarios the surface must survive:

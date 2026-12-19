@@ -41,7 +41,7 @@ import type { StudioCreation } from './CreativeWorkspace';
 import { GenerationModelPickers, CreationModelPicker } from './GenerationModelPickers';
 import { emptyParameters, requestParameters, type ParameterDraft } from './GenerationParameters';
 import { setPendingAttribution } from './entitlementAttribution';
-import { handleMonetizationGateError } from './monetization/monetizationGateBus';
+import { handleMonetizationGateError, openBalanceGate } from './monetization/monetizationGateBus';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
 import { trackV2ElementClicked, trackV2ElementViewedWithEntryId } from './trackingV2';
@@ -184,7 +184,7 @@ export function SoundComposer({
   const hostedPlanUpgrade = cloudWeb && cloudProvider && !selected && !cloudMediaLocked && cloudProvider.mediaEntitlement !== 'included'
     ? upgradePlan(account)
     : undefined;
-  const cloudFreeUpgradeSubmit = Boolean(hostedPlanUpgrade && hasEntitlementModalListeners());
+  const cloudFreeUpgradeSubmit = Boolean(hostedPlanUpgrade && compatible.length > 0 && hasEntitlementModalListeners());
   const entitlementGate = hostedPlanUpgrade
     ? (
       <FreePlanGenerationGate
@@ -735,16 +735,39 @@ export function SoundComposer({
           <div className="om-creation-model">
             {studio.guestPreview ? (
               <GenerationModelPickers models={compatible} preferred={preferred} modelHeading={fallbackModelHeading} disabled={!compatible.length} onChoose={studio.chooseModel} />
-            ) : cloudUpgradeNeeded ? null : gateway && !failed && !cloudMediaLocked && compatible.length > 0 ? (
+            ) : !cloudGuestSubmit && gateway && !failed && compatible.length > 0 ? (
               <CreationModelPicker
                 models={compatible}
                 providers={gateway.status.providers}
                 selected={preferred}
+                account={account}
                 providerHeading={providerHeading}
                 modelHeading={<span className="om-eyebrow">{t('Model')}</span>}
                 suppressCampaign
                 disabled={busy}
                 onChoose={model => studio.chooseModel(model)}
+                onLockedModelClick={() => {
+                  const entryId = tracking.newTrackingId();
+                  trackV2ElementClicked(
+                    {
+                      page: 'studio',
+                      scene: 'audio',
+                      area: 'entitlement_gate',
+                      element: 'upgrade',
+                      hook_id: 'model_switcher_gate',
+                      entry_id: entryId,
+                    },
+                    v2SoundCtx,
+                  );
+                  openBalanceGate({
+                    reason: 'plan_not_included',
+                    pageName: 'creative_studio',
+                    studioId,
+                    modality: 'audio',
+                    entryId,
+                    hookId: 'model_picker_upgrade',
+                  });
+                }}
                 onManageProviders={modelProvidersEnabled ? openModelSettings : undefined}
                 onConfigureProvider={providerId => providerId === 'account'
                   ? (openAccountSettings ?? openModelSettings)()
@@ -805,7 +828,7 @@ export function SoundComposer({
                         className="om-button h-auto"
                         onClick={openModelSettings}
                       >
-                        {t('Model gateway')}
+                        {t('Model settings')}
                       </Button>
                     )}
                   </div>

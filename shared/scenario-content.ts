@@ -6,6 +6,8 @@ import {
   type SocialPlatformId,
 } from './scenarios.ts';
 import type { SocialPost } from './scenario-runs.ts';
+import { publicProductUrl, safeHttpUrl } from './scenario-urls.ts';
+export { publicProductUrl, safeHttpUrl };
 
 export type HtmlImageTarget =
   | { kind: 'slot'; slot: string; label: string }
@@ -27,19 +29,6 @@ export function escapeHtml(value: string): string {
       default: return ch;
     }
   });
-}
-
-export function safeHttpUrl(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 function briefString(brief: Record<string, string | string[]>, key: string, fallback = ''): string {
@@ -241,51 +230,51 @@ export function scenarioStarterPage(
 ): { path: string; content: string }[] {
   const zh = isZh(locale);
   const lang = zh ? 'zh-CN' : 'en';
-  const brand = escapeHtml(briefString(brief, 'brandName', zh ? 'OpenMotion 创意工作室' : 'OpenMotion Studio'));
+  const brand = escapeHtml(briefString(brief, 'brandName'));
   const idea = escapeHtml(briefString(brief, 'idea', zh ? '把你的核心想法变成可分享的交互式页面。' : 'Turn your core idea into a focused, shareable web experience.'));
   const audience = escapeHtml(briefString(brief, 'audience', zh ? '创作者与团队' : 'Creators and teams'));
   const cta = escapeHtml(briefString(brief, 'cta', zh ? '立即体验' : 'Get started'));
-  const href = escapeHtml(safeHttpUrl(brief.pageUrl) ?? '#cta');
+  const href = escapeHtml(publicProductUrl(brief.pageUrl) ?? '#cta');
 
   if (recipe === 'sale') {
-    const product = escapeHtml(briefString(brief, 'productName', zh ? '限时精选商品' : 'Featured Promo Product'));
-    const description = escapeHtml(briefString(brief, 'productDescription', idea));
-    const originalPrice = escapeHtml(briefString(brief, 'originalPrice', '$129'));
-    const salePrice = escapeHtml(briefString(brief, 'salePrice', '$79'));
-    const discount = escapeHtml(briefString(brief, 'discountPercent', zh ? '限时直降' : 'LIMITED OFFER'));
-    const promoCode = escapeHtml(briefString(brief, 'promoCode', 'BF2026'));
-    const saleWindow = escapeHtml(briefString(brief, 'saleWindow', zh ? '限时活动进行中' : 'Nov 27 – Dec 1'));
-
+    const brand = escapeHtml(briefString(brief, 'brandName'));
+    const product = escapeHtml(briefString(brief, 'productName', zh ? '商品资料待填写' : 'Product details pending'));
+    const description = escapeHtml(briefString(brief, 'productDescription', briefString(brief, 'idea')));
+    const originalPrice = escapeHtml(briefString(brief, 'originalPrice'));
+    const salePrice = escapeHtml(briefString(brief, 'salePrice'));
+    const discount = escapeHtml(briefString(brief, 'discountPercent'));
+    const promoCode = escapeHtml(briefString(brief, 'promoCode'));
+    const saleWindow = escapeHtml(briefString(brief, 'saleWindow'));
+    const saleHref = publicProductUrl(brief.pageUrl);
+    const offer = [discount, saleWindow, promoCode ? `${zh ? '优惠码' : 'Code'}: ${promoCode}` : ''].filter(Boolean).join(' · ');
     const html = `<!DOCTYPE html>
 <html lang="${lang}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${product} — ${brand}</title>
+  <title>${product}${brand ? ` — ${brand}` : ''}</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="om-sale-banner" role="banner">
-    <span>${discount}</span> · <span>${saleWindow}</span> · <span>${zh ? '优惠码' : 'Code'}: ${promoCode}</span>
-  </div>
+${offer ? `<div class="om-sale-banner" role="banner">${offer}</div>` : ''}
   <div class="om-container">
     <header class="om-header">
-      <div class="om-brand">${brand}</div>
-      <span class="om-pill">${saleWindow}</span>
+      ${brand ? `<div class="om-brand">${brand}</div>` : ''}
+      ${saleWindow ? `<span class="om-pill">${saleWindow}</span>` : ''}
     </header>
     <main>
       <section class="om-hero">
         <div>
-          <span class="om-pill">${discount}</span>
+          ${discount ? `<span class="om-pill">${discount}</span>` : ''}
           <h1>${product}</h1>
           <p class="om-lead">${description}</p>
-          <div class="om-price-row">
-            <span class="om-price-sale">${salePrice}</span>
-            <span class="om-price-orig">${originalPrice}</span>
-            <span class="om-promo-badge">${zh ? '优惠码' : 'CODE'}: ${promoCode}</span>
-          </div>
+          ${salePrice || originalPrice || promoCode ? `<div class="om-price-row">
+            ${salePrice ? `<span class="om-price-sale">${salePrice}</span>` : ''}
+            ${originalPrice ? `<span>${zh ? '原价' : 'Original price'}: ${originalPrice}</span>` : ''}
+            ${promoCode ? `<span class="om-promo-badge">${zh ? '优惠码' : 'Code'}: ${promoCode}</span>` : ''}
+          </div>` : ''}
           <div class="om-cta-row" id="cta">
-            <a class="om-cta" href="${href}">${cta}</a>
+            ${saleHref ? `<a class="om-cta" href="${escapeHtml(saleHref)}">${escapeHtml(briefString(brief, 'cta', zh ? '查看商品' : 'View product'))}</a>` : ''}
           </div>
         </div>
         <div class="om-slot-frame" data-om-slot="hero" data-om-label="${zh ? '主视觉商品图' : 'Hero product image'}">
@@ -357,7 +346,7 @@ export function scenarioStarterPage(
     </section>
     <footer class="om-footer">
       <span>${persona}</span>
-      <span>${brand}</span>
+      ${brand ? `<span>${brand}</span>` : ''}
     </footer>
   </main>
 </body>
@@ -378,7 +367,7 @@ export function scenarioStarterPage(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${concept} — ${brand}</title>
+  <title>${concept}${brand ? ` — ${brand}` : ''}</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -405,7 +394,7 @@ export function scenarioStarterPage(
         </div>
       </section>
       <footer class="om-footer">
-        <span>${brand}</span>
+        ${brand ? `<span>${brand}</span>` : ''}
         <span>${audience}</span>
       </footer>
     </div>
@@ -469,7 +458,7 @@ export function scenarioStarterPage(
   }
 
   // Default: 'landing'
-  const product = escapeHtml(briefString(brief, 'productName', brand));
+  const product = escapeHtml(briefString(brief, 'productName', brand || (zh ? '产品发布页' : 'Product launch')));
   const valueProps = briefList(brief, 'valueProps');
   const propsToRender = valueProps.length
     ? valueProps.slice(0, 5)
@@ -486,19 +475,19 @@ export function scenarioStarterPage(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${product} — ${brand}</title>
+  <title>${product}${brand && brand !== product ? ` — ${brand}` : ''}</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div class="om-container">
     <header class="om-header">
-      <div class="om-brand">${brand}</div>
+      ${brand ? `<div class="om-brand">${brand}</div>` : ''}
       <span class="om-pill">${audience}</span>
     </header>
     <main>
       <section class="om-hero">
         <div>
-          <span class="om-pill">${brand}</span>
+          ${brand ? `<span class="om-pill">${brand}</span>` : ''}
           <h1>${product}</h1>
           <p class="om-lead">${idea}</p>
           <div class="om-cta-row" id="cta">
@@ -524,7 +513,7 @@ ${propCards}
     </main>
     <footer class="om-footer">
       <span>${product}</span>
-      <span>${brand}</span>
+      ${brand ? `<span>${brand}</span>` : ''}
     </footer>
   </div>
 </body>
@@ -737,12 +726,12 @@ function buildHashtags(
 
   const defaults = zh
     ? scenario.id === 'black-friday'
-      ? ['爆款好物', '限时特惠', '电商上新', '种草清单', '优惠攻略', '年度必买']
+      ? ['商品展示', '电商']
       : scenario.id === 'ai-influencer'
         ? ['AI博主', '创作者日常', '效率分享', '口播干货', '自媒体创作', '主页上新']
         : ['创意工作流', '视觉设计', '动效成片', '新品发布', '灵感分享', 'OpenMotion']
     : scenario.id === 'black-friday'
-      ? ['PromoDeals', 'HolidayDeals', 'ProductLaunch', 'LimitedOffer', 'ShopNow', 'Ecommerce']
+      ? ['Product', 'Ecommerce']
       : scenario.id === 'ai-influencer'
         ? ['CreatorWorkflow', 'AICreator', 'Storytelling', 'VideoTips', 'LinkInBio', 'BehindTheScenes']
         : ['CreativeWorkflow', 'MotionDesign', 'DesignStudio', 'ProductLaunch', 'VisualStory', 'OpenMotion'];
@@ -782,8 +771,8 @@ export function draftSocialPosts(
     briefString(brief, 'personaName') ||
     briefString(brief, 'concept') ||
     briefString(brief, 'brandName') ||
-    scenario.title;
-  const idea = briefString(brief, 'idea', scenario.subtitle);
+    (scenario.id === 'black-friday' ? (zh ? '商品资料待填写' : 'Product details pending') : scenario.title);
+  const idea = briefString(brief, 'idea', scenario.id === 'black-friday' ? '' : scenario.subtitle);
   const valueProps = briefList(brief, 'valueProps');
   const salePrice = briefString(brief, 'salePrice');
   const originalPrice = briefString(brief, 'originalPrice');
@@ -791,7 +780,7 @@ export function draftSocialPosts(
   const promoCode = briefString(brief, 'promoCode');
   const saleWindow = briefString(brief, 'saleWindow');
   const customCta = briefString(brief, 'cta');
-  const link = safeHttpUrl(options.link ?? brief.pageUrl) ?? undefined;
+  const link = publicProductUrl(options.link ?? brief.pageUrl) ?? undefined;
   const mediaPoolItemIds = [...(options.mediaPoolItemIds ?? [])];
 
   const hooks = zh ? ZH_HOOKS : EN_HOOKS;
@@ -799,12 +788,12 @@ export function draftSocialPosts(
 
   return platforms.map((platformId, idx) => {
     const spec = socialPlatforms.find(p => p.id === platformId) ?? socialPlatforms[0];
-    const hook = hooks[(variant + idx) % hooks.length].replace('{subject}', subject);
-    const closing = customCta || ctas[(variant + idx) % ctas.length];
+    const hook = scenario.id === 'black-friday' ? (zh ? [`${subject} · 商品资料`, `${subject} · 资料介绍`, `了解 ${subject}`, `${subject} · 细节介绍`] : [subject, `${subject} · Product details`, `A look at ${subject}`, `${subject} · Product overview`])[(variant + idx) % 4] : hooks[(variant + idx) % hooks.length].replace('{subject}', subject);
+    const closing = customCta || (scenario.id === 'black-friday' ? (link ? (zh ? '查看商品资料。' : 'View product details.') : '') : ctas[(variant + idx) % ctas.length]);
     const hashtags = buildHashtags(scenario, brief, zh, spec.maxHashtags);
 
     const offerParts = [
-      salePrice ? (originalPrice ? (zh ? `特惠价 ${salePrice}（原价 ${originalPrice}）` : `Now ${salePrice} (was ${originalPrice})`) : (zh ? `特惠价 ${salePrice}` : `Now ${salePrice}`)) : '',
+      salePrice ? (originalPrice ? (zh ? `价格 ${salePrice}（原价 ${originalPrice}）` : `Price: ${salePrice} (was ${originalPrice})`) : (zh ? `价格 ${salePrice}` : `Price: ${salePrice}`)) : '',
       discount ? discount : '',
       promoCode ? (zh ? `优惠码 ${promoCode}` : `Code: ${promoCode}`) : '',
       saleWindow ? saleWindow : '',
@@ -819,7 +808,7 @@ export function draftSocialPosts(
     if (tone && spec.id === 'linkedin' && !zh) {
       parts.push(`Angle: ${tone}.`);
     }
-    parts.push(closing);
+    if (closing) parts.push(closing);
     if (link && spec.maxChars >= 500) parts.push(link);
 
     const rawText = parts.join(spec.id === 'x' ? ' ' : '\n\n');
@@ -837,8 +826,8 @@ export function draftSocialPosts(
 
     if ('maxTitleChars' in spec && spec.maxTitleChars) {
       const rawTitle = zh
-        ? salePrice ? `${subject} ${salePrice}限时特惠` : `${subject} 完整攻略`
-        : salePrice ? `${subject} ${salePrice} Deal` : `${subject} Guide`;
+        ? salePrice ? `${subject} ${salePrice}` : subject
+        : salePrice ? `${subject} ${salePrice}` : subject;
       post.title = truncateChars(rawTitle, spec.maxTitleChars);
     }
 

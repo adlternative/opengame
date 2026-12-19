@@ -1,4 +1,5 @@
 import { searchCommunityFeed, CommunityFeedQueryError, type CommunityFeedItem, type CommunityFeedQuery } from '../../shared/game-community-feed.ts';
+import { communityPage, type pageQuery } from './game-community-page.ts';
 import { and, count, eq, inArray, sql } from 'drizzle-orm';
 import {
   communityReactionIds, followsInput, isCommunityFeedUnavailable, loadCommunityFeed, shownTotals,
@@ -99,11 +100,17 @@ export class GameCommunityService {
     return follows;
   }
 
-  async snapshot(userId: string | null) {
+  async snapshot(userId: string | null, query?: ReturnType<typeof pageQuery>) {
     const feed = await loadFeed();
+    const page = query && await communityPage(feed.items as unknown as CommunityFeedItem[], query);
+    if (page && !page.overview) return { source: feed.source, generatedAt: feed.generatedAt, ...page };
     const [{ recorded, liked, reactions }, follows] = await Promise.all([
       this.feedMarks(feed, userId), this.follows(userId),
     ]);
+    if (page) return {
+      source: feed.source, generatedAt: feed.generatedAt, ...page, recorded,
+      viewer: { liked, reactions, follows }, authenticated: Boolean(userId),
+    };
     const totals = Object.fromEntries(feed.items.map(item => [item.id, shownTotals(item, recorded[item.id])]));
     return { ...feed, totals, recorded, viewer: { liked, reactions, follows }, authenticated: Boolean(userId) };
   }

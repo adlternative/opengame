@@ -26,10 +26,11 @@ function config(overrides: Record<string, string | undefined> = {}) {
   });
 }
 
-function fixture(handler: (action: string, body: Record<string, unknown>) => Response | Promise<Response>) {
+function fixture(handler: (action: string, body: Record<string, unknown>) => Response | Promise<Response>,
+  turnstile: { enabled: boolean; siteKey?: string } = { enabled: false }) {
   const store = new InMemoryAuthStore();
   const cache = new InMemoryAuthCache();
-  const settings = config();
+  const settings = config({ OPENDESIGN_CONSOLE_URL: 'https://accounts.example.test/cloud/?unused=value#section' });
   const requests: Record<string, unknown>[] = [];
   const client = new AmrEmbeddedAuthClient(settings, async (input, init) => {
     assert.equal(new URL(String(input)).origin, 'https://idp.example.test');
@@ -48,7 +49,7 @@ function fixture(handler: (action: string, body: Record<string, unknown>) => Res
     assert.match(String(body.browserBindingHash), /^[a-f0-9]{64}$/);
     // Keep only non-sensitive assertion fields from the local fixture.
     requests.push({ action, flowId: body.flowId, attemptId: body.attemptId, email: body.email });
-    if (action === 'providers') return Response.json({ providers: ['email', 'google', 'github'], turnstile: { enabled: false } });
+    if (action === 'providers') return Response.json({ providers: ['email', 'google', 'github'], turnstile });
     return handler(action, body);
   });
   const app = createEmbeddedAuthRoutes({
@@ -75,10 +76,18 @@ function fixture(handler: (action: string, body: Record<string, unknown>) => Res
   const begin = async () => {
     const response = await post('begin');
     assert.equal(response.status, 200);
-    cookie = response.headers.getSetCookie()[0]!.split(';')[0]!;
-    assert.match(response.headers.getSetCookie()[0]!, /HttpOnly/);
-    assert.match(response.headers.getSetCookie()[0]!, /Secure/);
-    attemptId = (await response.json()).attemptId;
+    const data = await response.json();
+    const attemptCookie = response.headers.getSetCookie()[0];
+    if (data.embeddedEmailEnabled) {
+      assert.ok(attemptCookie);
+      cookie = attemptCookie.split(';')[0]!;
+      assert.match(attemptCookie, /HttpOnly/);
+      assert.match(attemptCookie, /Secure/);
+    } else {
+      assert.equal(attemptCookie, undefined);
+    }
+    attemptId = data.attemptId;
+    return data;
   };
   const assertSession = async (response: Response) => {
     assert.equal(response.status, 200);
@@ -98,6 +107,66 @@ describe('First-party embedded authentication BFF', () => {
     assert.equal(embeddedAuthConfigured(config()), true);
     assert.equal(embeddedAuthConfigured(config({ AMR_EMBEDDED_AUTH_ENABLED: 'false' })), false);
     assert.throws(() => config({ STUDIO_CSP_ENFORCE: 'false' }), /AMR_EMBEDDED_AUTH_ENABLED requires/);
+  });
+
+  it('advertises only the configured hosted recovery path before the user enters an email', async () => {
+    const f = fixture(() => { throw new Error('No email request expected'); });
+    assert.equal((await f.begin()).forgotPasswordUrl, 'https://accounts.example.test/cloud/forgot-password');
+    assert.deepEqual(f.requests.map(request => request.action), ['providers']);
+  });
+
+  it('enables native email with a required site key and forwards fresh challenge tokens only to AMR', async () => {
+    const f = fixture((action, body) => {
+      if (action === 'start') {
+        if (!body.turnstileToken) return Response.json({ code: 'TURNSTILE_REQUIRED' }, { status: 400 });
+        assert.equal(body.turnstileToken, 'fixture-start');
+        return Response.json({ kind: 'password' });
+      }
+      if (body.turnstileToken === 'fixture-rejected') return Response.json({ code: 'TURNSTILE_FAILED' }, { status: 403 });
+      assert.equal(body.turnstileToken, 'fixture-password-check');
+      return Response.json(result);
+    }, { enabled: true, siteKey: 'fixture-site' });
+    assert.deepEqual((await f.begin()).turnstile, { enabled: true, siteKey: 'fixture-site' });
+    const missing = await f.post('start', { email });
+    assert.equal(missing.status, 400);
+    assert.equal((await missing.json()).code, 'TURNSTILE_REQUIRED');
+    const overlong = await f.post('start', { email, turnstileToken: 'x'.repeat(2049) });
+    assert.equal(overlong.status, 400);
+    assert.deepEqual(await (await f.post('start', { email, turnstileToken: 'fixture-start' })).json(), { kind: 'password' });
+    const rejected = await f.post('password', { password: 'fixture-password', turnstileToken: 'fixture-rejected' });
+    assert.equal(rejected.status, 403);
+    assert.equal((await rejected.json()).code, 'TURNSTILE_FAILED');
+    assert.equal(f.store.sessions.size, 0);
+    await f.assertSession(await f.post('password', { password: 'fixture-password', turnstileToken: 'fixture-password-check' }));
+  });
+
+  it('forwards a new resend token with only server-owned flow and email state', async () => {
+    const f = fixture((action, body) => {
+      assert.equal(action, 'start');
+      assert.equal(body.email, email);
+      if (body.flowId) {
+        assert.equal(body.flowId, 'internal-flow');
+        assert.equal(body.turnstileToken, 'fixture-resend');
+        return Response.json({ code: 'TURNSTILE_UNAVAILABLE' }, { status: 503 });
+      }
+      assert.equal(body.turnstileToken, 'fixture-start');
+      return Response.json({ kind: 'register', stage: 'verify', email, needsName: true, flowId: 'internal-flow' });
+    }, { enabled: true, siteKey: 'fixture-site' });
+    await f.begin();
+    assert.equal((await f.post('start', { email, turnstileToken: 'fixture-start' })).status, 200);
+    const error = await f.post('resend', { turnstileToken: 'fixture-resend' });
+    assert.equal(error.status, 503);
+    assert.equal((await error.json()).code, 'TURNSTILE_UNAVAILABLE');
+    assert.equal(f.store.sessions.size, 0);
+    assert.equal((await f.post('resend', { turnstileToken: 'fixture-next' })).status, 409);
+  });
+
+  it('retains hosted recovery without issuing an attempt when a required site key is missing', async () => {
+    for (const siteKey of [undefined, '', '   ']) {
+      const f = fixture(() => { throw new Error('No native request expected'); }, { enabled: true, siteKey });
+      assert.equal((await f.begin()).embeddedEmailEnabled, false);
+      assert.equal((await f.post('start', { email })).status, 409);
+    }
   });
 
   it('logs in a password account, retains rate-limit UX, rejects browser-supplied AMR state and never returns upstream credentials', async () => {

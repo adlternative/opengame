@@ -9,6 +9,7 @@ import { I18nProvider } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import * as platformHost from '../utils/platformHost';
 import { gatewayRequest } from './gatewayClient';
+import * as showcaseLoader from './signInShowcaseLoader';
 import { resetStartEntrySession, StartEntry } from './StartEntry';
 import { trackMotion } from './tracking';
 
@@ -221,4 +222,32 @@ it('guides a sign-in that was already running elsewhere when the visitor clicks 
   await act(async () => { button().click(); });
   render({ state: 'authorizing', signInEntryId: '1f2e3d4c-5b6a-4978-8a6b-5c4d3e2f1a0b', authorizationUrl: 'https://open-design.ai/activate', consoleUrl: '' });
   expect(hint()).not.toBeNull();
+});
+
+it('warms the embedded showcase on idle, hover, focus and pointer down without starting login', () => {
+  const meta = document.createElement('meta');
+  meta.name = 'openmotion-auth';
+  meta.dataset.embeddedAuth = '1';
+  document.head.append(meta);
+  const warm = vi.spyOn(showcaseLoader, 'prefetchShowcase').mockImplementation(() => {});
+  const idle = vi.fn(() => 1);
+  vi.stubGlobal('requestIdleCallback', idle);
+  vi.stubGlobal('cancelIdleCallback', vi.fn());
+  vi.spyOn(platformHost, 'isDesktopApp').mockReturnValue(false);
+  try {
+    render({ state: 'signed-out', consoleUrl: '' });
+    expect(idle).toHaveBeenCalledWith(warm);
+    act(() => { button().dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); });
+    expect(warm).toHaveBeenCalledTimes(1);
+    act(() => button().focus());
+    expect(warm).toHaveBeenCalledTimes(2);
+    act(() => { button().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
+    expect(warm).toHaveBeenCalledTimes(3);
+    expect(gatewayRequest).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.render(null));
+    meta.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });

@@ -12,7 +12,13 @@
 // - Changes made while the list is loading wait, and are replayed on top of the server's state once it arrives.
 // - The server is the record. This browser's copy is only a cache, overwritten on each load; marks kept here by builds
 //   from before the server existed are uploaded once (`MIGRATED_KEY`), never again, so an undo made elsewhere sticks.
+import { isValidCommunityItem } from '../../../../shared/game-community-contract';
+import type { CommunityPage } from '../../../../shared/game-community-page';
+import { pagedCommunity } from './gameCommunitySource';
 import { isCloudFeatureEnabled } from '../../utils/cloudFeatures';
+import { gameFetch, onGameApiDispose } from '../../gameHostBoundary/api';
+import { subscribeAccountChanged } from '../../gameHostBoundary/account';
+import { notifyStorage, readStorage, writeStorage } from '../../gameHostBoundary/storage';
 import { getCachedCloudDisklessMode, subscribeCloudAuthHint } from '../../utils/cloudRuntime';
 import { useSyncExternalStore } from 'react';
 import {
@@ -56,15 +62,30 @@ export type CommunityFeedResponse = {
   };
 };
 
+// Keep viewer state out of the page cache. Older servers can still return a complete snapshot.
+function publicPage(data: CommunityFeedResponse & Partial<CommunityPage>): CommunityPage | undefined {
+  const { overview, items, translations, nextOffset } = data;
+  if (!pagedCommunity || !overview) return;
+  if (!Array.isArray(overview.index) || !overview.index.every(row => typeof row?.id === 'string'
+    && typeof row.region === 'string' && typeof row.gamePlatform === 'string')
+    || !items.every(isValidCommunityItem) || ![overview.boards?.[7], overview.boards?.[30]].every(board =>
+      Array.isArray(board?.posts) && board.posts.every(isValidCommunityItem)
+      && Array.isArray(board.topics) && board.topics.every(topic => isValidCommunityItem(topic?.lead)))) {
+    throw new Error('Invalid community overview');
+  }
+  return { items, overview, translations, nextOffset: nextOffset ?? null };
+}
+
 /** One change by this reader, kept so it can be sent in order (and replayed after a load). */
 type Change =
   | { kind: 'like'; itemId: string; on: boolean }
   | { kind: 'reaction'; itemId: string; reaction: CommunityReactionId; on: boolean }
   | { kind: 'follow'; list: 'communities' | 'topics'; id: string; on: boolean };
 
-type State = { status: 'idle' | 'loading' | 'ready' | 'unavailable'; totals: Totals; version: number };
+type State = { page?: CommunityPage; status: 'idle' | 'loading' | 'ready' | 'unavailable'; totals: Totals; version: number };
 
 let state: State = { status: 'idle', totals: {}, version: 0 };
+let pageLocale = 'en';
 let freshUntil = 0;
 let inflight: Promise<void> | null = null;
 let loadGeneration = 0;
@@ -94,9 +115,9 @@ function subscribe(listener: () => void) {
 }
 
 /** Re-renders when the server's list, totals or this reader's marks arrive or change. */
-export function useCommunityServer(): { version: number; status: State['status'] } {
+export function useCommunityServer() {
   const version = useSyncExternalStore(subscribe, () => state.version, () => state.version);
-  return { version, status: state.status };
+  return { version, status: state.status, page: state.page };
 }
 
 /** Whether totals come from the server (true) or only this browser's own marks count (false). */
@@ -137,11 +158,11 @@ function parseTotals(raw: unknown): Totals {
 }
 
 function readMigrated(): boolean {
-  try { return globalThis.localStorage?.getItem(MIGRATED_KEY) === '1'; } catch { return true; }
+  try { return readStorage('local', MIGRATED_KEY) === '1'; } catch { return true; }
 }
 
 function writeMigrated(): void {
-  try { globalThis.localStorage?.setItem(MIGRATED_KEY, '1'); } catch { /* Without storage there is nothing kept to migrate. */ }
+  try { writeStorage('local', MIGRATED_KEY, '1'); } catch { /* Without storage there is nothing kept to migrate. */ }
 }
 
 /** Apply one change to this browser's copy (the server is told separately). */
@@ -179,7 +200,7 @@ class HttpStatusError extends Error {
 }
 
 async function put(url: string, body: unknown): Promise<any> {
-  const response = await fetch(url, {
+  const response = await gameFetch(url, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body),
@@ -297,13 +318,30 @@ function adoptServerMarks(viewer: NonNullable<CommunityFeedResponse['viewer']>) 
  * Load the list, recorded counts and this reader's marks. Later calls share the request; `force` loads again (after
  * a failed save, for example). A failed refresh keeps the current reader's cached marks.
  */
-export function loadCommunityServer({ force = false }: { force?: boolean } = {}): Promise<void> {
+export function loadCommunityServer({ force = false, locale = pageLocale }: { force?: boolean; locale?: string } = {}): Promise<void> {
+  if (pagedCommunity && pageLocale !== locale) {
+    pageLocale = locale;
+    force = true;
+  }
   const hosted = getCachedCloudDisklessMode();
   if (!isCloudFeatureEnabled('gameStudio', hosted)) return Promise.resolve();
   if (hosted && !listeningForAccountChanges && typeof window !== 'undefined') {
-    window.addEventListener('motion:account-changed', reloadCommunityForAccountChange);
-    subscribeCloudAuthHint(() => { void loadCommunityServer(); });
+    const offAccount = subscribeAccountChanged(reloadCommunityForAccountChange);
+    const offHint = subscribeCloudAuthHint(() => { void loadCommunityServer(); });
     listeningForAccountChanges = true;
+    onGameApiDispose(() => {
+      offAccount();
+      offHint();
+      listeningForAccountChanges = false;
+      viewerGeneration++;
+      loadGeneration++;
+      inflight = null;
+      freshUntil = 0;
+      authenticated = undefined;
+      loadScope = undefined;
+      state = { status: 'idle', totals: {}, version: state.version + 1 };
+      deferred = [];
+    }, true);
   }
   const scope = hosted ? communityViewerScope() : undefined;
   if (!force && scope === loadScope && (inflight || (state.status === 'ready' && Date.now() < freshUntil))) return inflight ?? Promise.resolve();
@@ -319,7 +357,12 @@ export function loadCommunityServer({ force = false }: { force?: boolean } = {})
     try {
       // Changes already queued finish first, so the snapshot includes them.
       await queue;
-      const response = await fetch(COMMUNITY_FEED_ENDPOINT, { headers: { Accept: 'application/json' } });
+      if (generation !== loadGeneration) return;
+      const endpoint = pagedCommunity ? COMMUNITY_FEED_ENDPOINT + '?limit=10&locale=' + encodeURIComponent(locale) : COMMUNITY_FEED_ENDPOINT;
+      const response = await gameFetch(endpoint, {
+        headers: { Accept: 'application/json' },
+        signal: pagedCommunity ? AbortSignal.timeout(15000) : undefined,
+      });
       if (!response.ok) {
         if (hosted && generation === loadGeneration && scope === communityViewerScope() && (response.status === 401 || response.status === 403)) adoptServerMarks({});
         throw new Error(`HTTP ${response.status}`);
@@ -328,6 +371,7 @@ export function loadCommunityServer({ force = false }: { force?: boolean } = {})
       if (!data || !Array.isArray(data.items)) throw new Error('Invalid community feed');
       if (generation !== loadGeneration) return;
       if (hosted && scope !== communityViewerScope()) return loadCommunityServer({ force: true });
+      const page = publicPage(data);
       // Ignore viewer fields on a public response or after the shell has confirmed sign-out.
       authenticated = data.authenticated === true && scope !== 'guest';
       const viewer = hosted && !authenticated ? {} : data.viewer ?? {};
@@ -341,11 +385,11 @@ export function loadCommunityServer({ force = false }: { force?: boolean } = {})
       deferred = [];
       replay.forEach(applyLocally);
       freshUntil = Date.now() + (data.source === 'bundled' ? CLIENT_BUNDLED_RETRY_TTL_MS : CLIENT_FEED_TTL_MS);
-      state = { ...state, totals: parseTotals(data.recorded) };
+      state = { ...state, page, totals: parseTotals(data.recorded) };
       publish({ status: 'ready' });
       for (const change of replay) void record(change);
       // Open feeds re-read follows on a storage event, as they do for changes made in another tab.
-      try { globalThis.dispatchEvent?.(new StorageEvent('storage', { key: COMMUNITY_FOLLOW_KEY })); } catch { /* No window outside the browser. */ }
+      try { notifyStorage('local', COMMUNITY_FOLLOW_KEY); } catch { /* No window outside the browser. */ }
     } catch {
       if (generation !== loadGeneration) return;
       freshUntil = 0;

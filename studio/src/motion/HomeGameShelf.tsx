@@ -460,14 +460,12 @@ function HomeGameLeaderboardCard({
   );
 }
 
-function HomeGameCard({
+export function HomeGameCard({
   game,
-  index,
   locale,
   onOpen,
 }: {
   game: GameCard;
-  index: number;
   locale: string;
   onOpen: () => void;
 }) {
@@ -537,32 +535,17 @@ function HomeGameCard({
           onPointerCancel={stopHoverPreview}
           onClick={() => {
             stopHoverPreview();
-            send('ui_click', {
-              page_name: 'explore',
-              area: 'explore_featured',
-              element: 'open_game',
-              position: index + 1,
-              ...slugField('game_id', game.id),
-            });
-            const workId = sanitizeV2EntityId(game.id);
-            trackV2ElementClicked({
-              page: 'explore',
-              area: 'game_gallery',
-              element: 'open_template',
-              ...(workId ? { work_id: workId } : {}),
-              position: index + 1,
-            }, { studio: 'game' });
             onOpen();
           }}
         >
-          <img
+          {coverUrl(game) ? <img
             src={coverUrl(game)!}
             alt=""
             loading="lazy"
             className="om-home-game-cover"
             ref={markPortraitCover}
             onLoad={event => markPortraitCover(event.currentTarget)}
-          />
+          /> : <CoverPlaceholder fill />}
           {hoverPreviewActive && previewSrc && (
             <AssetHoverVideo src={previewSrc} className="om-home-game-preview-video" />
           )}
@@ -582,7 +565,7 @@ function HomeGameCard({
 
 /**
  * Game templates on home, in the same shelf as Motion templates: title + "All templates",
- * fine-grained genre chips, a count, and a four-column 4:3 grid with the embedded left-side 2x2 game leaderboard.
+ * fine-grained genre chips, and a four-column 4:3 grid with the embedded left-side 2x2 game leaderboard.
  */
 export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active?: boolean; onOpenGame: (id: string) => void; onOpenAll: () => void }) {
   const { t, locale, formatNumber } = useI18n();
@@ -662,9 +645,25 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
         <HomeGameCard
           key={game.id}
           game={game}
-          index={index}
           locale={locale}
-          onOpen={() => onOpenGame(game.id)}
+          onOpen={() => {
+            send('ui_click', {
+              page_name: 'explore',
+              area: 'explore_featured',
+              element: 'open_game',
+              position: index + 1,
+              ...slugField('game_id', game.id),
+            });
+            const workId = sanitizeV2EntityId(game.id);
+            trackV2ElementClicked({
+              page: 'explore',
+              area: 'game_gallery',
+              element: 'open_template',
+              ...(workId ? { work_id: workId } : {}),
+              position: index + 1,
+            }, { studio: 'game' });
+            onOpenGame(game.id);
+          }}
         />
       ))}
     </div>

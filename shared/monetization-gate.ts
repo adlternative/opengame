@@ -84,6 +84,23 @@ export const CONCURRENCY_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>
   'tier_limit_exceeded',
 ]);
 
+/** Resolves the AMR plan concurrency slot cap for a normalized OpenDesign subscription tier. */
+export function resolvePlanConcurrencySlotCap(plan: string | null | undefined): number {
+  const normalized = (plan ?? '').trim().toLowerCase();
+  if (!normalized || normalized === 'free' || normalized === 'team_basic') return 3;
+  if (normalized === 'go' || normalized === 'team_go') return 10;
+  if (normalized === 'plus' || normalized === 'team_plus') return 20;
+  if (
+    normalized === 'ultra'
+    || normalized === 'team_ultra'
+    || normalized === 'enterprise'
+    || normalized === 'team_enterprise'
+  ) {
+    return 100;
+  }
+  return 30;
+}
+
 /**
  * Generic transport/tool wrapper codes that carry no specific refusal semantics of their own,
  * allowing free-text fallback heuristics to inspect the message. Any other explicit code
@@ -187,12 +204,26 @@ function resolveBalanceReason(
   return 'insufficient_balance';
 }
 
+function isBalanceExhaustedMessage(message: string): boolean {
+  return (
+    BILLING_ATTENTION_ERROR_RE.test(message)
+    || message.includes('balance is too low')
+    || message.includes('insufficient balance')
+    || message.includes('insufficient credits')
+    || message.includes('credits exhausted')
+    || message.includes('out of credits')
+    || message.includes('quota depleted')
+    || message.includes('quota exceeded')
+    || (message.includes('balance') && message.includes('top up'))
+  );
+}
+
 /**
  * Classifies an API, gateway, or job error into an orthogonal monetization gate.
  *
  * Precedence:
  * 1. Provider & HTTP guards: non-OpenDesign BYOK providers, 5xx outages, and 401 auth errors never open a paywall.
- * 2. Authoritative structured error codes (`plan`, `balance`, `concurrency`, plus `RATE_LIMITED` when message explicitly cites concurrency).
+ * 2. Authoritative structured error codes (`plan`, `balance`, `concurrency`, plus `RATE_LIMITED` when message explicitly cites concurrency or HTTP 402 / exhausted quota).
  * 3. HTTP 402 fallback (after structured gate codes).
  * 4. Free-text fallback — runs ONLY when no structured code is present or the code is a generic wrapper.
  */
@@ -222,12 +253,16 @@ export function classifyMonetizationGateError(
   if (code && CONCURRENCY_GATE_ERROR_CODES.has(code)) {
     return { kind: 'concurrency', reason: 'concurrency_limit' };
   }
-  // Telemetry normalizes tier/video concurrency rejections to `RATE_LIMITED` on saved async jobs;
-  // map `RATE_LIMITED` to a concurrency gate only when the error text explicitly cites concurrency.
+  // Telemetry normalizes tier/video concurrency rejections (and some HTTP 402 quota errors, OPEND-6984)
+  // to `RATE_LIMITED`; classify concurrency or explicit 402/quota exhaustion before returning null.
   if (code === 'rate_limited') {
-    return CONCURRENCY_LIMIT_ERROR_RE.test(message)
-      ? { kind: 'concurrency', reason: 'concurrency_limit' }
-      : null;
+    if (CONCURRENCY_LIMIT_ERROR_RE.test(message)) {
+      return { kind: 'concurrency', reason: 'concurrency_limit' };
+    }
+    if (status === 402 || isBalanceExhaustedMessage(message)) {
+      return { kind: 'balance', reason: resolveBalanceReason(code, message) };
+    }
+    return null;
   }
 
   // 3. HTTP 402 Payment Required fallback (after structured codes so e.g. concurrency codes keep priority).
@@ -239,17 +274,7 @@ export function classifyMonetizationGateError(
   if (code && !GENERIC_WRAPPER_ERROR_CODES.has(code)) return null;
 
   // 5. Free-text fallback when structured error codes are absent or generic wrappers.
-  if (
-    BILLING_ATTENTION_ERROR_RE.test(message)
-    || message.includes('balance is too low')
-    || message.includes('insufficient balance')
-    || message.includes('insufficient credits')
-    || message.includes('credits exhausted')
-    || message.includes('out of credits')
-    || message.includes('quota depleted')
-    || message.includes('quota exceeded')
-    || (message.includes('balance') && message.includes('top up'))
-  ) {
+  if (isBalanceExhaustedMessage(message)) {
     return { kind: 'balance', reason: resolveBalanceReason(code, message) };
   }
 

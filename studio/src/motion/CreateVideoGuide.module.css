@@ -72,13 +72,17 @@
   list-style: none;
 }
 .card {
+  /* Keep this glass treatment independent of opaque Studio card surfaces. */
+  --guide-backdrop: blur(28px) saturate(1.8);
   position: relative;
   display: flex;
   min-width: 0;
   flex-direction: column;
   padding: clamp(var(--motion-space-8), 1.2cqw, var(--motion-space-16));
   border-radius: clamp(var(--motion-radius-xl), 1.6cqw, var(--motion-radius-step-20));
-  background: var(--create-video-card-fill);
+  background: color-mix(in srgb, var(--motion-neutral-n0) 8%, transparent);
+  -webkit-backdrop-filter: var(--guide-backdrop);
+  backdrop-filter: var(--guide-backdrop);
 }
 @media (forced-colors: none) {
   .card {
@@ -181,7 +185,7 @@
   height: 12px;
 }
 .settings .resolution {
-  background: light-dark(var(--motion-button-tab-selected), var(--create-video-card-fill));
+  background: light-dark(var(--motion-button-tab-selected), var(--guide-control));
   color: var(--motion-button-ink-strong);
   border-radius: var(--motion-radius-md);
 }

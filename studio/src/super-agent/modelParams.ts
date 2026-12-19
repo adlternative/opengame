@@ -372,7 +372,15 @@ export function migrateModelParameters(
       ?? (stdKey ? nextSchema.fields.find(f => f.standardKey === stdKey) : undefined)
       ?? (prevField?.presentation === 'ratio' ? nextSchema.fields.find(f => f.presentation === 'ratio') : undefined);
     if (!targetField) continue;
-    const coerced = coerceValueForField(targetField, rawValue, prevField);
+    let candidateValue = rawValue;
+    if (typeof rawValue === 'number' && Number.isFinite(rawValue)) {
+      if (wireKey === 'duration' && targetField.key === 'music_length_ms') {
+        candidateValue = Math.round(rawValue * 1000);
+      } else if (wireKey === 'music_length_ms' && targetField.key === 'duration') {
+        candidateValue = Math.round(rawValue / 1000);
+      }
+    }
+    const coerced = coerceValueForField(targetField, candidateValue, prevField);
     if (coerced === undefined) continue;
     migrated[targetField.key] = coerced;
     onTransfer?.(wireKey, targetField.key, coerced);
@@ -422,6 +430,9 @@ export function formatParamDisplayValue(
   if (value === undefined || value === '') return t('Auto');
   if (typeof value === 'boolean') return t(value ? 'On' : 'Off');
   if (typeof value === 'object') return t('Custom');
+  if (field.key === 'music_length_ms' && typeof value === 'number') {
+    return `${Math.round(value / 1000)}s`;
+  }
   if ((field.standardKey === 'duration' || field.key === 'duration' || field.key === 'duration_seconds') && typeof value === 'number') {
     return value === -1 ? t('Auto') : `${value}s`;
   }
@@ -567,8 +578,18 @@ export function buildMediaHiddenDirective({
   if (modality === 'audio' && effectiveModel?.mode === 'text-to-speech') {
     constraints.push('for text-to-speech, pass only the exact spoken narration words as prompt (no meta-instructions)');
   }
+  if (hasInputImage && resolvedRefs.length === 0 && refLimit !== 0) {
+    constraints.push('when referencing an uploaded image file, use its exact sandbox path from <opendesign_turn_attachments> rather than guessing assets/...');
+  }
   if (hasInputImage && refLimit === 0) {
     constraints.push(`selected model ${modelId ?? ''} does not accept input image references; omit references or switch to a reference-capable model`);
+  }
+  if (
+    !hasInputImage
+    && sceneNote
+    && /scene="(?:image-edit|relight|image-blend|character|remove-background|image-to-video)"/.test(sceneNote)
+  ) {
+    constraints.push('no reference image is attached yet; never guess reference_images paths—ask the user to attach an image or generate a base image first');
   }
   if (!modelId) constraints.push('inspect configured providers via opendesign_discover(target="providers") first');
 

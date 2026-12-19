@@ -10,7 +10,6 @@ export const studioScenes = [
   { id: 'marketing', label: 'Marketing', zhLabel: '新品发布', icon: 'sparkling-line' },
   { id: 'social', label: 'Social', zhLabel: '达人口播', icon: 'user-3-line' },
   { id: 'film', label: 'Film', zhLabel: '品牌短片', icon: 'film-line' },
-  { id: 'game', label: 'Game Launch', zhLabel: '游戏宣发', icon: 'gamepad-line' },
 ] as const;
 
 export type StudioSceneId = typeof studioScenes[number]['id'];
@@ -69,15 +68,15 @@ export const scenarioStudios: Record<ScenarioId, ScenarioStudio> = {
     tier: 'featured',
     audience: 'E-commerce & DTC Sellers',
     zhAudience: '电商卖家 · 跨境独立站',
-    valueHook: '1 product photo or link -> studio photos, detail page, 30s sales film & 5-platform posts',
-    zhValueHook: '1 张商品图或链接 → 精修主图 + 详情页 + 30s 带货片 + 5 平台文案',
+    valueHook: 'Confirmed product facts -> photos, local detail page, model-length clips and social drafts',
+    zhValueHook: '手动确认商品资料 → 主图、本地详情页、模型时长片段与社媒草稿',
     ctaLabel: 'Make with my product',
     zhCtaLabel: '用我的商品做同款',
-    etaLabel: '~2–3 min',
-    zhEtaLabel: '约 2–3 分钟',
-    inputHint: 'Drop a product link or photo and set your offer. Swap your product straight into the full sales kit.',
-    zhInputHint: '上传商品图或贴商品链接，定好折扣卖点，直接替换成你的全套带货物料。',
-    scenes: ['ecommerce', 'marketing', 'game'],
+    etaLabel: 'Depends on model and workflow',
+    zhEtaLabel: '耗时取决于模型与流程',
+    inputHint: 'Save a product link and supply confirmed facts and media manually. Parsing is not connected.',
+    zhInputHint: '保存链接后手动补充并确认资料与素材；商品解析尚未接入。',
+    scenes: ['ecommerce', 'marketing'],
     styleLabel: 'Visual direction',
     zhStyleLabel: '电商视觉风格',
     styleOptions: [
@@ -89,7 +88,7 @@ export const scenarioStudios: Record<ScenarioId, ScenarioStudio> = {
     deliverableMeta: {
       'product-images': { quantity: '4 stills', zhQuantity: '4 张主图', credits: 12 },
       'detail-page': { quantity: 'HTML page', zhQuantity: '详情页源码', credits: 15 },
-      'sales-film': { quantity: '30s video', zhQuantity: '30s 带货片', credits: 28 },
+      'sales-film': { quantity: 'Model-length clip', zhQuantity: '模型支持时长片段', credits: 28 },
       social: { quantity: '5 posts', zhQuantity: '5 平台帖', credits: 5 },
     },
   },
@@ -126,7 +125,7 @@ export const scenarioStudios: Record<ScenarioId, ScenarioStudio> = {
   },
   'design-full-chain': {
     title: 'Launch Kit Studio',
-    zhTitle: '宣发全套交付',
+    zhTitle: '新品官网与宣发套件',
     tier: 'featured',
     audience: 'SaaS & New Product Launches',
     zhAudience: 'SaaS · 新消费品牌发布',
@@ -138,7 +137,7 @@ export const scenarioStudios: Record<ScenarioId, ScenarioStudio> = {
     zhEtaLabel: '约 3 分钟',
     inputHint: 'Describe your product launch or drop your site link to assemble a cohesive launch page, visuals, and video.',
     zhInputHint: '填好产品卖点或官网链接，一次生成风格统一的新品落地页、配图、宣传片与首发文案。',
-    scenes: ['marketing', 'ecommerce', 'game'],
+    scenes: ['marketing', 'ecommerce'],
     styleLabel: 'Landing page aesthetic',
     zhStyleLabel: '落地页设计风格',
     styleOptions: [
@@ -169,7 +168,7 @@ export const scenarioStudios: Record<ScenarioId, ScenarioStudio> = {
     zhEtaLabel: '约 3–4 分钟',
     inputHint: 'Describe the mood and story arc. We assemble storyboard frames, motion film, soundtrack, and posts.',
     zhInputHint: '输入故事主线与画面调性，自动串联分镜、动效成片、配乐与宣发帖。',
-    scenes: ['film', 'social', 'game'],
+    scenes: ['film', 'social'],
     styleLabel: 'Film look',
     zhStyleLabel: '成片视觉调性',
     styleOptions: [
@@ -199,7 +198,7 @@ export const scenarioStudios: Record<ScenarioId, ScenarioStudio> = {
     zhEtaLabel: '约 2–3 分钟',
     inputHint: 'Describe the interactive visual or shader effect to get runnable code animation, stills, and video.',
     zhInputHint: '描述你想做的交互粒子、数据或代码动效，一次拿到可运行代码页、关键帧与分享视频。',
-    scenes: ['film', 'marketing', 'game'],
+    scenes: ['film', 'marketing'],
     styleLabel: 'Visual shader style',
     zhStyleLabel: '动效风格预设',
     styleOptions: [

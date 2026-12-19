@@ -1510,14 +1510,23 @@ function isWithinRootLexical(rootDir: string, candidateAbs: string): boolean {
 function sandboxProjectFile(raw: string, roots: readonly TaskProjectRoot[]): { root: TaskProjectRoot; path: string } | undefined {
   const normalized = raw.replace(/\\/g, '/');
   const prefix = [`${SANDBOX_PROJECTS_DIR}/`, `${SANDBOX_REFS_DIR}/`].find(item => normalized.startsWith(item));
-  if (!prefix) return undefined;
-  const [mount, ...rest] = normalized.slice(prefix.length).split('/');
-  const relPath = normalizeRelPath(rest.join('/'));
-  if (!mount || !relPath || relPath.split('/').some(seg => !seg || seg === '.' || seg === '..')) return undefined;
-  const root = roots.find(item => item.shelfProjectId && (mount === OUTPUTS_MOUNT
-    ? item.kind === 'workspace'
-    : item.key === `game:${mount}` || item.key === `design:${mount}`));
-  return root ? { root, path: relPath } : undefined;
+  if (prefix) {
+    const [mount, ...rest] = normalized.slice(prefix.length).split('/');
+    const relPath = normalizeRelPath(rest.join('/'));
+    if (!mount || !relPath || relPath.split('/').some(seg => !seg || seg === '.' || seg === '..')) return undefined;
+    const root = roots.find(item => item.shelfProjectId && (mount === OUTPUTS_MOUNT
+      ? item.kind === 'workspace'
+      : item.key === `game:${mount}` || item.key === `design:${mount}`));
+    return root ? { root, path: relPath } : undefined;
+  }
+  const stripped = normalized.replace(/^(?:\.\/)+/, '');
+  if (stripped.startsWith(`${OUTPUTS_MOUNT}/`)) {
+    const relPath = normalizeRelPath(stripped.slice(OUTPUTS_MOUNT.length + 1));
+    if (!relPath || relPath.split('/').some(seg => !seg || seg === '.' || seg === '..')) return undefined;
+    const root = roots.find(isOutputsRoot);
+    return root ? { root, path: relPath } : undefined;
+  }
+  return undefined;
 }
 
 function isOutputsRoot(root: TaskProjectRoot): boolean {

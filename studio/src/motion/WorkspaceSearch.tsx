@@ -26,6 +26,7 @@ export type WorkspaceSearchProps = {
   onCommunity: (community: ExploreCommunity) => void;
   destination: StudioDestination | null;
   onLibrary: () => void;
+  onBrowseTemplates?: () => void;
   onAccount: () => void;
   onNewAgentChat?: () => void;
   onAgentChat?: (chatId: string) => void;

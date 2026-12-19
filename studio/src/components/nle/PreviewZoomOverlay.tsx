@@ -2,8 +2,9 @@ import { Button } from "open-design-ui/button";
 import { createPortal } from "react-dom";
 import { useI18n } from "../../i18n/I18n";
 import { useCallback, useEffect, useRef, type RefObject } from "react";
-import { CaretDown } from "../../icons/RemixIcons";
-import { Menu, MenuRadioGroup, MenuRadioItem } from "../ui/Menu";
+import { usePreviewExpansion } from "../dock/DockHeaderSlots";
+import { CaretDown, CornersIn, CornersOut } from "../../icons/RemixIcons";
+import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../ui/Menu";
 import {
   isFitZoom,
   isPreviewAtFit,
@@ -79,6 +80,7 @@ export function PreviewZoomOverlay({
   navigatorRegionRef: (node: HTMLDivElement | null) => void;
 }) {
   const { t } = useI18n();
+  const expansion = usePreviewExpansion();
   const atFit = isPreviewAtFit(zoom);
   if (atFit && !controlsTarget) return null;
   const controls = (
@@ -95,6 +97,7 @@ export function PreviewZoomOverlay({
           className="motion-preview-zoom-menu"
           aria-label={t("Scale")}
           trigger={<Button variant="plain"
+            ref={expansion?.triggerRef}
             type="button"
             aria-label={`${t("Scale")}: ${Math.round(zoom.zoomPercent)}%`}
             className="flex items-center gap-1 rounded px-2 py-1 tabular-nums text-[11px] hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-studio-accent"
@@ -106,6 +109,16 @@ export function PreviewZoomOverlay({
           <MenuRadioGroup value={zoom.zoomPercent} onValueChange={(value) => onZoomPercent(Number(value))}>
             {ZOOM_PRESETS.map(percent => <MenuRadioItem key={percent} value={percent} closeOnClick>{percent}%</MenuRadioItem>)}
           </MenuRadioGroup>
+          {expansion && <>
+            <MenuSeparator />
+            <MenuItem
+              icon={expansion.maximized ? <CornersIn size={16} /> : <CornersOut size={16} />}
+              shortcut={expansion.maximized ? "Esc" : undefined}
+              onClick={expansion.toggle}
+            >
+              {t(expansion.maximized ? "Exit immersive preview" : "Immersive preview")}
+            </MenuItem>
+          </>}
         </Menu>
       ) : <span className="tabular-nums">{!atFit && isFitZoom(zoom.zoomPercent) ? t("Panned") : t("Zoomed {percent}%", { percent: Math.round(zoom.zoomPercent) })}</span>}
       {!atFit && <Button variant="plain"

@@ -1,8 +1,18 @@
 /* Native Studio uses paper for light and no attribute for dark. */
-:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"]) { --color-on-accent: var(--motion-inset); }
+/* The UI package supplies its own theme after the local token sheet. Bind
+   neutral interaction roles here without changing the underlying gray scale. */
+:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"], [data-theme="light"]) {
+  --color-on-accent: var(--motion-inset);
+  --motion-hover: var(--motion-neutral-n10);
+  --motion-nav-hover: var(--motion-hover);
+  --motion-chrome-hover: var(--motion-hover);
+  --motion-chrome-active: var(--motion-dark-card-bg);
+  --motion-floating-surface: var(--motion-editor-menu-bg);
+  --timeline-dialog-bg: var(--motion-floating-surface);
+}
 
 :root[data-motion-ui] :is([data-motion-template-library], [data-motion-template-detail]) {
-  --motion-floating-surface: var(--motion-gallery-surface);
+  --motion-floating-surface: light-dark(var(--motion-gallery-surface), var(--motion-editor-menu-bg));
   --color-text-0: var(--motion-strong);
   --color-text-1: var(--motion-strong);
   --color-hover: var(--motion-hover);

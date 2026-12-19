@@ -100,6 +100,10 @@ export type GenerationJob = { id: string; projectId?: string; library?: LibraryG
   nextAttemptAt?: number;
   /** Number of automatic bounded requeues after confirmed server-busy / rate-limit rejections. */
   busyRequeueCount?: number;
+  /** Structured reason why a job is currently waiting in `queued` / `queued_busy`. */
+  queueReason?: 'concurrency_limit' | 'server_busy';
+  /** Effective plan/account concurrency cap observed when the job entered concurrency queueing. */
+  concurrencyLimit?: number;
   /** Timestamp (ms) when the current bounded busy-requeue window started. */
   busyRequeueStartedAt?: number;
   /** Cumulative busy-attempt execution + backoff delay (ms) consumed by this job's own server-busy retries (excludes local queue wait behind other jobs). */

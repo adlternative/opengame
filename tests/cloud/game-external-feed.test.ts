@@ -7,6 +7,7 @@ import { describe, it, type TestContext } from 'node:test';
 import {
   InMemoryAuthCache,
   InMemoryAuthStore,
+  OidcService,
   SESSION_COOKIE_NAME,
   SILENT_SESSION_COOKIE_NAME,
   createBrowserSession,
@@ -221,6 +222,15 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
       const feed = await res.json();
       assert.equal(feed.authenticated, false);
       assert.deepEqual(feed.items.map((entry: { id: string }) => entry.id), state.ids);
+      const paged = await app.request(prefix + '/games/community-feed?limit=1&locale=ja');
+      assert.equal(paged.status, 200);
+      assert.match(paged.headers.get('cache-control') ?? '', /no-store/);
+      const page = await paged.json();
+      assert.equal(page.authenticated, false);
+      assert.equal(page.translations.locale, 'ja');
+      assert.deepEqual(page.items, feed.items);
+      const denied = await app.request(prefix + '/games/community-feed?limit=1', { headers: { authorization: 'Bearer invalid-token' } });
+      assert.equal(denied.status, 401);
       const result = await query({});
       assert.equal(result.status, 200);
       const mcp = await result.json();
@@ -380,6 +390,39 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     }
   });
 
+  for (const [host, flag, mounted, product = 'opengame'] of [
+    ['app.example.test', undefined, false],
+    ['app.example.test', 'false', false],
+    ['app.example.test', 'true', true],
+    ['opengame-ogsd.example.test', 'false', true],
+    ['opengame-ogsd.example.test', 'true', true],
+    ['sub.opengame-ogsd.example.test', undefined, false],
+    ['app.example.test', 'true', false, 'openmotion'],
+  ] as const) {
+    it(`keeps Studio and interactive auth aligned for ${product} on ${host} with the shell flag ${flag ?? 'unset'}`, async t => {
+      const dir = await mkdtemp(path.join(tmpdir(), 'om-shell-'));
+      t.after(() => rm(dir, { recursive: true, force: true }));
+      await mkdir(path.join(dir, 'studio/build'), { recursive: true });
+      await writeFile(path.join(dir, 'studio/build/index.html'), '<html><head></head><body></body></html>');
+      t.mock.method(OidcService.prototype, 'discover', async () => ({
+        issuer: 'https://amr-api.example.test/oauth',
+        authorization_endpoint: 'https://amr-api.example.test/authorize',
+        token_endpoint: 'https://amr-api.example.test/token',
+      }));
+      const { app } = createOidcTestApi(dir, {
+        APP_PRODUCT: product, APP_PUBLIC_ORIGIN: `https://${host}`, APP_GAME_SHELL_ENABLED: flag,
+      });
+      const html = await (await app.request('/explore')).text();
+      const runtime = html.match(/<meta name="openmotion-runtime" [^>]*>/)?.[0];
+      assert.ok(runtime);
+      assert.equal(runtime.includes('data-motion-lane="1"'), mounted);
+      assert.equal(runtime.includes('data-game-shell="1"'), flag === 'true');
+      const login = await app.request('/auth/login');
+      assert.equal(login.status, mounted ? 200 : 302);
+      if (mounted) assert.match(await login.text(), /om:account-switch-pending/);
+    });
+  }
+
   it('serves and revalidates Studio SPA HTML by country and authentication state', { timeout: 10_000 }, async (t) => {
     const runtimeRoot = await mkdtemp(path.join(tmpdir(), 'om-guest-html-'));
     t.after(() => rm(runtimeRoot, { recursive: true, force: true }));
@@ -399,9 +442,10 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     assert.equal(guestRes.status, 200);
     assert.equal(guestRes.headers.get('cache-control'), 'private, no-cache');
     assert.deepEqual(new Set(guestRes.headers.get('vary')?.toLowerCase().split(/,\s*/)), new Set([
-      'cookie', 'authorization', 'accept-encoding', 'cf-ipcountry', 'x-vercel-ip-country', 'cloudfront-viewer-country', 'x-country-code',
+      'cookie', 'authorization', 'accept-encoding', 'accept-language', 'cf-ipcountry', 'x-vercel-ip-country', 'cloudfront-viewer-country', 'x-country-code',
     ]));
     const guestHtml = await guestRes.text();
+    assert.ok(!guestHtml.includes('data-motion-lane'));
     const guestTag = guestRes.headers.get('etag');
     assert.equal(guestTag, `"sha256:${createHash('sha256').update(guestHtml).digest('hex')}"`);
     assert.ok(guestHtml.includes('<script>window.__OM_IP_COUNTRY__="US";</script>'));

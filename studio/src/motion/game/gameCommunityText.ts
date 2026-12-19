@@ -4,16 +4,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { communityGamePlatformLabels, communityTopics, type CommunityFeedItem } from './gameCommunityFeedData';
 
-export type CommunityLocalePack = {
-  locale: string;
-  items: Record<string, { title: string; summary: string; keyPoints?: string[] }>;
-  topics: Record<string, string>;
-};
+import { loaderFor, pagedCommunity } from './gameCommunitySource';
+import { useCommunityServer } from './gameCommunityServer';
+import type { CommunityLocalePack } from '../../../../shared/game-community-page';
+export type { CommunityLocalePack } from '../../../../shared/game-community-page';
 
-const loaders = import.meta.glob('./community-feed-locales/*.json', { import: 'default' }) as Record<string, () => Promise<CommunityLocalePack>>;
 const cache = new Map<string, CommunityLocalePack>();
-
-const loaderFor = (locale: string) => loaders[`./community-feed-locales/${locale}.json`];
 
 /** Whether posts can be shown in this language (English and Simplified Chinese always can). */
 export function communityLanguageAvailable(locale: string): boolean {
@@ -252,10 +248,12 @@ export function communityPackFor(locale: string, pack: CommunityLocalePack | nul
   return pack?.locale === locale ? pack : null;
 }
 
-export function useCommunityText(locale: string): CommunityText {
+export function useCommunityText(locale: string, pagePack?: CommunityLocalePack): CommunityText {
+  const server = useCommunityServer();
+  const fallback = !pagedCommunity || (server.status === 'ready' && !server.page);
   const [pack, setPack] = useState<CommunityLocalePack | null>(() => cache.get(locale) ?? null);
   useEffect(() => {
-    if (locale === 'en' || locale === 'zh-CN') { setPack(null); return; }
+    if (!fallback || locale === 'en' || locale === 'zh-CN') { setPack(null); return; }
     const cached = cache.get(locale);
     if (cached) { setPack(cached); return; }
     const load = loaderFor(locale);
@@ -266,6 +264,6 @@ export function useCommunityText(locale: string): CommunityText {
       if (live) setPack(value);
     }).catch(() => { /* Without the file the English text stays. */ });
     return () => { live = false; };
-  }, [locale]);
-  return useMemo(() => communityText(locale, communityPackFor(locale, pack)), [locale, pack]);
+  }, [locale, fallback]);
+  return useMemo(() => communityText(locale, communityPackFor(locale, pagePack ?? (fallback ? pack : null))), [locale, pack, pagePack, fallback]);
 }

@@ -5,7 +5,7 @@ import type { Locale } from '../i18n/manifest';
 import { showStartupFailure } from './startupFailure';
 
 function bootShell() {
-  document.body.innerHTML = '<div id="root"><div class="motion-loading" role="status"><span class="motion-loading-mark"></span><span class="motion-loading-label">Loading</span></div></div>';
+  document.body.innerHTML = '<div id="root"><div class="motion-loading" role="status"><span class="motion-loading-mark" role="progressbar" aria-label="OpenDesign"></span></div></div>';
   return document.querySelector<HTMLElement>('#root > .motion-loading')!;
 }
 

@@ -19,7 +19,7 @@ import type { StudioDestination } from '../motion/creativeStudios';
 export type ScenarioRunApi = {
   ensureRun(): Promise<ScenarioRun>;
   mutate<T = { run: ScenarioRun }>(intent: string, command: ScenarioCommand, args: Record<string, unknown>): Promise<T>;
-  refresh(): Promise<void>;
+  refresh(options?: { throwOnError?: boolean }): Promise<void>;
   busy: ReadonlySet<string>;
 };
 

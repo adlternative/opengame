@@ -1,7 +1,10 @@
-import { defineConfig, mergeConfig, type Plugin, type ProxyOptions } from 'vite';
+import { defineConfig, mergeConfig, type Plugin, type ProxyOptions, type UserConfig } from 'vite';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http';
 import studioConfig from './vite.config';
-import { isReservedBackendPath } from '../shared/spa-routes.ts';
+import { randomUUID } from 'node:crypto';
+import { isReservedBackendPath, isSpaRoutePath } from '../shared/spa-routes.ts';
+import { DEV_CALLBACK_PATH, supportsDevLogin } from './devStudioLogin.ts';
 import { RuntimeEnv, runtimeEnv } from '../shared/runtime-env.ts';
 import {
   DEFAULT_CLOUD_SHELL_TAGS,
@@ -17,6 +20,27 @@ import {
 } from './remoteDevProxy.ts';
 
 const SHELL_CACHE_TTL_MS = 60_000;
+
+function serveDevLogin(res: ServerResponse, target: string, returnTo: string) {
+  const nonce = randomUUID();
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Content-Security-Policy', `default-src 'none'; frame-ancestors 'none'; script-src 'self' 'nonce-${nonce}'; connect-src 'self'`);
+  res.end(`<!doctype html><html lang="en"><head><title>Studio local sign-in</title></head>
+    <body data-target="${target}" data-return-to="${encodeURIComponent(returnTo)}">
+    <p>Returning to your local Studio…</p>
+    <a hidden href="/__dev-auth">Sign-in failed. Open local sign-in options</a>
+    <script type="module" nonce="${nonce}">
+      try {
+        const { runDevLogin } = await import('/devStudioLogin.ts');
+        await runDevLogin();
+      } catch {
+        document.querySelector('p').hidden = true;
+        document.querySelector('a').hidden = false;
+      }
+    </script></body></html>`);
+}
 
 function readRequestBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -57,6 +81,7 @@ function renderDevAuthPage(targetOrigin: string, state: { hasCookie: boolean; ha
   <h1>Studio Local Dev Auth</h1>
   <p>Proxying local Studio HMR to <code>${safeTarget}</code></p>
   <div class="badge">Status: ${status}</div>
+  <p><a href="/auth/login?returnTo=/explore">Sign in with Studio and return to the local preview</a></p>
   <form method="POST" action="/__dev-auth">
     <label for="cookie">Session Cookie (<code>om_session</code> value or full Cookie header from the target environment)</label>
     <textarea id="cookie" name="cookie" rows="3" placeholder="om_session=... (or paste only the om_session value)"></textarea>
@@ -77,6 +102,9 @@ function renderDevAuthPage(targetOrigin: string, state: { hasCookie: boolean; ha
 
 function openmotionStudioDevBackendPlugin(): Plugin {
   let cloudProxyMode = false;
+  // Vite's HTML transform has no request object. Carry only the session hint
+  // along the current middleware chain, never credentials or a shared flag.
+  const sessionHint = new AsyncLocalStorage<boolean>();
   let targetOrigin = '';
   let runtimeCookie = runtimeEnv.get('remoteStudioCookie') || '';
   let runtimeToken = runtimeEnv.get('remoteStudioToken') || '';
@@ -117,7 +145,26 @@ function openmotionStudioDevBackendPlugin(): Plugin {
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use(async (req: IncomingMessage, res: ServerResponse, next) => {
-        const pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
+        const { pathname, searchParams } = new URL(req.url || '/', 'http://127.0.0.1');
+
+        // A cloud OIDC callback belongs to the cloud origin. Only full-page
+        // Studio sign-ins use loopback. Leave popups, silent sync and backend
+        // handoffs on their existing proxy routes.
+        if (cloudProxyMode && req.method === 'GET') {
+          if (pathname === DEV_CALLBACK_PATH) {
+            serveDevLogin(res, targetOrigin, '/explore');
+            return;
+          }
+          if (pathname === '/auth/login' && req.headers['sec-fetch-dest'] === 'document'
+            && supportsDevLogin(searchParams)
+            && !runtimeCookie && !runtimeToken && isLocalStudioRequest(req.headers, req.socket.localPort)) {
+            const dest = URL.parse(searchParams.get('returnTo') || '/explore', 'http://127.0.0.1');
+            if (dest?.origin === 'http://127.0.0.1' && isSpaRoutePath(dest.pathname)) {
+              serveDevLogin(res, targetOrigin, dest.pathname + dest.search + dest.hash);
+              return;
+            }
+          }
+        }
 
         if (cloudProxyMode && pathname === '/__dev-auth') {
           if (req.method === 'POST') {
@@ -175,11 +222,12 @@ function openmotionStudioDevBackendPlugin(): Plugin {
           res.end('Not found');
           return;
         }
+        if (cloudProxyMode) return sessionHint.run(hasCloudSessionCookie(req.headers.cookie), next);
         next();
       });
     },
     // Static analysis imports this file without starting a development server.
-    config() {
+    config(): UserConfig {
       const remoteOrigin = runtimeEnv.get('remoteStudioOrigin') || '';
       if (remoteOrigin) {
         const target = parseRemoteOrigin(remoteOrigin);
@@ -282,12 +330,12 @@ function openmotionStudioDevBackendPlugin(): Plugin {
     },
     transformIndexHtml: {
       order: 'post',
-      async handler(html: string, ctx: { req?: IncomingMessage }) {
+      async handler(html: string) {
         if (!cloudProxyMode) return html;
         const baseTags = await loadCloudShellTags();
         const hasAuth = Boolean(runtimeToken)
           || Boolean(runtimeCookie)
-          || hasCloudSessionCookie(ctx.req?.headers?.cookie);
+          || sessionHint.getStore() === true;
         const injected = applyRemoteAuthState(baseTags, hasAuth).join('\n    ');
         return html.replace('</head>', () => `    ${injected}\n  </head>`);
       },

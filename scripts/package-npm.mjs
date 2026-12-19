@@ -53,13 +53,27 @@ function rewriteGuideLinks(text, file, commit, localPaths = new Set()) {
     .replace(/(<a\b[^>]*\bhref=["'])([^"']+)(["'])/g, (_, start, target, end) => start + link(target) + end);
 }
 
+const EXACT_NPM_VERSION = /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/;
+const EXACT_NPM_ALIAS = /^npm:((?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*)@(\d+\.\d+\.\d+(?:-[\w.-]+)?)$/;
+
 export function checkReleaseLocks(pkg, lockfile, runtime) {
   assert.equal(lockfile.packages[''].version, pkg.version, 'npm root version differs from lockfile');
   for (const group of ['dependencies', 'devDependencies']) {
     assert.deepEqual(lockfile.packages[''][group], pkg[group], 'npm dependency declarations differ from lockfile');
     for (const [name, version] of Object.entries(pkg[group] || {})) {
-      assert.match(version, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/, 'Pin an exact npm version: ' + name);
-      assert.equal(lockfile.packages['node_modules/' + name]?.version, version, 'Resolved npm version differs: ' + name);
+      const lockEntry = lockfile.packages['node_modules/' + name];
+      const alias = EXACT_NPM_ALIAS.exec(version);
+      if (alias) {
+        const [, targetName, targetVersion] = alias;
+        assert.equal(lockEntry?.name, targetName, 'Resolved npm package differs: ' + name);
+        assert.equal(lockEntry?.version, targetVersion, 'Resolved npm version differs: ' + name);
+      } else {
+        assert.match(version, EXACT_NPM_VERSION, 'Pin an exact npm version: ' + name);
+        if (lockEntry?.name !== undefined) {
+          assert.equal(lockEntry.name, name, 'Resolved npm package differs: ' + name);
+        }
+        assert.equal(lockEntry?.version, version, 'Resolved npm version differs: ' + name);
+      }
     }
   }
   for (const key of ['node', 'chromium', 'ffmpeg', 'hyperframes']) assert.match(runtime[key], /^\d+\.\d+\.\d+(?:\.\d+)?$/, 'Pin native runtime version: ' + key);

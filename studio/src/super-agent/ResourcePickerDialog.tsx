@@ -117,6 +117,19 @@ export function ResourceThumbImage({
   );
 }
 
+export function ResourceThumbnail({ item, iconSize }: { item: SuperAgentResourceAttachment; iconSize: number }) {
+  const fallback = item.swatches?.length ? (
+    <span className="om-sa-resource-swatches">
+      {item.swatches.slice(0, 4).map((swatch, index) => (
+        <span key={index} style={{ background: swatch }} />
+      ))}
+    </span>
+  ) : (
+    <RemixIcon name={resourceIcon(item)} size={iconSize} />
+  );
+  return <ResourceThumbImage src={resourceImagePreviewUrl(item)} fallback={fallback} />;
+}
+
 export function resourceIcon(
   item: Pick<SuperAgentResourceAttachment, 'kind' | 'modality' | 'annotation' | 'filePath' | 'mimeType' | 'title' | 'scenario'>,
 ): string {
@@ -443,16 +456,6 @@ export function ResourcePickerPanel({
           catalog.items.map(item => {
             const isSelected = selectedKeys.has(resourceKey(item));
             const subtitle = resourceDisplaySubtitle(item, t);
-            const thumbUrl = resourceImagePreviewUrl(item);
-            const fallbackThumb = item.swatches?.length ? (
-              <div className="om-sa-resource-swatches">
-                {item.swatches.slice(0, 4).map((swatch, idx) => (
-                  <span key={idx} style={{ background: swatch }} />
-                ))}
-              </div>
-            ) : (
-              <RemixIcon name={resourceIcon(item)} size={15} />
-            );
             return (
               <Button
                 key={resourceKey(item)}
@@ -474,7 +477,7 @@ export function ResourcePickerPanel({
                 }}
               >
                 <div className="om-sa-resource-thumb" aria-hidden="true">
-                  <ResourceThumbImage src={thumbUrl} fallback={fallbackThumb} />
+                  <ResourceThumbnail item={item} iconSize={15} />
                 </div>
                 <div className="om-sa-resource-meta">
                   <strong>{resourceDisplayTitle(item, t)}</strong>

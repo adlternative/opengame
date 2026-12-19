@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { beginDevLogin, DEV_CALLBACK_PATH, finishDevLogin, supportsDevLogin } from '../../studio/devStudioLogin.ts';
 import {
   applyRemoteAuthState,
   extractCloudShellTags,
@@ -12,6 +14,87 @@ import {
   parseRemoteOrigin,
   rewriteSetCookieForLocalhost,
 } from '../../studio/remoteDevProxy.ts';
+
+function tabStorage(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length() { return values.size; },
+    key: index => [...values.keys()][index] ?? null,
+    clear: () => values.clear(),
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => { values.set(key, value); },
+    removeItem: key => { values.delete(key); },
+  };
+}
+
+test('Studio dev sign-in binds a single exchange to the initiating tab and returns to the local SPA', async () => {
+  const storage = tabStorage();
+  const local = 'http://127.0.0.1:5178';
+  const route = '/create/text-to-image?view=history#gallery';
+  const redirect = local + DEV_CALLBACK_PATH;
+  const start = new URL(await beginDevLogin('https://staging.example.com', redirect, route, storage));
+  assert.equal(start.origin + start.pathname, 'https://staging.example.com/auth/desktop/start');
+  assert.equal(start.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(start.searchParams.get('redirect_uri'), redirect);
+  assert.ok(!start.href.includes('text-to-image'));
+  const callback = new URL(redirect);
+  callback.searchParams.set('code', 'example');
+  callback.searchParams.set('state', 'unrelated');
+  let calls = 0;
+  const exchange: typeof fetch = async (url, request) => {
+    calls++;
+    assert.equal(url, '/auth/desktop/exchange');
+    assert.equal(request?.method, 'POST');
+    assert.equal(request?.redirect, 'error');
+    const payload = JSON.parse(String(request?.body));
+    assert.equal(payload.code, 'example');
+    assert.equal(payload.redirectUri, redirect);
+    assert.equal(createHash('sha256').update(payload.codeVerifier).digest('base64url'), start.searchParams.get('code_challenge'));
+    return Response.json({ ok: true });
+  };
+  await assert.rejects(finishDevLogin(callback, storage, exchange));
+  callback.searchParams.set('state', start.searchParams.get('state')!);
+  await assert.rejects(finishDevLogin(callback, tabStorage(), exchange));
+  assert.equal(await finishDevLogin(callback, storage, exchange), local + route);
+  await assert.rejects(finishDevLogin(callback, storage, exchange));
+  assert.equal(calls, 1);
+  assert.equal(storage.length, 0);
+});
+
+test('Studio dev sign-in keeps fresh authentication after logout and returns through the local handoff', async () => {
+  assert.equal(supportsDevLogin(new URLSearchParams()), true);
+  assert.equal(supportsDevLogin(new URLSearchParams('prompt=login')), true);
+  for (const query of ['prompt=none', 'popup=1&prompt=login', 'switch=1', 'prompt=login&prompt=none']) {
+    assert.equal(supportsDevLogin(new URLSearchParams(query)), false, query);
+  }
+
+  const storage = tabStorage();
+  const cloud = 'https://staging.example.com';
+  const local = 'http://127.0.0.1:5178';
+  const route = '/create/text-to-image?tab=guide';
+  const login = new URL(await beginDevLogin(cloud, local + DEV_CALLBACK_PATH, route, storage, true));
+  assert.equal(login.origin + login.pathname, cloud + '/auth/login');
+  assert.equal(login.searchParams.get('prompt'), 'login');
+  const handoff = new URL(login.searchParams.get('returnTo')!, cloud);
+  assert.equal(handoff.origin + handoff.pathname, cloud + '/auth/desktop/start');
+  assert.equal(handoff.searchParams.get('code_challenge_method'), 'S256');
+  const callback = new URL(handoff.searchParams.get('redirect_uri')!);
+  callback.searchParams.set('state', handoff.searchParams.get('state')!);
+  callback.searchParams.set('code', 'example');
+  assert.equal(await finishDevLogin(callback, storage, async () => Response.json({ ok: true })), local + route);
+});
+
+test('Studio dev login rejects external callbacks and failed exchanges', async () => {
+  const storage = tabStorage();
+  const cloud = 'https://staging.example.com';
+  await assert.rejects(beginDevLogin(cloud, cloud + DEV_CALLBACK_PATH, '/explore', storage));
+  const callback = new URL(DEV_CALLBACK_PATH, 'http://localhost:5178');
+  const start = new URL(await beginDevLogin(cloud, callback.href, '/explore', storage));
+  callback.searchParams.set('code', 'example');
+  callback.searchParams.set('state', start.searchParams.get('state')!);
+  await assert.rejects(finishDevLogin(callback, storage, async () => new Response(null, { status: 403 })), /Sign-in failed/);
+  assert.equal(storage.length, 0);
+});
 
 test('parseRemoteOrigin accepts clean HTTP/HTTPS origins and rejects credentials or paths', () => {
   assert.equal(parseRemoteOrigin('https://staging.example.com').origin, 'https://staging.example.com');

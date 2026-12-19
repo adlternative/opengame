@@ -70,6 +70,7 @@ const TEMPLATES = [
   'Unable to copy "{name}".', 'Upload failed ({status})',
   'Failed to load {path}', 'Skipped (too large): {files}',
   '{count} files were not uploaded: {files}', '{count} files were not uploaded: {files}, and more',
+  'A message can carry {max} files; {count} more were not added: {files}',
   'A message can carry {max} files; {count} more were not added',
   "Couldn't create folder {path}: {message}", "Couldn't create {path}: {message}",
   "Couldn't delete {path}: {message}", "Couldn't rename {path}: {message}",

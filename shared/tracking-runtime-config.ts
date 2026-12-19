@@ -6,6 +6,20 @@ export const TRACKING_RUNTIME_CONFIG_ELEMENT_ID = 'openmotion-tracking-config' a
 export const TRACKING_RUNTIME_CONFIG_PLACEHOLDER = '<!-- openmotion:tracking-config -->' as const;
 
 /**
+ * Tracert site (`spm_a`) shared by the OpenMotion and OpenGame creator surfaces: Studio
+ * (`tracert-browser`), the Node runtime and MCP (`tracert-node`). Events on this site carry
+ * their product attribution in `product` (legacy) or `work_type` (v2).
+ */
+export const CREATOR_TRACERT_SPM_A = 3 as const;
+
+/**
+ * Tracert site (`spm_a`) reserved for the OpenGame player runtime (`opengame-sdk` inside
+ * published games). Player events must never share the creator site, otherwise player and
+ * creator activity cannot be separated by site.
+ */
+export const GAME_RUNTIME_TRACERT_SPM_A = 5 as const;
+
+/**
  * OpenDesign Cloud v2 browser client event allowlist (direct replacement, no legacy dual-run).
  */
 export const CLOUD_V2_CLIENT_EVENTS: ReadonlySet<string> = new Set(V2_CLIENT_EVENT_NAMES);
@@ -49,6 +63,7 @@ export interface BrowserTrackingRuntimeConfig {
   readonly locked: boolean;
   readonly reason: TrackingLockReason;
   readonly tracert: BrowserTracertConfig | null;
+  readonly clarityProjectId?: string;
   readonly protocol?: TrackingProtocol;
   readonly env?: V2Env;
   readonly surface?: V2Surface;
@@ -71,6 +86,7 @@ export interface BrowserTrackingRuntimeInput {
   readonly locked?: boolean;
   readonly reason?: TrackingLockReason;
   readonly tracert?: BrowserTracertInput | BrowserTracertConfig | null;
+  readonly clarityProjectId?: string | null;
   readonly protocol?: TrackingProtocol;
   readonly env?: V2Env;
   readonly surface?: V2Surface;
@@ -85,6 +101,8 @@ interface DocumentLike {
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const POSITIVE_INT_PATTERN = /^[1-9]\d*$/;
+const CLARITY_PROJECT_ID_PATTERN = /^[a-z0-9]{6,32}$/i;
+const CLARITY_DISABLED_VALUES = new Set(['off', 'false', '0', 'disabled', 'none']);
 const MAX_SPM_A_LENGTH = 256;
 const MAX_APP_VERSION_LENGTH = 128;
 const APP_COMMIT_PATTERN = /^[0-9a-f]{7}$/;
@@ -94,6 +112,19 @@ function trimOptional(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function isClarityDisabledValue(raw: unknown): boolean {
+  const value = trimOptional(raw)?.toLowerCase();
+  return Boolean(value && CLARITY_DISABLED_VALUES.has(value));
+}
+
+export function parseClarityProjectId(raw: unknown): string | null {
+  const value = trimOptional(raw);
+  if (!value || CLARITY_DISABLED_VALUES.has(value.toLowerCase()) || !CLARITY_PROJECT_ID_PATTERN.test(value)) {
+    return null;
+  }
+  return value;
 }
 
 export function parseTracertSpmA(raw: unknown): string | number | null {
@@ -175,6 +206,7 @@ export function buildBrowserTrackingRuntimeConfig(
 ): BrowserTrackingRuntimeConfig {
   const posthogEnabled = Boolean(input.posthogEnabled);
   const tracert = buildBrowserTracertConfig(input.tracert);
+  const clarityProjectId = parseClarityProjectId(input.clarityProjectId) ?? undefined;
   const enabled = posthogEnabled || tracert !== null;
   const allowlistEnabled = enabled && Boolean(input.allowlistEnabled);
   const locked = input.locked ?? true;
@@ -200,6 +232,7 @@ export function buildBrowserTrackingRuntimeConfig(
     locked,
     reason,
     tracert,
+    ...(clarityProjectId ? { clarityProjectId } : {}),
     ...(input.protocol ? { protocol: input.protocol } : {}),
     ...(env ? { env } : {}),
     ...(input.surface ? { surface: input.surface } : {}),
@@ -222,8 +255,8 @@ export function serializeTrackingRuntimeConfigTag(
   config: BrowserTrackingRuntimeConfig | null,
 ): string {
   if (!config) return '';
-  // Always inject when protocol === 'v2' so Studio knows it is in cloud v2 mode even when sinks are off.
-  if (!config.enabled && config.protocol !== 'v2') return '';
+  // Always inject when protocol === 'v2' or Clarity is configured so Studio sees runtime flags even when other sinks are off.
+  if (!config.enabled && !config.clarityProjectId && config.protocol !== 'v2') return '';
   const payload = escapeJsonForHtmlScript(config);
   return `<script type="application/json" id="${TRACKING_RUNTIME_CONFIG_ELEMENT_ID}">${payload}</script>`;
 }
@@ -276,6 +309,7 @@ export function parseTrackingRuntimeConfigResponse(
     typeof record.posthogEnabled === 'boolean' ? record.posthogEnabled : true;
   const allowlistEnabled =
     typeof record.allowlistEnabled === 'boolean' ? record.allowlistEnabled : false;
+  const clarityProjectId = parseClarityProjectId(record.clarityProjectId) ?? undefined;
 
   if (!record.enabled) {
     return Object.freeze({
@@ -285,6 +319,7 @@ export function parseTrackingRuntimeConfigResponse(
       locked,
       reason,
       tracert: null,
+      ...(clarityProjectId ? { clarityProjectId } : {}),
       ...(protocol ? { protocol } : {}),
       ...(env ? { env } : {}),
       ...(surface ? { surface } : {}),
@@ -308,6 +343,7 @@ export function parseTrackingRuntimeConfigResponse(
     locked,
     reason,
     tracert,
+    ...(clarityProjectId ? { clarityProjectId } : {}),
     ...(protocol ? { protocol } : {}),
     ...(env ? { env } : {}),
     ...(surface ? { surface } : {}),

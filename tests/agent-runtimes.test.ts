@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createServer } from 'node:http';
+import dns from 'node:dns/promises';
+import { once } from 'node:events';
+import http, { createServer } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import { startAgentBridge } from '../gateway/agent-bridge.ts';
-import { executeRemoteServiceRun } from '../gateway/agent-service-adapter.ts';
+import { consumeSseFrames, executeRemoteServiceRun, probeRemoteAgentService, validateServiceEndpoint } from '../gateway/agent-service-adapter.ts';
 import { superAgentError } from '../tracking/tool-fields.ts';
 import {
   renderBridgeInstallPowerShellScript,
@@ -27,6 +29,7 @@ import type { AssetAgentRpc } from '../gateway/asset-chat.ts';
 import { startServer } from '../server.ts';
 import { AGENT_RUNTIMES_API, AGENT_SERVICE_PROTOCOL } from '../shared/agent-runtimes.ts';
 import { localAgents } from '../shared/local-agents.ts';
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import { SUPER_AGENT_API } from '../shared/super-agent.ts';
 import { fixture, pollUntil } from './fixtures.ts';
 
@@ -179,8 +182,12 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
               params: { item: { id: 'b-msg-1', type: 'agentMessage', text: 'Executed via local bridge.', phase: 'final_answer' } },
             });
             void this.onMessage({
+              method: 'thread/tokenUsage/updated',
+              params: { tokenUsage: { total: { inputTokens: 32, cachedInputTokens: 0 } } },
+            });
+            void this.onMessage({
               method: 'turn/completed',
-              params: { turn: { id: 'bridge-turn-1', status: 'completed' } },
+              params: { turn: { id: 'bridge-turn-1', status: 'completed', usage: { cacheWriteInputTokens: 8 } } },
             });
           });
         }
@@ -198,15 +205,18 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
       configDir: path.join(store.directory, 'bridge-config'),
       hostCodexHome: path.join(store.directory, 'empty-codex-home'),
       heartbeatMs: 10_000,
-      resolveBin: async bin => (bin === 'codex' ? '/usr/local/bin/codex' : null),
+      resolveBin: async bin => (['codex', 'claude'].includes(bin) ? `/usr/local/bin/${bin}` : null),
+      claudeRunner: async ({ onEvent }) => {
+        await onEvent({ type: 'result', duration_api_ms: 0, usage: { input_tokens: 4, cache_read_input_tokens: 10, cache_creation_input_tokens: 3, output_tokens: 2 } });
+      },
       inspectAgent: async id => ({
         id,
         label: id === 'codex' ? 'Codex' : id,
         bin: id,
         icon: id,
         website: '',
-        installed: id === 'codex',
-        auth: id === 'codex' ? 'signed-in' : 'unknown',
+        installed: ['codex', 'claude'].includes(id),
+        auth: ['codex', 'claude'].includes(id) ? 'signed-in' : 'unknown',
         checkedAt: new Date().toISOString(),
         models: id === 'codex' ? [{ id: 'gpt-5-bridge', label: 'GPT-5 Bridge', source: 'cli', reasoning: ['medium', 'high'] }] : [],
       }),
@@ -262,9 +272,37 @@ test('local bridge tokens hash securely on disk, execute Super Agent turns over 
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(finalChat.runtimeId, bridgeHandle.runtimeId);
+    // No turn/started event or provider measurement in this Codex fixture.
+    const cloud = await fetch(`${origin}/cloud-api/super-agent/chats/${createdChat.id}`);
+    assert.equal(cloud.status, 200);
+    const snapshot = (await cloud.json() as any).conversation;
+    assert.ok(!Object.hasOwn(snapshot, 'modelDurationMs'));
+    assert.deepEqual(snapshot.turnUsageDeltas['1'], finalChat.lastTurnUsage);
+    assert.deepEqual(finalChat.threadUsage, finalChat.lastTurnUsage);
+    assert.deepEqual(finalChat.lastTurnUsage, { inputTokens: 32, cachedInputTokens: 0, cacheWriteInputTokens: 8 });
     assert.ok(finalChat.messages.some((m: any) => m.role === 'assistant' && m.phase === 'commentary' && m.text.includes('Opening bridge preview...')));
     assert.ok(finalChat.messages.some((m: any) => m.role === 'assistant' && m.phase === 'final_answer' && m.text.includes('Executed via local bridge.')));
     assert.ok(finalChat.artifacts.some((a: any) => a.kind === 'web' && a.url === 'https://example.com/'));
+
+    const claude = { runtimeId: bridgeHandle.runtimeId, engine: 'claude' };
+    const headers = { Origin: origin, 'Content-Type': 'application/json' };
+    const created = await fetch(`${origin}${SUPER_AGENT_API}/chats`, {
+      method: 'POST', headers, body: JSON.stringify(claude),
+    });
+    const { conversation } = await created.json() as any;
+    const url = `${origin}${SUPER_AGENT_API}/chats/${conversation.id}`;
+    const turn = await fetch(`${url}/turn`, {
+      method: 'POST', headers, body: JSON.stringify({ ...claude, requestId: 'claude-usage', text: 'Test usage' }),
+    });
+    assert.equal(turn.status, 200);
+    const completed = await pollUntil(
+      async () => (await (await fetch(url)).json() as any).conversation,
+      chat => chat.state === 'idle' || chat.state === 'failed',
+    );
+    assert.equal(completed.state, 'idle');
+    const measured = await fetch(`${origin}/cloud-api/super-agent/chats/${conversation.id}`);
+    assert.equal((await measured.json() as any).conversation.modelDurationMs, 0);
+    assert.deepEqual(completed.lastTurnUsage, { inputTokens: 17, cachedInputTokens: 10, cacheWriteInputTokens: 3, outputTokens: 2, totalTokens: 19 });
 
     // Revoking token disconnects and rejects subsequent bridge auth
     const revokeRes = await fetch(`${origin}${AGENT_RUNTIMES_API}/bridge/tokens/${bundle.tokenId}`, {
@@ -362,7 +400,13 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
           messageId: 'svc-msg-1',
           delta: 'Remote service inspected resources cleanly.',
         })}\n\n`);
-        res.write(`event: turn.completed\ndata: ${JSON.stringify({ type: 'turn.completed' })}\n\n`);
+        for (const usage of [
+          { prompt_tokens: 90, completion_tokens: 6, prompt_cache_hit_tokens: 50, cache_write_input_tokens: 0 },
+          { totalTokens: 96 },
+        ]) {
+          res.write(`event: usage.update\ndata: ${JSON.stringify({ type: 'usage.update', usage })}\n\n`);
+        }
+        res.write(`event: turn.completed\ndata: ${JSON.stringify({ type: 'turn.completed', modelDurationMs: 27 })}\n\n`);
         res.end();
       });
       return;
@@ -441,6 +485,33 @@ test('remote custom agent service (openmotion-agent-v1) probes, keeps secrets pr
 
     assert.equal(finalChat.state, 'idle');
     assert.equal(finalChat.threadId, 'remote-thread-9');
+    const expected = { inputTokens: 90, cachedInputTokens: 50, cacheWriteInputTokens: 0, outputTokens: 6, totalTokens: 96 };
+    assert.deepEqual(finalChat.lastTurnUsage, expected);
+    assert.deepEqual(finalChat.turnUsageDeltas['1'], expected);
+    const cloud = await fetch(`${origin}/cloud-api/super-agent/chats/${chat.id}`);
+    assert.equal(cloud.status, 200);
+    const conversation = (await cloud.json() as any).conversation;
+    assert.equal(conversation.modelDurationMs, 27);
+    assert.ok(conversation.prepareDurationMs >= 0);
+    assert.ok(!Object.hasOwn(conversation, 'queueDurationMs'));
+    assert.deepEqual(conversation.lastTurnUsage, expected);
+    assert.deepEqual(conversation.turnUsageDeltas['1'], expected);
+    const events = await fetch(`${origin}${SUPER_AGENT_API}/chats/${chat.id}/events`);
+    const reader = events.body!.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      let frame = '';
+      while (!frame.includes('\n\n')) {
+        const { done, value } = await reader.read();
+        assert.ok(!done);
+        frame += value;
+      }
+      const snapshot = JSON.parse(frame.split('\n')[1].slice('data: '.length));
+      assert.equal(snapshot.modelDurationMs, 27);
+      assert.deepEqual(snapshot.lastTurnUsage, expected);
+      assert.deepEqual(snapshot.turnUsageDeltas['1'], expected);
+    } finally {
+      await reader.cancel();
+    }
     assert.ok(finalChat.messages.some((m: any) => m.role === 'tool' && m.toolEvent?.tool === 'openmotion_workspace_resources'));
     assert.ok(finalChat.messages.some((m: any) => m.role === 'assistant' && m.text.includes('Remote service inspected resources cleanly.')));
     assert.ok(seenAuthHeaders.every(h => h === 'Bearer top-secret-service-key'));
@@ -479,6 +550,7 @@ test('remote Agent turns fail if the service disconnects or returns a structured
     await assert.rejects(run, /stream disconnected before completion/);
     upstreamUnavailable = true;
     await assert.rejects(run, error => {
+      assert.doesNotMatch(String(error), /Upstream unavailable/);
       assert.equal(superAgentError(error), 'NETWORK_ERROR');
       return true;
     });
@@ -711,3 +783,111 @@ test('local bridge forwards Coding workingDir and validates it on the bridge mac
     await rm(workDir, { recursive: true, force: true });
   }
 }));
+
+function cloudMode(t: TestContext) {
+  const previous = runtimeEnv.raw('deploymentMode');
+  runtimeEnv.set('deploymentMode', 'cloud');
+  t.after(() => runtimeEnv.set('deploymentMode', previous));
+}
+
+test('cloud service endpoints reject non-public literals before connecting', t => {
+  cloudMode(t);
+  for (const host of [
+    '127.0.0.1', '10.1.1.1', '172.16.0.1', '192.168.0.1', '169.254.169.254',
+    '100.100.100.200', '0.0.0.0', '198.51.100.1', '203.0.113.1', '224.0.0.1',
+    '[::1]', '[::ffff:127.0.0.1]', '[fe80::1]', '[fd00:ec2::254]', '[2001:db8::1]',
+  ]) assert.throws(() => validateServiceEndpoint(`http://${host}`), /non-public/, host);
+  assert.equal(validateServiceEndpoint('https://example.org/'), 'https://example.org');
+});
+
+test('cloud service DNS resolution rejects local addresses before fetch', async t => {
+  cloudMode(t);
+  const transport = t.mock.method(globalThis, 'fetch', async () => new Response('{}'));
+  const probe = await probeRemoteAgentService({ endpoint: 'http://localhost', authType: 'none' });
+  assert.equal(transport.mock.callCount(), 0);
+  assert.match(probe.error ?? '', /non-public/);
+});
+
+test('cloud transport pins the validated address and stops on redirects', async t => {
+  cloudMode(t);
+  const lookup = t.mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
+  const request = t.mock.method(http, 'request', (url, options, onResponse) => {
+    assert.equal(url.hostname, 'service.example');
+    assert.equal(options.agent, false);
+    options.lookup(url.hostname, {}, (error, address, family) => {
+      assert.equal(error, null);
+      assert.equal(address, '93.184.216.34');
+      assert.equal(family, 4);
+    });
+    return {
+      on() {}, setTimeout() {},
+      end() { onResponse({ statusCode: 302, headers: { location: 'http://127.0.0.1/' }, destroy() {} }); },
+    };
+  });
+  const probe = await probeRemoteAgentService({ endpoint: 'http://service.example', authType: 'none' });
+  assert.match(probe.error ?? '', /redirect/);
+  assert.equal(lookup.mock.callCount(), 1);
+  assert.equal(request.mock.callCount(), 1);
+});
+
+for (const mode of ['redirect', 'size', 'json-error', 'text-error']) {
+  test(`desktop service probes reject ${mode} without returning response content`, async () => {
+    let requests = 0;
+    const server = createServer((req, res) => {
+      requests++;
+      if (req.url !== '/health') return res.end('{}');
+      if (mode === 'redirect') {
+        res.writeHead(302, { Location: '/private' });
+        return res.end();
+      }
+      if (mode === 'size') {
+        res.write('{"value":"');
+        return res.end('a'.repeat(2 * 1024 * 1024) + '"}');
+      }
+      res.writeHead(500);
+      res.end(mode === 'json-error' ? '{"error":"private detail"}' : 'private detail');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const { port } = server.address() as { port: number };
+      const probe = await probeRemoteAgentService({ endpoint: `http://127.0.0.1:${port}`, authType: 'none' });
+      assert.equal(probe.ok, false);
+      assert.equal(requests, 1);
+      assert.doesNotMatch(probe.error ?? '', /private detail/);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  });
+}
+
+test('runtime mutations require management access through a proxy', () => fixture(async store => {
+  const running = await startServer(store, 0, { editor: false, editorToken: 'test-editor' });
+  try {
+    const origin = 'http://127.0.0.1:' + (running.server.address() as { port: number }).port;
+    const headers = { Origin: origin, Via: 'test', 'Content-Type': 'application/json' };
+    const base = origin + AGENT_RUNTIMES_API;
+    assert.equal((await fetch(base, { headers })).status, 200);
+    for (const [method, path] of [['POST', '/services'], ['POST', '/services/test'], ['PATCH', '/services/abc'],
+      ['DELETE', '/services/abc'], ['POST', '/services/abc/test'], ['PUT', '/default'], ['POST', '/bridge/tokens']]) {
+      assert.equal((await fetch(base + path, { method, headers, body: '{}' })).status, 403, path);
+    }
+    assert.equal((await fetch(base + '/default', {
+      method: 'PUT', headers: { ...headers, Authorization: 'Bearer test-editor' }, body: '{}',
+    })).status, 200);
+  } finally {
+    await running.close();
+  }
+}));
+
+test('service stream limits apply across complete frames and cancel the reader', async () => {
+  const frame = new TextEncoder().encode('data: {}\n\n');
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) { controller.enqueue(frame); },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(consumeSseFrames(stream, () => {}, frame.byteLength), /response limit/);
+  assert.equal(cancelled, true);
+});

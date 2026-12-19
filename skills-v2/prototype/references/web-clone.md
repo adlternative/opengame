@@ -19,4 +19,4 @@ Rebuild layout, typography, colors, imagery, and states from observed evidence, 
 2. Create a new design project (`scenario="prototype"`) only when starting fresh; pass attached template or design system IDs when applicable. For follow-up edits, update the existing mounted project in place rather than creating a duplicate.
 3. Rebuild `index.html` and localized `./assets/` directly inside the active mounted project directory (`/workspace/projects/<projectId>/`) with portable relative paths and never mutate read-only reference mounts.
 4. When revising from turn-attached preview annotations, apply scoped edits strictly to the marked sections while preserving untouched layout and interactions.
-5. Serve the mounted project over local HTTP and verify visual fidelity, responsive reflow, interactive demo states, and console cleanliness in headless Chromium before presenting the artifact to the user.
+5. During the Skill's browser review, verify visual fidelity, responsive reflow, interactive demo states, and console cleanliness in headless Chromium before presenting the artifact to the user.

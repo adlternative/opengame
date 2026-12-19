@@ -40,6 +40,7 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY \
       sh /cloud-npm-ci.sh --omit=dev; \
     fi
 COPY . .
+COPY --from=build /app/packages/game/locale-assets/ ./packages/game/locale-assets/
 COPY --from=build /app/studio/build ./studio/build
 COPY --from=build /app/web/inline-video.html ./web/inline-video.html
 COPY --from=build /app/mcp-ui/template-recommendations/build ./mcp-ui/template-recommendations/build

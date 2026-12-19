@@ -31,7 +31,9 @@ export interface TimelineProps
   preferInitialSnapshot?: boolean;
   /** Project-scoped reset boundary; soft source refreshes retain the same epoch. */
   sessionEpoch?: number;
-  /** Intrinsic track geometry, excluding the host toolbar and footer. */
+  /** Limit automatic panel sizing without shortening the scrollable canvas. */
+  autoFitRows?: number;
+  /** Preferred track height, excluding the host toolbar and footer. */
   onContentHeightChange?: (height: number) => void;
   onSeek?: (time: number, options?: { keepPlaying?: boolean; follow?: boolean }) => void;
   onDrillDown?: (element: TimelineElement) => void;

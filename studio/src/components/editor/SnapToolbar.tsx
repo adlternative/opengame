@@ -190,7 +190,7 @@ export const SnapToolbar = memo(function SnapToolbar() {
         {gridPopoverOpen && (
           <div
             ref={popoverRef}
-            className="absolute right-0 top-full mt-1 min-w-[180px] rounded-lg border border-border bg-raised p-3 text-text-0 shadow-xl"
+            className="motion-floating-panel absolute right-0 top-full mt-1 min-w-[180px] rounded-lg border border-border bg-raised p-3 text-text-0 shadow-xl"
           >
             <label className="mb-2 flex items-center justify-between gap-2 text-xs">
               <span>{t("Grid spacing")}</span>

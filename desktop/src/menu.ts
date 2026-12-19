@@ -211,6 +211,10 @@ export function buildDesktopMenuTemplate(options: {
       },
       { type: 'separator' },
       {
+        label: 'Join Community (Feishu)',
+        click: () => onAction('join-community-feishu'),
+      },
+      {
         label: 'Join Community (Discord)',
         click: () => onAction('join-community-discord'),
       },

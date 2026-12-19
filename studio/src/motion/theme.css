@@ -20,7 +20,7 @@ button, input, select, textarea { font-family: inherit; }
 :root[data-motion-ui] .motion-player-controls button:not(.hf-od-primary):enabled { color: var(--motion-text); }
 :root[data-motion-ui] .motion-header-history-actions button:disabled { color: color-mix(in srgb, var(--motion-strong) 30%, var(--motion-panel)); opacity: 1; cursor: not-allowed; }
 :root[data-motion-ui] .motion-player-controls button:not(.hf-od-primary):enabled:hover { color: var(--motion-strong); }
-:root[data-motion-ui] .motion-player-controls button:not(.hf-od-primary)[aria-pressed="true"]:not([data-studio-control="mute"]):enabled { color: var(--motion-strong); background: var(--motion-inset); }
+:root[data-motion-ui] .motion-player-controls button:not(.hf-od-primary)[aria-pressed="true"]:not([data-studio-control="mute"]):enabled { color: var(--motion-strong); background: light-dark(var(--motion-inset), var(--motion-chrome-active)); }
 .hf-dock .dv-tab { border-radius: 0; height: 34px; padding: 0 6px; min-width: 0; }
 :root[data-motion-ui] .hf-dock .dv-tabs-container .hf-dock-tab { gap: 4px; font-size: 11.5px; }
 .hf-dock .dv-scrollable { height: 34px; }
@@ -174,19 +174,19 @@ button, input, select, textarea { font-family: inherit; }
 .motion-history-toolbar .motion-button { font-size: var(--motion-text-xs); height: 28px; }
 .motion-history-filters { display: flex; flex-shrink: 0; gap: 4px; padding: 10px 12px; }
 .motion-history-filters button { padding: 5px 9px; border: 0; border-radius: var(--motion-radius-sm); background: transparent; color: var(--motion-muted); font-size: var(--motion-text-xs); cursor: pointer; }
-.motion-history-filters button[aria-pressed="true"] { color: var(--motion-strong); background: var(--motion-inset); font-weight: var(--motion-weight-semibold); }
+.motion-history-filters button[aria-pressed="true"] { color: var(--motion-strong); background: light-dark(var(--motion-inset), var(--motion-chrome-active)); font-weight: var(--motion-weight-semibold); }
 .motion-history-filters span { margin-left: 4px; font: 10px var(--motion-font-mono); }
 .motion-history-list { flex: 1; min-height: 70px; overflow: auto; padding: 0 8px 8px; }
 .motion-history-entry { display: block; width: 100%; margin-bottom: 4px; padding: 10px; border: 1px solid transparent; border-radius: var(--motion-radius-sm); background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .motion-history-entry:hover { background: var(--motion-hover); }
-.motion-history-entry[aria-pressed="true"] { background: var(--motion-inset); border-color: var(--motion-border); }
+.motion-history-entry[aria-pressed="true"] { background: light-dark(var(--motion-inset), var(--motion-chrome-active)); border-color: var(--motion-border); }
 .motion-history-entry-heading { display: flex; align-items: center; gap: 6px; }
 .motion-history-entry-heading strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--motion-text-sm); font-weight: var(--motion-weight-medium); }
 .motion-history-badge { flex-shrink: 0; border: 1px solid var(--motion-border); border-radius: var(--motion-radius-step-3); padding: 1px 4px; color: var(--motion-muted); font-size: var(--motion-text-step-9); }
 .motion-history-badge-latest { border-color: transparent; background: var(--motion-accent-soft); color: var(--motion-accent); }
 .motion-history-entry-meta { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 6px; color: var(--motion-dim); font-size: var(--motion-text-step-10); line-height: 1.6; }
 .motion-history-empty { padding: 24px 12px; color: var(--motion-control-disabled); text-align: center; line-height: 1.8; }
-.motion-history-detail { flex-shrink: 0; padding: 14px 16px; border-top: 1px solid var(--motion-border); background: var(--motion-panel); }
+.motion-history-detail { flex-shrink: 0; padding: 14px 16px; border-top: 1px solid var(--motion-border); background: light-dark(var(--motion-panel), var(--motion-floating-surface)); }
 .motion-history-detail-title { margin-bottom: 8px; color: var(--motion-muted); font-size: var(--motion-text-xs); }
 .motion-history-detail ul { max-height: 90px; overflow: auto; margin: 0 0 14px; padding: 0; list-style: none; }
 .motion-history-detail li { display: flex; gap: 12px; align-items: center; padding: 3px 0; font-size: var(--motion-text-step-10); }
@@ -217,7 +217,7 @@ button, input, select, textarea { font-family: inherit; }
   max-height: min(280px, calc(100dvh - 24px), var(--available-height, 280px));
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--motion-raised);
+  background: var(--motion-floating-surface);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border: 0;
@@ -227,7 +227,7 @@ button, input, select, textarea { font-family: inherit; }
 .motion-language-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 
 /* Preview identity follows the live composition, including full-video navigation. */
-:root[data-motion-ui] .motion-composition-card[aria-current="true"] { background: var(--motion-inset); }
+:root[data-motion-ui] .motion-composition-card[aria-current="true"] { background: light-dark(var(--motion-inset), var(--motion-chrome-active)); }
 :root[data-motion-ui] .motion-composition-card[aria-current="true"] .motion-composition-name { color: var(--motion-strong); font-weight: var(--motion-weight-semibold); }
 
 .motion-composition-placeholder { background: var(--motion-inset); color: var(--motion-dim); }
@@ -239,12 +239,13 @@ button, input, select, textarea { font-family: inherit; }
   mask: url('../../../packages/design-system/brand/loading-mark.svg') center / contain no-repeat;
 }
 
-:root[data-motion-ui] .hf-od-floating-surface.motion-speed-menu { background: var(--motion-raised); border: 0; outline: none; box-shadow: var(--motion-shadow-sm); }
+:root[data-motion-ui] .hf-od-floating-surface.motion-speed-menu { background: var(--motion-floating-surface); border: 0; outline: none; box-shadow: var(--motion-shadow-sm); }
 
 :root[data-motion-ui] .hf-od-floating-surface.motion-preview-zoom-menu {
-  width: 96px;
+  width: max-content;
+  max-width: var(--available-width);
   min-width: 96px;
-  background: var(--motion-raised);
+  background: var(--motion-floating-surface);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border: 0;
@@ -271,17 +272,37 @@ button, input, select, textarea { font-family: inherit; }
   }
 }
 
-@container (max-width: 580px) {
-  /* Wrap timeline tool groups cleanly before zoom controls clip in narrow embedded panes. */
-  .motion-timeline-toolbar > .motion-timeline-toolbar > div {
-    flex-wrap: wrap;
-    row-gap: var(--motion-space-4);
-  }
-  .motion-timeline-toolbar > .motion-timeline-toolbar > div > div,
+/* Wrap complete tool groups at their intrinsic widths, including translated
+ * caption states. Keep the slider and both zoom buttons together. */
+.motion-timeline-toolbar-shell .motion-timeline-icon-controls > div {
+  flex-wrap: wrap;
+  row-gap: var(--motion-space-4);
+}
+.motion-timeline-toolbar-shell .motion-timeline-icon-controls > div > div {
+  flex: none;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+}
+
+@container (max-width: 640px) {
   .motion-timeline-media-actions { flex-shrink: 0; }
-  .motion-timeline-icon-controls > div > div { max-inline-size: 100%; flex-wrap: wrap; }
-  :root[data-motion-ui] .motion-timeline-zoom { margin-inline: var(--motion-space-4); }
-  :root[data-motion-ui] .motion-timeline-zoom input[type="range"] { width: var(--motion-space-56); }
+  .motion-timeline-icon-controls > div > div { gap: 0; }
+  .motion-timeline-caption-actions { gap: 0; }
+  :root[data-motion-ui] .motion-timeline-zoom { margin-inline: var(--motion-space-8) 0; }
+}
+
+@container (max-width: 580px) {
+  .motion-timeline-status-control > span { display: none; }
+  :root[data-motion-ui] .motion-timeline-toolbar-shell .motion-timeline-zoom input[type="range"] { width: var(--motion-space-32); }
+}
+
+/* Below the combined minimum width, center the two rows as a single block. */
+@container (max-width: 537px) {
+  .motion-timeline-toolbar-shell .motion-timeline-icon-controls > div > div {
+    margin-inline: auto;
+    gap: var(--motion-space-2);
+  }
+  .motion-timeline-caption-actions { gap: var(--motion-space-4); }
 }
 
 @container (max-width: 480px) {
@@ -292,7 +313,6 @@ button, input, select, textarea { font-family: inherit; }
 }
 
 @container (max-width: 420px) {
-  :root[data-motion-ui] .motion-timeline-zoom input[type="range"] { width: var(--motion-space-32); }
   .motion-studio-header.motion-studio-header-centered { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--motion-space-6); }
   .motion-studio-header.motion-studio-header-centered > div:last-child { gap: var(--motion-space-8); }
   .motion-header-brand img { width: 72px; }
@@ -301,7 +321,7 @@ button, input, select, textarea { font-family: inherit; }
 /* Timeline menus use the shared floating surface and the same menu typography. */
 :root[data-motion-ui] .hf-od-floating-surface.motion-context-menu {
   font-family: var(--motion-font-sans);
-  background: var(--motion-raised);
+  background: var(--motion-floating-surface);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border: 0;

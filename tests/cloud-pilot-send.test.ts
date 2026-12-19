@@ -944,6 +944,35 @@ test('pilot turn: a missing session is rebuilt and the same ID is sent to it wit
   assert.equal(record.remote?.activeInput, undefined);
 });
 
+for (const [code, message, guidance] of [
+  ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
+  ['quota_exceeded', PILOT_MESSAGES.quotaExceeded, 'top_up'],
+  ['rate_limited', PILOT_MESSAGES.rateLimited],
+] as const) {
+  test(`pilot turn: preserves ${code} when mounting attachments after a missing-session send`, async () => {
+    const { record, pilot, turn, deps } = setup();
+    pilot.steps = ['not_found'];
+    deps.attachments = {
+      hasFiles: true,
+      conversationProject: async () => 'chat-project-1',
+      handOver: async () => ({ text: '', attachments: [] }),
+    };
+    const mounts: string[] = [];
+    deps.sessions.mountAttachments = async (_turn, session) => {
+      mounts.push(session.sessionId);
+      if (session.sessionId === 's-2') throw new PilotSessionError(code, 'Mount rejected');
+    };
+
+    const outcome = await runPilotTurn(turn, turnInput, deps);
+    assert.deepEqual(mounts, ['s-1', 's-2']);
+    assert.deepEqual(pilot.sends.map(send => send.sessionId), ['s-1']);
+    assert.equal(record.remote?.activeInput, undefined);
+    assert.deepEqual(outcome, {
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }),
+    });
+  });
+}
+
 test('pilot media policy snapshot survives session rebuild and uncertain retry', async () => {
   const { record, pilot, turn, deps } = setup();
   const input = { ...turnInput, mediaPolicy: { version: 1 as const, mode: 'forbid' as const } };

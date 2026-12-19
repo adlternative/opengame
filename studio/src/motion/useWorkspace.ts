@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { newMotionTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
 import { confirmedRoute, projectHref, requestedProject, sessionHref, type OpenedPreview, type WorkspaceRoute } from './workspaceRouting';
 import { availableSession, type CreativeSession, type CreationMode } from '../../../shared/session';
@@ -52,19 +53,49 @@ export type MotionApiRequestInit = RequestInit & {
   suppressAuthRecovery?: boolean;
 };
 
+async function readJsonObject(response: Response): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false }> {
+  if (response.status === 204 || response.status === 205) {
+    return { ok: true, data: {} };
+  }
+  try {
+    const parsed = await response.json();
+    if (parsed && typeof parsed === 'object') {
+      return { ok: true, data: parsed as Record<string, unknown> };
+    }
+  } catch {
+    // Non-JSON or truncated response body.
+  }
+  return { ok: false };
+}
+
+function hasProjectCatalog(value: unknown): value is ProjectCatalog {
+  return Boolean(value && typeof value === 'object' && Array.isArray((value as { projects?: unknown }).projects));
+}
+
 export async function motionApi<T>(path: string, init?: MotionApiRequestInit, projectId?: string): Promise<T> {
   const accountEpoch = getPrivateCacheEpoch();
   const { suppressAuthRecovery, ...fetchInit } = init ?? {};
   const endpoint = !getCachedCloudDisklessMode() && /^\/(?:sessions|modes)(?:[/?]|$)/.test(path) ? '/design-api' + path : apiUrl(path);
-  const response = await diagnosticFetch(endpoint
-    + (projectId ? (path.includes('?') ? '&' : '?') + 'projectId=' + encodeURIComponent(projectId) : ''), fetchInit);
-  let data: Record<string, unknown> = {};
-  try {
-    const parsed = await response.json();
-    if (parsed && typeof parsed === 'object') data = parsed as Record<string, unknown>;
-  } catch {
-    // Non-JSON error body.
+  const url = endpoint + (projectId ? (path.includes('?') ? '&' : '?') + 'projectId=' + encodeURIComponent(projectId) : '');
+  const method = (fetchInit.method ?? 'GET').toUpperCase();
+  const isMutating = method !== 'GET' && method !== 'HEAD';
+
+  let response = await diagnosticFetch(url, fetchInit);
+  let body = await readJsonObject(response);
+  if (
+    response.ok
+    && !body.ok
+    && method === 'GET'
+    && fetchInit.cache !== 'no-store'
+    && !fetchInit.signal?.aborted
+    && accountEpoch === getPrivateCacheEpoch()
+  ) {
+    // Bypass a potentially desynced browser HTTP cache entry (for example a 304 revalidation
+    // hydrated with an empty or truncated body) before failing the request.
+    response = await diagnosticFetch(url, { ...fetchInit, cache: 'no-store' });
+    body = await readJsonObject(response);
   }
+  const data = body.ok ? body.data : {};
   const currentAccount = accountEpoch === getPrivateCacheEpoch();
   // Concurrent denied reads can arrive after the first 401 has already retired
   // the guest's cache. They still need to report their typed auth error to the
@@ -94,11 +125,14 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
     if (typeof data.sessionExpired === 'boolean') error.sessionExpired = data.sessionExpired;
     const authRecovery = classifyAuthHttpError(response.status, data, message);
     if (authRecovery) error.authRecovery = authRecovery;
-    const method = (fetchInit.method ?? 'GET').toUpperCase();
-    const isMutating = method !== 'GET' && method !== 'HEAD';
     if (currentAccount && authRecovery && (authRecovery.kind === 'auth_unavailable' || (!suppressAuthRecovery && isMutating))) {
       notifyAuthRecovery(authRecovery);
     }
+    throw error;
+  }
+  if (!body.ok && method !== 'HEAD') {
+    const error: MotionApiError = new Error('Workspace returned an invalid response');
+    error.status = response.status;
     throw error;
   }
   return data as T;
@@ -188,12 +222,13 @@ export function useWorkspace(
   }, [effectiveProjectId, sessionWithoutProject]);
   const request = useCallback(<T,>(path: string, init?: RequestInit) => motionApi<T>(path, init, effectiveProjectId), [effectiveProjectId]);
   const updateCatalog = useCallback((catalog: ProjectCatalog) => {
+    if (!hasProjectCatalog(catalog)) return;
     // The catalog keeps project order; opening a project must not move its sidebar row.
     const ordered = catalog.projects;
     knownCatalog.current = ordered;
-    setActiveProjectId(catalog.activeId);
+    setActiveProjectId(catalog.activeId ?? null);
     setProjects(previous => JSON.stringify(previous) === JSON.stringify(ordered) ? previous : ordered);
-    const nextSessions = [...(catalog.sessions ?? [])].sort((a, b) => (b.openedAt ?? b.createdAt ?? 0) - (a.openedAt ?? a.createdAt ?? 0));
+    const nextSessions = [...(Array.isArray(catalog.sessions) ? catalog.sessions : [])].sort((a, b) => (b.openedAt ?? b.createdAt ?? 0) - (a.openedAt ?? a.createdAt ?? 0));
     setSessions(previous => JSON.stringify(previous) === JSON.stringify(nextSessions) ? previous : nextSessions);
     writeSwrCache('private', WORKSPACE_CATALOG_CACHE_KEY, {
       activeId: catalog.activeId,
@@ -266,6 +301,16 @@ export function useWorkspace(
       let catalog: ProjectCatalog;
       try {
         catalog = await motionApi<ProjectCatalog>('/projects', { signal: controller.signal, priority: editingProject ? 'low' : 'auto' });
+        if (!hasProjectCatalog(catalog) && !controller.signal.aborted && accountEpoch === getPrivateCacheEpoch()) {
+          catalog = await motionApi<ProjectCatalog>('/projects', {
+            signal: controller.signal,
+            priority: editingProject ? 'low' : 'auto',
+            cache: 'no-store',
+          });
+        }
+        if (!hasProjectCatalog(catalog)) {
+          throw new Error('Workspace returned an invalid project catalog');
+        }
       } catch (err) {
         if ((err as { name?: string } | null)?.name === 'AbortError') return 0;
         const status = (err as { status?: number } | null)?.status;
@@ -427,6 +472,10 @@ export function useWorkspace(
     try {
       await waitForSaves();
       if (!path) { navigate('/'); return true; }
+      if (path === '/projects' && !options?.instruction) {
+        const target = newMotionTarget();
+        if (target) { location.assign(target); return true; }
+      }
       // A supporting cloud server checks the source and activates the target in one request.
       if (route.existing && navigate !== navigateWorkspace && document.head.querySelector('meta[name="openmotion-runtime"][data-editor-open="1"]')) {
         const opened = await request<OpenedPreview>(path + '?view=editor', { method: 'POST', ...jsonBody(options ?? {}) });
@@ -504,6 +553,10 @@ export function useWorkspace(
     }
     try {
       await waitForSaves();
+      if (!options.instruction && !templateId && mode === 'motion') {
+        const target = newMotionTarget();
+        if (target) { location.assign(target); return true; }
+      }
       const shareReferral = readV2ShareReferral();
       const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
       createdId = created.sessionId;
@@ -567,7 +620,9 @@ export function useWorkspace(
       : undefined;
     try {
       const body = expectedTitle !== undefined ? { title, expectedTitle } : { title };
-      updateCatalog(await motionApi<ProjectCatalog>(`/${kind}/${encodeURIComponent(id)}`, { method: 'PATCH', ...jsonBody(body) }));
+      const updated = await motionApi<ProjectCatalog>(`/${kind}/${encodeURIComponent(id)}`, { method: 'PATCH', ...jsonBody(body) });
+      if (hasProjectCatalog(updated)) updateCatalog(updated);
+      else refreshWorkspaceCatalog.current?.(0);
       return true;
     } catch (err) {
       const apiErr = err as MotionApiError;

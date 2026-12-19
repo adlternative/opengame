@@ -6,6 +6,16 @@
   <meta name="theme-color" content="#452718">
   <title>Catch the Goose 3D</title>
   <link rel="stylesheet" href="./style.css">
+  <!-- Fetch the whole module graph and the backdrop in parallel instead of discovering them import by import. -->
+  <link rel="modulepreload" href="./src/main.js">
+  <link rel="modulepreload" href="./src/sdk.js">
+  <link rel="modulepreload" href="./src/config.js">
+  <link rel="modulepreload" href="./src/game.js">
+  <link rel="modulepreload" href="./src/audio.js">
+  <link rel="modulepreload" href="./src/renderer.js">
+  <link rel="modulepreload" href="./src/models.js">
+  <link rel="modulepreload" href="./vendor/three.module.min.js">
+  <link rel="preload" as="image" href="./assets/bg.jpg" crossorigin="anonymous">
 </head>
 <body>
   <main class="game" id="game" data-state="title" aria-label="Catch the Goose 3D">

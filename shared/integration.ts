@@ -571,17 +571,17 @@ Use openmotion_get_project({projectId, inspect:{compositionPath:"index.html"}}) 
 
 ${projectEditExample}
 
-## Cloud Asset Import & Unified OpenDesign Model Gateway
+## Cloud Asset Import & OpenDesign Cloud Models
 
 - Use \`openmotion_import_assets\` in one of three cloud modes: (1) presigned upload (\`action=prepare_upload\` + \`upload_ticket\`), (2) SSRF-checked public HTTPS \`url\`, or (3) zero-copy workspace \`library_asset\` (\`assetId\` + \`versionId\`). Local host paths (\`sourcePath\`) are unsupported in cloud mode.
 - For cloud Studio motion effects, use \`openmotion_assets_use\` with \`action=list_components\` and a search query, then \`action=install_component\` with the selected name, projectId and a stable requestId. For a single undo step, include the edited hostFile (path, baseVersion, content) referencing the listed compositionFile. Omit hostFile when you only want to install the dependency.
-- For NEW generated media, use \`openmotion_media_use\` (\`inspect\` / \`reference\` / \`models\` / \`schema\`) to discover the unified OpenDesign Model Gateway, then \`openmotion_assets_use generate\` with the full model ID, \`status\` / \`cancel\` / \`resume\` with the original \`jobId\` and a stable \`requestId\`, and \`import_to_project\` for chosen versions. Media generation is provisioned through OpenDesign without BYOK API keys in workspace settings.
+- For NEW generated media, use \`openmotion_media_use\` (\`inspect\` / \`reference\` / \`models\` / \`schema\`) to discover available OpenDesign Cloud models, then \`openmotion_assets_use generate\` with the full model ID, \`status\` / \`cancel\` / \`resume\` with the original \`jobId\` and a stable \`requestId\`, and \`import_to_project\` for chosen versions. Media generation is provisioned through OpenDesign without BYOK API keys in workspace settings.
 - Explicit guide-example continuation is a separate, user-selected scope from recreating a reference. ${templateGuideContinuationInstruction}
 
 ## Phase 1 Active vs Phase 2 Planned
 
-- **Phase 1 Active**: Projects, versions, revision-checked HTML/CSS/JS edits, S3 CAS assets & 3-way cloud import, templates, skills, unified OpenDesign media generation, and remote-worker MP4 exports.
-- **Phase 2 Planned (\`501 FEATURE_DEFERRED_P2\`)**: Cloud HTML Design Studio (\`openmotion_design_*\`), Workflows / Scenario runs (\`openmotion_assets_use\` with \`action=scenario\` and \`/motion-api/scenarios/*\`), Game project authoring and playtesting, automated Brand Kit website capture, cloud ASR transcription jobs (manual captions & SRT/VTT import work in P1), and frame-anchored review comments.
+- **Phase 1 Active**: Projects, versions, revision-checked HTML/CSS/JS edits, S3 CAS assets & 3-way cloud import, templates, skills, unified OpenDesign media generation, multi-step Workflows / Scenario runs (\`openmotion_assets_use\` with \`action=scenario\` and \`GET /motion-api/scenarios/bundles/:id/file\`), and remote-worker MP4 exports.
+- **Phase 2 Planned (\`501 FEATURE_DEFERRED_P2\`)**: Cloud HTML Design Studio MCP tools (\`openmotion_design_*\`), Game project authoring and playtesting, automated Brand Kit website capture, cloud ASR transcription jobs (manual captions & SRT/VTT import work in P1), and frame-anchored review comments.
 
 ${reviewCommentsPrompt({ dataDirectory: info.dataDirectory, previewUrl: info.previewUrl })}
 
@@ -661,7 +661,7 @@ Brand Kits are separate style-only Motion Packages. In Studio, open Brand Kit, e
 
 Explicit guide-example continuation is a separate, user-selected scope from recreating a reference. ${templateGuideContinuationInstruction}
 
-Review comments use openmotion_manage_project with action=comments and operation=list|create|update|delete. Studio provides Comment here and Draw a comment in the playback controls. Click the frame or draw directly; releasing a stroke opens a small floating composer without resizing the video, capturing a composition-local time with the selected element handle/source/text/bounds and saved sourceRevision automatically. More review options offers whole-video feedback. Drawing adds pen/rectangle/ellipse/arrow/text marks, normalized to captured dimensions and bound to the same time/revision; copied records include their vectors. Old marks must not be overlaid on changed artwork. create checks expectedRevision; update and delete check expectedCommentRevision. Writes require a stable requestId. Review list offers Copy pending for Agent by default and Choose comments for a subset. The handoff includes the explicit project/workspace and shared guarded-edit instructions; it does not launch an Agent. Re-read changed records and stale source targets before editing, verify the result before resolving, and delete only when asked. Comments stay in workspace metadata, outside video source, history and shared ZIPs.
+Review comments use openmotion_manage_project with action=comments and operation=list|create|update|delete. Open Comments in the playback controls for Comment here, Draw a comment, Comment on the whole video or Review list. Click the frame or draw directly; releasing a stroke opens a small floating composer without resizing the video, capturing a composition-local time with the selected element handle/source/text/bounds and saved sourceRevision automatically. Drawing adds pen/rectangle/ellipse/arrow/text marks, normalized to captured dimensions and bound to the same time/revision; copied records include their vectors. Old marks must not be overlaid on changed artwork. create checks expectedRevision; update and delete check expectedCommentRevision. Writes require a stable requestId. Review list offers Copy pending for Agent by default and Choose comments for a subset. The handoff includes the explicit project/workspace and shared guarded-edit instructions; it does not launch an Agent. Re-read changed records and stale source targets before editing, verify the result before resolving, and delete only when asked. Comments stay in workspace metadata, outside video source, history and shared ZIPs.
 
 ${reviewCommentsPrompt({ dataDirectory: info.dataDirectory, previewUrl: info.previewUrl })}
 

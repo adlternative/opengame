@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { ProjectAgentAction } from './ProjectAgentAction';
+import * as motionBridge from './superAgentMotionBridge';
 
 const state = vi.hoisted(() => ({
   projectId: 'project-a', statusProjectId: 'project-a', sessionId: 'session-a', rendering: false, workspaceBusy: false, restoring: false, writeBlockedReason: '',
@@ -36,6 +37,20 @@ beforeEach(async () => {
 });
 afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; vi.restoreAllMocks(); });
 async function open() { await act(async () => button('MCP').click()); }
+
+it('attaches the embedded Motion selection from a text-only button without sending the message', async () => {
+  vi.spyOn(motionBridge, 'getSuperAgentMotionEmbedConfig').mockReturnValue({
+    enabled: true, token: 'test', projectListInitiallyCollapsed: true,
+  });
+  const attach = vi.spyOn(motionBridge, 'requestMotionAttachToSuperAgent').mockImplementation(() => {});
+  await render();
+  const action = button('Attach to chat');
+  expect(action.textContent?.trim()).toBe('Attach to chat');
+  expect(action.querySelector('svg')).toBeNull();
+  await act(async () => action.click());
+  expect(attach).toHaveBeenCalledTimes(1);
+  expect(attach).toHaveBeenCalledWith({ mode: 'selection', sendImmediately: false });
+});
 
 it('waits for saves and copies the exact project and workspace without credentials', async () => {
   let finish!: () => void;

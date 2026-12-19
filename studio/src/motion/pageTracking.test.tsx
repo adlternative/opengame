@@ -167,6 +167,9 @@ it('reports the MCP page entry, client and setup choices, and each copy result w
   await act(async () => manageProviders.click());
   expect(openProviders).toHaveBeenCalledOnce();
   expect(of('ui_click').at(-1)?.properties).toMatchObject({ area: 'mcp_resources', element: 'manage_providers' });
+  const footerGameStudio = [...document.querySelectorAll<HTMLButtonElement>('footer.om-capability-index button')].find(node => node.textContent === 'Game Studio')!;
+  await act(async () => footerGameStudio.click());
+  expect(of('ui_click').at(-1)?.properties).toMatchObject({ page_name: 'mcp', area: 'mcp_footer', element: 'open_studio', mcp_client: 'claude', section_id: 'game' });
   expectAdmitted();
   expect(JSON.stringify(sent)).not.toMatch(/PRIVATE_DATA_DIR|mcp\.ts/);
 });

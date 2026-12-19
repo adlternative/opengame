@@ -9,6 +9,7 @@ import { singleByteRange } from '../../src/infra/byte-range.ts';
 import type { GameCard } from '../../shared/game-contract.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { GameMediaStore, GameTrailerStore, StoredGameTrailer } from '../../src/contracts/game-media.ts';
+import type { ScopedRecording } from '../../src/services/trailer-broker.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import { gameTrailerRecordChannel, jobChannel } from '../../src/infra/redis.ts';
 import { gameTrailerStagingPrefix } from '../../src/infra/storage.ts';
@@ -69,6 +70,7 @@ export type TrailerRecordJobState = 'pending' | 'completed' | 'failed' | 'missin
 /** The api services a cloud trailer uses; the same ones the studio's project and export routes call (OPEND-6533). */
 export type CloudTrailerServices = {
   storage: StoragePort;
+  scopedRecording?: ScopedRecording;
   enqueueRecord(payload: { workspaceId: string; runId: string; gameId: string; mode: 'default' | 'playable_fail_close' }): Promise<void>;
   recordJobState(runId: string): Promise<TrailerRecordJobState>;
   createProject(ctx: AuthContext, input: CreateProjectInput): Promise<{ projectId: string }>;
@@ -124,7 +126,7 @@ async function playableFilesUnder(dir: string, base = dir): Promise<string[]> {
   return out;
 }
 
-const mimeFor = (name: string) => ({ '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml' } as Record<string, string>)[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
+const mimeFor = (name: string) => ({ '.mp4': 'video/mp4', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.ico': 'image/x-icon', '.svg': 'image/svg+xml' } as Record<string, string>)[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
 
 /**
  * Runs a person's game trailers in the cloud (OPEND-6533). The api stages the game revision in object storage and
@@ -191,7 +193,7 @@ export function cloudTrailerRunner(options: {
   const readJson = async <T>(key: string): Promise<T> => JSON.parse((await storage.getObjectBuffer(key, MAX_STAGED_BYTES)).toString('utf8')) as T;
 
   /** Builds the trailer's Motion project from the recording and starts its cloud export; gives the run's rendering fields. */
-  const compose = async (gameId: string, job: StoredGameTrailer): Promise<Pick<StoredGameTrailer, 'status' | 'progress' | 'projectId' | 'exportJobId'>> => {
+  const compose = async (gameId: string, job: StoredGameTrailer): Promise<Pick<StoredGameTrailer, 'status' | 'progress' | 'projectId' | 'exportJobId' | 'stepStartedAt'>> => {
     const prefix = prefixOf(job.runId);
     const [recording, card] = await Promise.all([
       readJson<GameTrailerRecording>(`${prefix}${GAME_TRAILER_RECORDING_FILE}`),
@@ -220,7 +222,7 @@ export function cloudTrailerRunner(options: {
       skipArchive: true,
       expected: { width: composition.width, height: composition.height, fps: composition.fps, duration: composition.duration, audio: recording.hasAudio ? 'optional' : 'silent' },
     });
-    return { status: 'rendering', progress: 0.7, projectId, exportJobId: exportJob.id };
+    return { status: 'rendering', progress: 0.7, projectId, exportJobId: exportJob.id, stepStartedAt: new Date().toISOString() };
   };
 
   /** Keeps the finished MP4 and the clips with the game's other trailer files, and forgets the staged copy. */
@@ -380,7 +382,7 @@ export function cloudTrailerRunner(options: {
         await stage(run, prefix);
       } catch (error) {
         unfollow(run.runId);
-        await storage.deletePrefix(prefix).catch(() => 0);
+        if (!services.scopedRecording) await storage.deletePrefix(prefix).catch(() => 0);
         throw error;
       } finally {
         stopKeepingAlive();
@@ -391,6 +393,10 @@ export function cloudTrailerRunner(options: {
     },
   };
   async function stage(run: Parameters<GameTrailerRunner['start']>[0], prefix: string) {
+    const binding = { ...owner, gameId: run.gameId, runId: run.runId };
+    const scoped = services.scopedRecording;
+    const prepared = await scoped?.prepare(binding, path.basename(run.gameDir), run.mode);
+    const put = prepared?.stage ?? ((key: string, data: Buffer, mime: string) => storage.putObject(key, data, mime, data.length));
     const metadata = JSON.parse(await readFile(path.join(run.gameDir, 'game.json'), 'utf8')) as Record<string, unknown>;
     const files = await playableFilesUnder(run.gameDir);
     // The trailer shows the game's own cover, which may sit outside what the game serves.
@@ -399,18 +405,25 @@ export function cloudTrailerRunner(options: {
     if (!coverStaged && cover.split('/').every(part => part && !part.startsWith('.'))) files.push(cover);
     for (const file of files) {
       const bytes = await readFile(path.join(run.gameDir, ...file.split('/')));
-      await storage.putObject(`${prefix}game/${file}`, bytes, mimeFor(file), bytes.byteLength);
+      await put(`${prefix}game/${file}`, bytes, mimeFor(file));
     }
     for (const field of SHELF_BINDING_FIELDS) delete metadata[field];
     const metadataBytes = Buffer.from(JSON.stringify(metadata, null, 2));
-    await storage.putObject(`${prefix}game/game.json`, metadataBytes, 'application/json', metadataBytes.byteLength);
+    await put(`${prefix}game/game.json`, metadataBytes, 'application/json');
     const card: StagedCard = {
       publicId: run.publicId,
       mode: run.mode,
       game: { title: run.game.title, description: run.game.description, controls: run.game.controls, genre: run.game.genre, multiplayer: run.game.multiplayer, i18n: run.game.i18n, orientation: run.game.orientation },
     };
     const cardBytes = Buffer.from(JSON.stringify(card));
-    await storage.putObject(`${prefix}${CARD_FILE}`, cardBytes, 'application/json', cardBytes.byteLength);
+    await put(`${prefix}${CARD_FILE}`, cardBytes, 'application/json');
+    if (scoped && prepared) {
+      const delivery = await prepared.issue();
+      // Dispatch may already have succeeded. Reconcile by authoritative status and expiry, never fall back.
+      try { await scoped.dispatch(delivery); }
+      catch { console.warn('[game-trailers] Recording dispatch unconfirmed'); }
+      return;
+    }
     await services.enqueueRecord({ workspaceId: owner.workspaceId, runId: run.runId, gameId: path.basename(run.gameDir), mode: run.mode });
   }
 }

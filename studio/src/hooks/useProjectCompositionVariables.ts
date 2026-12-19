@@ -74,7 +74,6 @@ export function useProjectCompositionVariables(
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compositionPaths, excludePath, readProjectFile, refreshKey]);
 
   return groups;

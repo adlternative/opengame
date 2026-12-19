@@ -12,8 +12,8 @@ import type { CopyMethod } from '../utils/clipboard';
 import type { MotionSkill, SkillParameters } from './skillCatalog';
 import type { SearchItemKind, SearchScope } from './workspaceSearchTypes';
 import { embeddedView, newTrackingId, optionId, searchKeyword, send, slugField, type Fields, modelFields } from './reporting';
-import { trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from './trackingV2';
-import type { V2Area, V2Page, V2SearchScope } from '../../../tracking/v2/enums.ts';
+import { getV2ActivePageContext, trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from './trackingV2';
+import type { V2HookId, V2Area, V2Page, V2SearchScope } from '../../../tracking/v2/enums.ts';
 
 function mapCommandPaletteScopeToV2(scope: SearchScope): V2SearchScope {
   switch (scope) {
@@ -29,6 +29,17 @@ function mapCommandPaletteScopeToV2(scope: SearchScope): V2SearchScope {
 }
 
 export { newTrackingId };
+
+/** Call only from an explicit click that has no existing impression or click attribution. */
+export function reportSignInClick(hookId: V2HookId | EntitlementHookId, area: V2Area) {
+  const entryId = newTrackingId();
+  const page = getV2ActivePageContext()?.page;
+  if (page) trackV2ElementClicked({
+    page, area, element: 'sign_in', hook_id: normalizeHookId(hookId), entry_id: entryId,
+  });
+  return { hookId, entryId };
+}
+
 type Click = Fields<'ui_click'>;
 /** The page view carries the same shell context as the studio page view, so the funnels segment alike. */
 const shell = (hasProject: boolean) => ({ view_id: newTrackingId(), embedded: embeddedView(), has_project: hasProject });
@@ -260,7 +271,7 @@ export function reportAssetsClick(area: AssetClickArea, element: Click['element'
 /** `studio` is the Design, Cinema or Sound Studio form the generation was submitted from, as catalogue ids. */
 export function reportAssetGenerationSubmit(modality: unknown, outcome: 'success' | 'failure', referenceCount: number, newVersion: boolean,
   studio?: { studio: string; scene: string; model?: string; capabilityId?: string },
-  source?: { hubId?: string; templateId?: string; promptEdited?: boolean }) {
+  source?: { hubId?: string; templateId?: string; promptEdited?: boolean; remixSource?: Fields<'asset_generation_submit_result'>['remix_source'] }) {
   const field = modalityField(modality);
   if (!field.modality) return;
   const rawCap = typeof studio?.capabilityId === 'string' ? studio.capabilityId.trim() : '';
@@ -268,6 +279,7 @@ export function reportAssetGenerationSubmit(modality: unknown, outcome: 'success
   send('asset_generation_submit_result', { ...(studio ? { page_name: 'creative_studio' as const, ...slugField('studio_id', studio.studio), ...slugField('scene_id', studio.scene),
     ...modelFields(studio.model), ...capabilityField } : assetsPage), modality: field.modality, outcome, reference_count: referenceCount, new_version: newVersion,
     ...slugField('hub_id', source?.hubId), ...slugField('template_id', source?.templateId),
+    ...(source?.remixSource ? { remix_source: source.remixSource } : {}),
     ...(typeof source?.promptEdited === 'boolean' ? { prompt_edited: source.promptEdited } : {}) });
 }
 /** Which change an asset write made: only the kind of change, never the new name. */

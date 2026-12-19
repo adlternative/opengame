@@ -547,6 +547,13 @@ test('a conversation reads its outputs project as its workspace and by sandbox p
     const byRefs = await openTaskWorkspaceFile(roots, '', '/workspace/refs/_outputs/assets/tree.png');
     assert.deepEqual([byRefs.rootKey, byRefs.path], ['workspace:chat-outputs', 'assets/tree.png']);
     await byRefs.handle.close();
+    const byOutputsPrefix = await openTaskWorkspaceFile(roots, '', '_outputs/assets/tree.png');
+    assert.deepEqual([byOutputsPrefix.rootKey, byOutputsPrefix.path], ['workspace:chat-outputs', 'assets/tree.png']);
+    await byOutputsPrefix.handle.close();
+    const byDotOutputsPrefix = await openTaskWorkspaceFile(roots, '', './_outputs/assets/tree.png');
+    assert.deepEqual([byDotOutputsPrefix.rootKey, byDotOutputsPrefix.path], ['workspace:chat-outputs', 'assets/tree.png']);
+    await byDotOutputsPrefix.handle.close();
+    await assert.rejects(openTaskWorkspaceFile(roots, '', '_outputs/../secret.png'), /INVALID_FILE_PATH/);
     // A path in both the game and the earlier outputs opens the game's file: the game is what the conversation works on.
     stored.get('p-1')!.set('assets/tree.png', Buffer.from('game tree'));
     const shared = await openTaskWorkspaceFile(roots, '', 'assets/tree.png');

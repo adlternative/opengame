@@ -35,6 +35,15 @@ import { trackMotion } from './tracking';
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import { isUltraPlanTier } from './yearEndFlagships';
+import {
+  filterActivePlacementItems,
+  mergeAttributedPlacementHref,
+  resolveOverrideContent,
+  resolvePlacementCta,
+  resolvePlacementSpm,
+  useGlobalPlacementsState,
+} from './globalPlacementsClient';
+import { PlacementShadowHtml } from './PlacementShadowHtml';
 
 /** Active Year-End 60% off / 10 Flagships 365 Days Unlimited launch modal. */
 export const MAGI2_LAUNCH_MODAL_RETIRED = false;
@@ -71,8 +80,14 @@ export function Magi2LaunchModal({
   const [playing, setPlaying] = useState(false);
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const [arm] = useState(() => resolveMagi2ModalArm());
+  const { content: placements, status: cmsStatus } = useGlobalPlacementsState(locale);
+  const cmsModals = filterActivePlacementItems(placements?.modals?.items, 'opengame');
+  const activeCmsModal = cmsModals[0] ?? null;
+  const cmsBlocksModal =
+    cmsStatus === 'loading' ||
+    (cmsStatus === 'ready' && cmsModals.length === 0);
 
-  const externallySuppressed = suppressed || isUltra || (!forcePreview && !blackFridayActive());
+  const externallySuppressed = suppressed || isUltra || cmsBlocksModal || (!forcePreview && !blackFridayActive());
   const canOpen = !dismissed && !externallySuppressed;
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, MAGI2_MODAL_HOOK_ID);
 
@@ -287,7 +302,24 @@ export function Magi2LaunchModal({
 
   const copy = resolveMagi2ModalCopy(locale, t, arm);
   const source = productCampaignSource('yearend_modal');
-  const ctaHref = campaignPricingUrl(locale, source, entryId, { studioId: 'explore', modality: 'all' });
+  const cmsSpm = resolvePlacementSpm(activeCmsModal?.tracking);
+  const spmC = cmsSpm.spmC || 'campaign_modal';
+  const spmFull = cmsSpm.fullSpm || 'campaign_modal.claim_offer';
+  const cmsCta = resolvePlacementCta(activeCmsModal?.cta, 'opengame');
+  const cmsOverride = resolveOverrideContent(activeCmsModal?.overrideContent, 'opengame');
+  const resolveModalHref = (id: string, persistAuthContext?: boolean) => {
+    const baseHref = campaignPricingUrl(locale, source, id, {
+      studioId: 'explore',
+      modality: 'all',
+      ...(persistAuthContext ? { persistAuthContext } : {}),
+    });
+    if (!cmsCta?.href) return baseHref;
+    return mergeAttributedPlacementHref(cmsCta.href, {
+      defaultQuery: cmsCta.defaultQuery,
+      fallbackAttributedUrl: baseHref,
+    });
+  };
+  const ctaHref = resolveModalHref(entryId);
   if (!initialCountdownRef.current) {
     initialCountdownRef.current = readMagi2CountdownParts(Date.now(), forcePreview);
   }
@@ -307,11 +339,7 @@ export function Magi2LaunchModal({
         entry_id: clickedEntryId,
       });
     }
-    event.currentTarget.href = campaignPricingUrl(locale, source, clickedEntryId, {
-      studioId: 'explore',
-      modality: 'all',
-      persistAuthContext: true,
-    });
+    event.currentTarget.href = resolveModalHref(clickedEntryId, true);
     const report = (destination: UpgradeDestination) => {
       if (skipTracking) return;
       void trackMotion('ui_click', {
@@ -366,16 +394,56 @@ export function Magi2LaunchModal({
             data-playing={playing ? 'true' : 'false'}
             data-testid="magi2-launch-modal"
             data-modal-arm={arm}
-            aria-label={copy.dialogLabel}
+            data-tracert-expo=""
+            data-tracert-spm-c={spmC}
+            aria-label={activeCmsModal?.dialogLabel || copy.dialogLabel}
           >
+            {cmsOverride ? (
+              <PlacementShadowHtml
+                html={cmsOverride.html}
+                links={cmsOverride.links}
+                tracking={activeCmsModal?.tracking}
+                fallbackAttributedUrl={ctaHref}
+                countdownText={`${String(initH).padStart(2, '0')}:${String(initM).padStart(2, '0')}:${String(initS).padStart(2, '0')}`}
+                style={{ gridColumn: '1 / -1', width: '100%' }}
+                extraCss=":host{grid-column:1 / -1;width:100%;}"
+                onLinkClick={() => {
+                  const clickedEntryId = entryId;
+                  markCheckoutReturn(clickedEntryId);
+                  if (!skipTracking) {
+                    trackV2ElementClicked({
+                      page: routeCtx.page,
+                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                      area: 'modal',
+                      element: 'cta_primary',
+                      hook_id: 'campaign_cta',
+                      entry_id: clickedEntryId,
+                    });
+                    void trackMotion('ui_click', {
+                      page_name: trackingPage,
+                      area: 'campaign_modal',
+                      element: 'claim_offer',
+                      campaign_id: YEAR_END_CAMPAIGN,
+                      hook_id: MAGI2_MODAL_HOOK_ID,
+                      entry_id: clickedEntryId,
+                      destination: 'landing_pricing',
+                      interaction_method: 'pointer',
+                    });
+                  }
+                  closeModal(false);
+                }}
+                onClose={() => closeModal(true, 'pointer', 'close_button')}
+              />
+            ) : (
+              <>
             <div className={styles.mediaPane}>
               <div className={styles.videoStage}>
                 <video
                   ref={videoRef}
                   className={styles.video}
                   data-testid="magi2-launch-modal-video"
-                  src={MAGI2_MODAL_VIDEO_URL}
-                  poster={yearendPosterUrl}
+                  src={activeCmsModal?.media?.videoUrl || MAGI2_MODAL_VIDEO_URL}
+                  poster={activeCmsModal?.media?.posterUrl || yearendPosterUrl}
                   muted
                   loop
                   playsInline
@@ -391,8 +459,9 @@ export function Magi2LaunchModal({
                 variant="plain"
                 type="button"
                 className={styles.close}
-                aria-label={copy.closeLabel}
+                aria-label={activeCmsModal?.closeLabel || copy.closeLabel}
                 data-testid="magi2-launch-modal-close"
+                data-tracert-spm={`${spmC}.close`}
                 onClick={event => closeModal(true, event.detail === 0 ? 'keyboard' : 'pointer', 'close_button')}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
@@ -401,21 +470,32 @@ export function Magi2LaunchModal({
               </Button>
 
               <div className={styles.heroCopy}>
-                <div className={styles.eyebrow} data-testid="magi2-launch-modal-eyebrow">
-                  {copy.eyebrow}
-                </div>
-                <Dialog.Title className={styles.headline} data-testid="magi2-launch-modal-headline">
-                  {copy.headline}
-                </Dialog.Title>
-                <p className={styles.desc} data-testid="magi2-launch-modal-desc">
-                  {copy.description.map((segment, index) =>
-                    segment.strong ? (
-                      <strong key={`${index}-${segment.text}`}>{segment.text}</strong>
-                    ) : (
-                      <Fragment key={`${index}-${segment.text}`}>{segment.text}</Fragment>
-                    ),
-                  )}
-                </p>
+                {activeCmsModal?.bodyHtml ? (
+                  <PlacementShadowHtml
+                    html={activeCmsModal.bodyHtml}
+                    tracking={activeCmsModal.tracking}
+                    fallbackAttributedUrl={ctaHref}
+                    onClose={() => closeModal(true, 'pointer', 'close_button')}
+                  />
+                ) : (
+                  <>
+                    <div className={styles.eyebrow} data-testid="magi2-launch-modal-eyebrow">
+                      {copy.eyebrow}
+                    </div>
+                    <Dialog.Title className={styles.headline} data-testid="magi2-launch-modal-headline">
+                      {copy.headline}
+                    </Dialog.Title>
+                    <p className={styles.desc} data-testid="magi2-launch-modal-desc">
+                      {copy.description.map((segment, index) =>
+                        segment.strong ? (
+                          <strong key={`${index}-${segment.text}`}>{segment.text}</strong>
+                        ) : (
+                          <Fragment key={`${index}-${segment.text}`}>{segment.text}</Fragment>
+                        ),
+                      )}
+                    </p>
+                  </>
+                )}
               </div>
 
               <div className={styles.actionGroup}>
@@ -424,13 +504,14 @@ export function Magi2LaunchModal({
                     className={styles.cta}
                     href={ctaHref}
                     data-testid="magi2-launch-modal-cta"
-                    {...pricingLinkTargetProps()}
+                    data-tracert-spm={spmFull}
+                    {...(cmsCta?.openInNewTab ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
                     onClick={handleCtaClick}
                     onAuxClick={event => {
                       if (event.button === 1) handleCtaClick(event);
                     }}
                   >
-                    <span className={styles.ctaText}>{copy.cta}</span>
+                    <span className={styles.ctaText}>{cmsCta?.label || copy.cta}</span>
                     <svg
                       className={styles.ctaArrow}
                       viewBox="0 0 24 24"
@@ -446,13 +527,14 @@ export function Magi2LaunchModal({
                   </a>
                 </div>
 
+                {activeCmsModal?.countdown?.enabled !== false && (
                 <time
                   className={styles.countdown}
                   data-testid="magi2-launch-modal-clock"
                   role="timer"
                   aria-live="off"
                 >
-                  <span className={styles.countdownLabel}>{copy.countdownPrefix}</span>
+                  <span className={styles.countdownLabel}>{activeCmsModal?.countdown?.label || copy.countdownPrefix}</span>
                   <span className={styles.countdownTime}>
                     <span className={styles.digitSeg} ref={hrsRef}>{String(initH).padStart(2, '0')}</span>
                     <span className={styles.colon} aria-hidden="true">:</span>
@@ -465,8 +547,11 @@ export function Magi2LaunchModal({
                     </span>
                   </span>
                 </time>
+                )}
               </div>
             </div>
+              </>
+            )}
           </Dialog.Popup>
         </Dialog.Viewport>
       </Dialog.Portal>

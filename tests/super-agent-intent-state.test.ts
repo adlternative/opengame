@@ -1,3 +1,4 @@
+import { TurnTiming } from '../gateway/super-agent-timing.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -383,6 +384,7 @@ test('SuperAgentConversations normalizes create/update intents and guards proces
       finish: () => {},
       timer: setTimeout(() => {}, 60_000),
       writes: Promise.resolve(),
+      timing: new TurnTiming(),
       turnStartedAt: Date.now(),
       turnIndex: 1,
       isResume: false,
@@ -621,6 +623,7 @@ test('Cloud Pilot remote event stream resets thinking phase, upgrades draft tool
     finish: () => {},
     timer: setTimeout(() => {}, 60_000),
     writes: Promise.resolve(),
+    timing: new TurnTiming(),
     turnStartedAt: Date.now() - 2000,
     turnIndex: 1,
     isResume: false,

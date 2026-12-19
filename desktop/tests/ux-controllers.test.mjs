@@ -254,6 +254,30 @@ test('Menu integrates Restart-to-Update, Back/Forward navigation, and Confirm-Be
   assert.equal(installed, 2);
 });
 
+test('Hosted desktop Help menu exposes both Feishu and Discord community actions in zh-CN and en-US', () => {
+  for (const [locale, expectedFeishu, expectedDiscord] of [
+    ['zh-CN', '加入社群（飞书）', '加入社群（Discord）'],
+    ['en-US', 'Join Community (Feishu)', 'Join Community (Discord)'],
+  ]) {
+    const actions = [];
+    const template = buildDesktopMenuTemplate({
+      platform: 'darwin',
+      appVersion: '0.2.1',
+      locale,
+      onAction: action => actions.push(action),
+      onOpenUrl: () => {},
+    });
+    const flat = template.flatMap(group => (Array.isArray(group.submenu) ? group.submenu : []));
+    const feishuIndex = flat.findIndex(item => item.label === expectedFeishu);
+    const discordIndex = flat.findIndex(item => item.label === expectedDiscord);
+    assert.ok(feishuIndex >= 0, `Expected ${expectedFeishu} in Help submenu (${locale})`);
+    assert.ok(discordIndex > feishuIndex, `Expected ${expectedDiscord} after ${expectedFeishu} (${locale})`);
+    flat[feishuIndex].click?.({}, undefined, {});
+    flat[discordIndex].click?.({}, undefined, {});
+    assert.deepEqual(actions, ['join-community-feishu', 'join-community-discord']);
+  }
+});
+
 test('Window capability supports additive system theme, task progress, wake lock, and notification methods', async () => {
   const calls = [];
   const registry = new CapabilityRegistry();

@@ -92,6 +92,8 @@ export interface UploadStore {
   claimChat(uploadId: string, chatId: string): Promise<UploadChatClaim>;
   /** Removes the bind a claim made to `chatId`, when the upload still names it, so a failed turn frees the file. */
   releaseChat(uploadId: string, chatId: string): Promise<void>;
+  /** Lists uploads bound to `chatId` (case-insensitively), newest first, so `+` / `@` can find them across devices. */
+  listByChat?(chatId: string): Promise<StoredUpload[]>;
 }
 
 /** Where one person's conversations, preferences and uploads are kept. */

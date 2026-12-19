@@ -1,4 +1,3 @@
-import { etag } from 'hono/etag';
 import { projectArtifact } from '../../shared/session.ts';
 import { Hono, type Context } from 'hono';
 import { formatRedirectHostLabel } from '../auth/oauth21.ts';
@@ -115,9 +114,12 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
   app.onError((err, c) => handleError(c, err));
 
   // GET /motion-api/projects — List workspace projects & sessions.
-  app.get('/motion-api/projects', etag(), async (c) => {
+  // Avoid HTTP disk caching and conditional 304 revalidation for private workspace JSON:
+  // behind CDN compression/ETag weakening, a desynced browser cache entry (e.g. Firefox)
+  // can trap reloads in repeated 304/empty-body responses.
+  app.get('/motion-api/projects', async (c) => {
     const auth = await requireAuth(c, deps, READ_REQ);
-    c.header('Cache-Control', 'private, no-cache');
+    c.header('Cache-Control', 'private, no-store');
     c.header('Vary', 'Cookie, Authorization');
     return c.json(await deps.workspace.getCatalog(auth));
   });

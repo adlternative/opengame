@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { billingReturnPage, billingReturnUrl } from '../../../shared/billing-return-page';
+import { campaignPricingHref } from './campaignAttribution';
 import { attributedEntryId } from '../../../shared/product-identity';
 import { activeAccountOffer, buildCloudSubscriptionUrl, buildModelSubscriptionUrl, setHostedSubscriptionAccount, type AccountOffer } from './accountOffer';
 import { optOutOfOdSilentSignIn, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
@@ -59,6 +61,8 @@ it('requests fresh sign-in for an authenticated upgrade landing after Studio sig
     optOutOfOdSilentSignIn();
     const login = new URL(buildCloudSubscriptionUrl(attribution, guest, { requireAuth: true }));
     expect(login.pathname).toBe('/auth/login');
+    expect(login.searchParams.get('hook_id')).toBe('pricing_cta');
+    expect(login.searchParams.get('entry_id')).toBe(attribution.entryId);
     expect(login.searchParams.get('prompt')).toBe('login');
     const handoff = new URL(login.searchParams.get('returnTo')!, window.location.origin);
     expect(handoff.origin).toBe(window.location.origin);
@@ -99,4 +103,79 @@ it('uses the bound handoff for hosted model-catalog upgrades and preserves local
   } finally {
     setHostedSubscriptionAccount(null);
   }
+});
+
+it('binds hosted credit recharge handoff to the signed-in account and active workspace (OPEND-6830)', () => {
+  const account = {
+    state: 'signed-in' as const,
+    authMode: 'oidc' as const,
+    appUserId: 'usr_recharge',
+    activeWorkspace: { externalWorkspaceId: 'ws_qa_6304' },
+  };
+  const recharge = new URL(
+    buildCloudSubscriptionUrl(
+      { hookId: 'balance_gate_topup', entryId: '11111111-2222-4333-8444-555555555555' },
+      account,
+      { requireAuth: true, billing: 'recharge' },
+    ),
+  );
+  expect(recharge.pathname).toBe('/auth/upgrade-handoff');
+  expect(recharge.searchParams.get('targetPath')).toBe('/dashboard');
+  expect(recharge.searchParams.get('billing')).toBe('recharge');
+  expect(recharge.searchParams.get('requireAuth')).toBe('1');
+  expect(recharge.searchParams.get('expectedAppUserId')).toBe('usr_recharge');
+  expect(recharge.searchParams.get('expectedExternalWorkspaceId')).toBe('ws_qa_6304');
+});
+
+it('carries the selected workspace and project on subscription and campaign links', () => {
+  const previous = window.location.pathname + window.location.search + window.location.hash;
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  try {
+    window.history.replaceState({}, '', '/studios/game?game=original-project');
+    const account = { state: 'signed-in' as const, authMode: 'oidc' as const, activeWorkspace: { externalWorkspaceId: 'ws_selected' } };
+    setHostedSubscriptionAccount(account);
+    const links = [
+      buildCloudSubscriptionUrl({ hookId: 'header_pricing', entryId: crypto.randomUUID() }, account),
+      buildModelSubscriptionUrl(undefined, true),
+      ...['en', 'zh-CN'].map(locale => campaignPricingHref(locale, 'opengame_header_pricing', 'entry', true, {
+        requireAuth: true, expectedExternalWorkspaceId: 'ws_selected',
+      })),
+    ];
+    for (const link of links) {
+      const params = new URL(link).searchParams;
+      expect(params.get('studioReturnPage')).toBe('/studios/game?game=original-project');
+      expect(params.get('expectedExternalWorkspaceId')).toBe('ws_selected');
+    }
+    // The server owns sanitizing and the fallback page; the browser forwards its location without the fragment.
+    window.history.replaceState({}, '', '/login?next=x#top');
+    expect(new URL(buildModelSubscriptionUrl(undefined, true)).searchParams.get('studioReturnPage')).toBe('/login?next=x');
+  } finally {
+    setHostedSubscriptionAccount(null);
+    window.history.replaceState({}, '', previous);
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps only unambiguous Studio navigation that AMR accepts', () => {
+  expect(billingReturnPage('/game?game=abc&utm_source=qa&token=hidden#panel')).toBe('/game?game=abc');
+  expect(billingReturnPage('/game?game=a&game=b&task=build')).toBe('/game?task=build');
+  expect(billingReturnPage('/game?view=callback&next=https://example.com')).toBe('/game');
+  expect(billingReturnPage('/agent/abc?chat=c1')).toBe('/agent/abc?chat=c1');
+  // Model IDs such as `gemini-4.0` contain dots; AMR accepts them because they are not scheme-like.
+  expect(billingReturnPage('/create/text-to-image?model=gemini-4.0')).toBe('/create/text-to-image?model=gemini-4.0');
+  expect(billingReturnPage('/game?model=..&view=.&tab=login.x&chat=a:b&task=a/b')).toBe('/game');
+  // Studio encodes model IDs in the path (workspacePageHref); decode them into the routed form.
+  expect(billingReturnPage('/models/fal%3Afal-ai%2Fsuno%2Fv4')).toBe('/models/fal:fal-ai/suno/v4');
+  expect(billingReturnPage('/models/opendesign%3Aseedream-5.5')).toBe('/models/opendesign:seedream-5.5');
+  expect(billingReturnPage('/models/gemini-4.0')).toBe('/models/gemini-4.0');
+  expect(billingReturnPage('/zh-CN/models/nano-banana-3')).toBe('/models/hub/nano-banana-3');
+  for (const page of ['//evil.example/x', 'https://evil.example/', '/game/../login', '/game%2f..%2flogin',
+    '/game/a%5cb', '/game/%E0%A4%A', '/game/./x', '/models/a%2Fb.json', '/settings/login', '/settings/oidc', '/subscription', '/plugins', '/404']) {
+    expect(billingReturnPage(page), page).toBeUndefined();
+  }
+  const origin = 'https://studio.example';
+  expect(billingReturnUrl('http://studio.example', '/game')).toBeUndefined();
+  const max = 512 - (origin + '/game/?billingReturn=1').length;
+  expect(billingReturnUrl(origin, '/game/' + 'a'.repeat(max))).toHaveLength(512);
+  expect(billingReturnUrl(origin, '/game/' + 'a'.repeat(max + 1))).toBe(origin + '/settings/subscription?billingReturn=1');
 });

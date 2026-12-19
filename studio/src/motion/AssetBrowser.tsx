@@ -755,13 +755,11 @@ export function AssetPicker({
         onClick={() => uploadInputRef.current?.click()}
       >
         <span className="om-asset-preview om-picker-upload-preview">
-          <span className="om-picker-upload-badge" aria-hidden="true">
-            <RemixIcon
-              name={uploading ? 'loader-4-line' : 'add-line'}
-              size={22}
-              className={uploading ? 'animate-spin motion-reduce:animate-none' : undefined}
-            />
-          </span>
+          <RemixIcon
+            name={uploading ? 'loader-4-line' : 'add-line'}
+            size={18}
+            className={uploading ? 'animate-spin motion-reduce:animate-none' : undefined}
+          />
           <strong className="om-picker-upload-label">{t(uploading ? 'Uploading…' : 'Upload local media')}</strong>
         </span>
       </Button>
@@ -780,9 +778,9 @@ export function AssetPicker({
     attachedIds={attachedIds}
     onLoadedAssets={multiple || Boolean(attachedVersionKeys?.size) ? setLoadedAssets : undefined}
   />;
-  const sourceTabs = hasSourceTabs && <TabsList aria-label={t('Source')}>
-    <Tab value="upload">{t('Local upload')}</Tab>
-    <Tab value="generated">{t('AI generated')}</Tab>
+  const sourceTabs = hasSourceTabs && <TabsList className="om-picker-source-tabs" aria-label={t('Source')}>
+    <Tab className="om-nav-item" value="upload">{t('Local upload')}</Tab>
+    <Tab className="om-nav-item" value="generated">{t('AI generated')}</Tab>
   </TabsList>;
   const contents = <div className="om-asset-picker">
     {onUploadFiles && (

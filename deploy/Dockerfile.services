@@ -87,6 +87,7 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true 
 # Application source, migrations, skills, design-system, and runtime helpers.
 COPY src/ ./src/
 COPY shared/ ./shared/
+COPY studio/src/motion/game/community-feed-locales/ ./studio/src/motion/game/community-feed-locales/
 COPY studio/src/motion/game/game-market-trends.json ./studio/src/motion/game/game-market-trends.json
 # Skills page cards: library Skill titles and the technique of cards without a SKILL.md (OPEND-6350).
 COPY studio/src/motion/skillCatalog.ts ./studio/src/motion/skillCatalog.ts
@@ -165,6 +166,7 @@ COPY templates/game-downloads.json ./templates/game-downloads.json
 COPY docs/readme/opendesign-symbol.svg docs/readme/opendesign-symbol-dark.svg ./docs/readme/
 
 # Built frontend (strictly stripped of `.map` files), MCP Apps card bundle, and compiled tracking/observability artifacts.
+COPY --from=deps-build /app/packages/game/locale-assets/ ./packages/game/locale-assets/
 COPY --from=deps-build /app/studio-prod-build ./studio/build
 COPY --from=deps-build /app/web/inline-video.html ./web/inline-video.html
 COPY --from=deps-build /app/mcp-ui/template-recommendations/build ./mcp-ui/template-recommendations/build
@@ -200,6 +202,8 @@ RUN node --experimental-strip-types --input-type=module -e " \
   await import('./src/entrypoints/api.ts'); \
   await import('./gateway/cloud-bridge.ts'); \
   await import('./server.ts'); \
+  const { GameRuntime } = await import('./gateway/game-vm-runtime.ts'); \
+  new GameRuntime('export const meta={minPlayers:1,maxPlayers:1,tickRate:20};export function setup(){return{};}export function validateAction(){return true;}export function applyAction(s){return s;}export function isGameOver(){return{over:false};}export function viewFor(s){return s;}', 'docker-smoke').dispose(); \
   await import('./scripts/init-s3.ts'); \
   await import('./src/db/migrate.ts'); \
   const { readMigrationFiles } = await import('drizzle-orm/migrator'); \

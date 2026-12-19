@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { apiUrl } from "../../../../shared/api-paths";
+import { setCachedCloudDisklessMode } from "../../utils/cloudRuntime";
 import { mountRenderQueue } from "./renderQueueTestHarness";
 
 vi.mock("./useFfmpegStatus", () => ({
@@ -58,8 +60,16 @@ afterEach(() => {
   queue?.unmount();
   queue = null;
   document.body.innerHTML = "";
+  setCachedCloudDisklessMode(null);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+const latest = () => ProgressStream.instances.at(-1)!;
+async function disconnect() {
+  await act(async () => { latest().onerror?.(); });
+}
 
 async function start() {
   queue = mountRenderQueue(useRenderQueue);
@@ -73,10 +83,10 @@ describe("export attempt recovery", () => {
     expect(mounted.api().jobs[0]).toMatchObject({ id: "native-1", nativeJobId: "native-1", filename: "Same title.mp4" });
   });
 
-  it("keeps a disconnected task unknown, then finds its completed result without exporting again", async () => {
+  it("keeps a disconnected task active until history finds its completed result without exporting again", async () => {
     const mounted = await start();
     act(() => { ProgressStream.instances.at(-1)!.onerror?.(); });
-    expect(mounted.api().jobs[0].status).toBe("unknown");
+    expect(mounted.api().jobs[0].status).toBe("rendering");
     expect(requestStudioFeedback).not.toHaveBeenCalledWith(expect.objectContaining({ reason: "render_failed" }));
     history[0] = { ...history[0], status: "complete", progress: 100 };
     await act(async () => { await mounted.api().reloadRenders(); });
@@ -132,9 +142,10 @@ describe("export attempt recovery", () => {
     expect(ProgressStream.instances.some(stream => stream.url.includes("new"))).toBe(true);
   });
 
-  it("releases the editor lock immediately after a disconnected stream while rechecking before a new export", async () => {
+  it("releases the editor lock after an access failure while rechecking before a new export", async () => {
     const mounted = await start();
-    act(() => { ProgressStream.instances.at(-1)!.onerror?.(); });
+    fetchMock.mockResolvedValueOnce(json({}, 403));
+    await disconnect();
     expect(mounted.api().jobs[0].status).toBe("unknown");
     expect(mounted.api().isRendering).toBe(false);
     // Starting another export rechecks server history first and refuses a duplicate while the worker is still active.
@@ -155,7 +166,8 @@ describe("export attempt recovery", () => {
 
   it("marks a 404/missing native task as requestNotFound on recheck and allows removing it or exporting again", async () => {
     const mounted = await start();
-    act(() => { ProgressStream.instances.at(-1)!.onerror?.(); });
+    fetchMock.mockResolvedValueOnce(json({}, 401));
+    await disconnect();
     expect(mounted.api().isRendering).toBe(false);
     expect(mounted.api().jobs[0]).toMatchObject({ id: "native-1", nativeJobId: "native-1", status: "unknown" });
     history = [];
@@ -170,8 +182,8 @@ describe("export attempt recovery", () => {
 
   it("cancels a disconnected task via /cancel and converges cleanly when /cancel returns cancelled", async () => {
     const mounted = await start();
-    act(() => { ProgressStream.instances.at(-1)!.onerror?.(); });
-    expect(mounted.api().isRendering).toBe(false);
+    await disconnect();
+    expect(mounted.api().isRendering).toBe(true);
     cancelResponse = Promise.resolve(json({ status: "cancelled", workerActive: false }));
     await act(async () => { await mounted.api().cancelRender("native-1"); });
     expect(mounted.api().jobs[0]).toMatchObject({ id: "native-1", status: "cancelled", workerActive: false });
@@ -180,8 +192,8 @@ describe("export attempt recovery", () => {
 
   it("marks a disconnected task as requestNotFound without locking the editor when /cancel returns 404", async () => {
     const mounted = await start();
-    act(() => { ProgressStream.instances.at(-1)!.onerror?.(); });
-    expect(mounted.api().isRendering).toBe(false);
+    await disconnect();
+    expect(mounted.api().isRendering).toBe(true);
     cancelResponse = Promise.resolve(new Response(null, { status: 404 }));
     await act(async () => { await mounted.api().cancelRender("native-1"); });
     expect(mounted.api().jobs[0]).toMatchObject({
@@ -278,5 +290,180 @@ describe("export attempt recovery", () => {
     await act(async () => { await Promise.all([queue!.api().startRender({}), queue!.api().startRender({})]); });
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
     expect(queue.api().jobs).toHaveLength(1);
+  });
+});
+
+describe("render progress reconnection", () => {
+  beforeEach(() => {
+    setCachedCloudDisklessMode(true);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+  });
+
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  const snapshot = { status: "rendering", progress: 37, stage: "encoding" };
+
+  it.each(["no event", "unchanged replay", "local snapshots every 500 ms"])("backs off for five retries with %s, then lets Recheck resume the original job", async mode => {
+    const local = mode === "local snapshots every 500 ms";
+    if (local) setCachedCloudDisklessMode(false);
+    const mounted = await start();
+    const original = latest();
+    act(() => original.progress(snapshot));
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 15_000]) {
+      const previous = latest();
+      if (!local) fetchMock.mockResolvedValueOnce(json({ job: { id: "native-1", state: "running" } }));
+      await disconnect();
+      expect(previous.closed).toBe(true);
+      expect(mounted.api().jobs[0]).toMatchObject({ status: "rendering", progress: 37 });
+      await advance(delay + 124);
+      expect(latest()).toBe(previous);
+      await advance(1);
+      expect(latest()).not.toBe(previous);
+      expect(latest().url).toBe(original.url);
+      if (mode !== "no event") act(() => latest().progress(snapshot));
+      if (local) {
+        for (let i = 0; i < 3; i++) {
+          await advance(500);
+          act(() => latest().progress(snapshot));
+        }
+      }
+    }
+    await advance(100);
+    await disconnect();
+    expect(mounted.api().jobs[0]).toMatchObject({ id: "native-1", status: "unknown", progressPaused: true, progress: 37, lastCheckedAt: Date.now() });
+    await act(async () => { await mounted.api().reloadRenders({ silent: true }); });
+    await advance(60_000);
+    expect(ProgressStream.instances).toHaveLength(6);
+    await act(async () => { await mounted.api().recheckRender("native-1"); });
+    expect(mounted.api().jobs[0].status).toBe("rendering");
+    expect(ProgressStream.instances).toHaveLength(7);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  });
+
+  it.each([{ progress: 38 }, { stage: "saving" }])("resets backoff and updates the replay baseline on %o", async change => {
+    await start();
+    act(() => latest().progress(snapshot));
+    await disconnect();
+    await advance(1_125);
+    act(() => latest().progress(snapshot));
+    await advance(500);
+    const changed = { ...snapshot, ...change };
+    act(() => latest().progress(changed));
+    await disconnect();
+    await advance(1_125);
+    expect(ProgressStream.instances).toHaveLength(3);
+    act(() => latest().progress(changed));
+    await disconnect();
+    await advance(2_124);
+    expect(ProgressStream.instances).toHaveLength(3);
+    await advance(1);
+    expect(ProgressStream.instances).toHaveLength(4);
+  });
+
+  it.each([19_999, 20_000, 20_001])("measures stability from the first replay after %i ms", async elapsed => {
+    await start();
+    act(() => latest().progress(snapshot));
+    await disconnect();
+    await advance(1_125);
+    act(() => latest().progress(snapshot));
+    await advance(19_500);
+    act(() => latest().progress(snapshot));
+    await advance(elapsed - 19_500);
+    await disconnect();
+    await advance(1_125);
+    expect(ProgressStream.instances).toHaveLength(elapsed < 20_000 ? 2 : 3);
+  });
+
+  it("resets the delay on progress and ignores late callbacks from the previous source", async () => {
+    await start();
+    const stale = latest();
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    await disconnect();
+    await advance(1_125);
+    act(() => {
+      stale.progress({ status: "complete" });
+      stale.onerror?.();
+      latest().progress({ progress: 40 });
+    });
+    expect(queue!.api().jobs[0]).toMatchObject({ status: "rendering", progress: 40 });
+    fetchMock.mockResolvedValueOnce(json({}, 503));
+    await disconnect();
+    await advance(1_125);
+    expect(ProgressStream.instances).toHaveLength(3);
+  });
+
+  it.each(["complete", "failed", "cancelled"])("finishes on a first replayed %s snapshot and never reconnects", async status => {
+    const mounted = await start();
+    await disconnect();
+    await advance(1_125);
+    expect(ProgressStream.instances).toHaveLength(2);
+    act(() => latest().progress({ status, progress: 100, durationMs: 500 }));
+    expect(latest().closed).toBe(true);
+    expect(mounted.api().jobs[0]).toMatchObject({ status, progress: 100 });
+    await disconnect();
+    await advance(60_000);
+    expect(ProgressStream.instances).toHaveLength(2);
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes("/exports/"))).toHaveLength(1);
+  });
+
+  it.each([401, 403, 404])("stops after HTTP %i and keeps the attempt for manual checking", async code => {
+    const mounted = await start();
+    fetchMock.mockResolvedValueOnce(json({}, code));
+    await disconnect();
+    expect(fetchMock).toHaveBeenCalledWith(apiUrl("exports/native-1"), expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(mounted.api().jobs[0]).toMatchObject({ id: "native-1", status: "unknown", lastCheckedAt: Date.now(), requestNotFound: code === 404 });
+    expect(mounted.api().isRendering).toBe(false);
+    await advance(60_000);
+    expect(ProgressStream.instances).toHaveLength(1);
+  });
+
+  it("uses a completed cloud status response immediately, including the file and archive", async () => {
+    const mounted = await start();
+    const archive = { state: "completed", assetId: "asset", updatedAt: 100 };
+    fetchMock.mockResolvedValueOnce(json({ job: {
+      id: "native-1", state: "completed", progress: 100, outputName: "finished.mp4", durationMs: 321, s3Key: "result", archive,
+    } }));
+    await disconnect();
+    expect(mounted.api().jobs[0]).toMatchObject({
+      status: "complete", filename: "finished.mp4", progress: 100, fileAvailable: true, durationMs: 321, archive,
+    });
+    await advance(60_000);
+    expect(ProgressStream.instances).toHaveLength(1);
+  });
+
+  it("uses local history to recover a terminal result by task ID", async () => {
+    setCachedCloudDisklessMode(false);
+    const mounted = await start();
+    history[0].status = "failed";
+    await disconnect();
+    expect(mounted.api().jobs[0].status).toBe("failed");
+    await advance(60_000);
+    expect(ProgressStream.instances).toHaveLength(1);
+  });
+
+  it.each(["unmount", "switch project", "cancel"])("cleans up the retry and pending lookup on %s", async action => {
+    const mounted = await start();
+    let finish!: (response: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+    await disconnect();
+    const signal = fetchMock.mock.calls.at(-1)![1].signal;
+    if (action === "unmount") {
+      mounted.unmount();
+      queue = null;
+    } else if (action === "switch project") {
+      history = [];
+      await act(async () => { mounted.switchProject("next"); });
+    } else {
+      cancelResponse = Promise.resolve(json({ status: "cancelled" }));
+      await act(async () => { await mounted.api().cancelRender("native-1"); });
+    }
+    expect(signal.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    finish(json({ job: { id: "native-1", state: "completed" } }));
+    await advance(60_000);
+    expect(ProgressStream.instances).toHaveLength(1);
+    if (action === "switch project") expect(mounted.api().jobs).toEqual([]);
+    if (action === "cancel") expect(mounted.api().jobs[0].status).toBe("cancelled");
   });
 });

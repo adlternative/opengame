@@ -1,8 +1,8 @@
 /* Shared catalogue cards: Studio library and MCP discovery use the same media surface. */
 .om-gallery-card { min-width: 0; break-inside: avoid; margin-bottom: var(--motion-space-12); contain: layout style; }
-.om-gallery-card-media { position: relative; }
-.om-gallery-cover { display: block; width: 100%; position: relative; padding: 0; text-align: left; cursor: pointer; }
-.om-gallery-poster, .om-gallery-cover > video { display: block; width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; }
+.om-gallery-card-media { position: relative; border-radius: var(--motion-radius-lg); }
+.om-gallery-cover { display: block; width: 100%; position: relative; padding: 0; border-radius: var(--motion-radius-lg); overflow: hidden; text-align: left; cursor: pointer; }
+.om-gallery-poster, .om-gallery-cover > video { display: block; width: 100%; height: 100%; position: absolute; inset: 0; border-radius: inherit; object-fit: cover; }
 .om-gallery-poster { overflow: hidden; contain: layout style paint; }
 .om-cover-placeholder {
   --cover-placeholder-surface: color-mix(in srgb, var(--motion-inset) 45%, var(--motion-border));
@@ -48,7 +48,7 @@
   pointer-events: none;
 }
 .om-cover-action > svg { flex: none; }
-.om-gallery-poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.om-gallery-poster img { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 /* Transparent website artwork needs the same neutral backing as brand avatars. */
 .om-gallery-poster-cover { position: absolute; inset: 0; background: var(--motion-asset-logo-bg); }
 .om-gallery-card[data-website-cover="true"] .om-gallery-cover > video { object-fit: contain; background: var(--motion-video-ink); }

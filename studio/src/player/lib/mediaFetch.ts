@@ -147,7 +147,6 @@ async function typedFetch(
 ): Promise<Response> {
   let response: Response;
   try {
-    // oxlint-disable-next-line no-restricted-globals -- a media read, on the media's sockets like mediabunny's own
     response = await fetch(input, { ...sent, signal: request.signal });
   } catch (error) {
     request.done();

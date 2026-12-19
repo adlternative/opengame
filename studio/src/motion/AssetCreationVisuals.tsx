@@ -27,6 +27,7 @@ export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCanc
   const { t } = useI18n();
   const working = job.state === 'queued' || job.state === 'running', done = job.state === 'completed';
   const saving = job.phase === 'downloading' || job.phase === 'saving';
+  const queuedConcurrency = job.state === 'queued' && job.queueReason === 'concurrency_limit';
   const queuedBusy = job.state === 'queued' && job.phase === 'queued_busy';
   const [retrying, setRetrying] = useState(false);
   const retrySave = async () => { if (!onRetrySave || retrying) return; setRetrying(true); try { await onRetrySave(job); } finally { setRetrying(false); } };
@@ -34,7 +35,7 @@ export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCanc
   const accountImage = job.model.provider === 'account' && job.modality === 'image';
   const resuming = useRef(false);
   const resume = async () => { if (!onResume || resuming.current) return; resuming.current = true; setRetrying(true); try { await onResume(job); } finally { resuming.current = false; setRetrying(false); } };
-  const title = t(done ? 'Ready for your next creation' : job.savePending && job.state === 'failed' ? 'Saving needs attention' : job.state === 'failed' ? 'Generation needs attention' : job.state === 'cancelled' ? 'Generation stopped' : queuedBusy ? 'Service busy · retrying automatically…' : job.state === 'queued' ? 'Your idea is in the queue' : saving ? 'Bringing your asset home' : 'Your idea is taking shape');
+  const title = t(done ? 'Ready for your next creation' : job.savePending && job.state === 'failed' ? 'Saving needs attention' : job.state === 'failed' ? 'Generation needs attention' : job.state === 'cancelled' ? 'Generation stopped' : queuedConcurrency ? 'Queued · waiting for slot…' : queuedBusy ? 'Service busy · retrying automatically…' : job.state === 'queued' ? 'Your idea is in the queue' : saving ? 'Bringing your asset home' : 'Your idea is taking shape');
   const result = job.libraryAssets?.[0];
   const [failedPreview, setFailedPreview] = useState<string>();
   const preview = result && assetMediaUrl(result.assetId, result.versionId);
@@ -43,7 +44,7 @@ export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCanc
   const legacyBalanceFailure = job.state === 'failed' && !errorCode
     && (job.model.provider === 'account' || job.model.provider === 'opendesign' || isCloudWebMode())
     && isInsufficientBalanceError(job.error);
-  const statusText = t(saving && working ? 'Saving to assets' : working && job.phase === 'reconnecting' ? 'Reconnecting…' : queuedBusy ? 'Service busy · retrying automatically…' : job.state);
+  const statusText = t(saving && working ? 'Saving to assets' : working && job.phase === 'reconnecting' ? 'Reconnecting…' : queuedConcurrency ? 'Queued · waiting for slot…' : queuedBusy ? 'Service busy · retrying automatically…' : job.state);
   return <section className="om-creation-job" data-tone={job.modality} data-state={job.state} aria-label={t('Generation activity')} aria-busy={working}>
     <div className="om-creation-job-row">
       <div className="om-creation-job-thumbnail" aria-hidden="true">

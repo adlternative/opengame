@@ -77,12 +77,6 @@ export function GameEarningsNews({ game, focusOnMount = false, onRemix }: GameEa
 
   return (
     <section ref={rootRef} className="om-gf-news" aria-label={t('Earnings news')} data-game-news>
-      <div className="om-gf-news-hero">
-        <RemixIcon name="fire-line" size={15} className="om-gf-news-hero-icon" />
-        <p className="om-gf-news-hero-text">{t('The next $100K game could be yours')}</p>
-        <span className="om-gf-news-tag" data-tone="draft">{t('Copy pending approval')}</span>
-      </div>
-
       <div className="om-gf-news-head">
         <span className="om-gf-info-controls-label">{t('Earnings news')}</span>
         {items.length > 0 && <span className="om-gf-news-count">{items.length}</span>}

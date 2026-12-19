@@ -203,7 +203,6 @@ export function useStudioAgentTools(deps: StudioAgentToolsDeps): void {
   const depsRef = useRef(deps);
   depsRef.current = deps;
 
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     if (readStudioUiPreferences().agentToolsEnabled === false) {
       log("skipped", { why: "disabled by preference" });

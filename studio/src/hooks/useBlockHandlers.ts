@@ -75,7 +75,6 @@ export function useBlockHandlers({
       reloadPreview: blockCtxDeps.reloadPreview,
       showToast: blockCtxDeps.showToast,
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       blockCtxDeps.activeCompPath,
       blockCtxDeps.timelineElements,

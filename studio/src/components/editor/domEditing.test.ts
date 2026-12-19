@@ -1350,9 +1350,7 @@ describe("patch builders and prompt builder", () => {
 
 describe("hfId — find, key, capabilities (R7 fixes)", () => {
   it("getDomEditTargetKey keeps two hfId-only elements distinct", () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const a = getDomEditTargetKey({ sourceFile: "index.html", hfId: "hf-aaa" } as any);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const b = getDomEditTargetKey({ sourceFile: "index.html", hfId: "hf-bbb" } as any);
     expect(a).not.toBe(b);
   });
@@ -1364,14 +1362,12 @@ describe("hfId — find, key, capabilities (R7 fixes)", () => {
       </div>
     `);
     const el = doc.querySelector('[data-hf-id="hf-xyz789"]') as HTMLElement;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const found = findElementForSelection(doc, { hfId: "hf-xyz789" } as any);
     expect(found).toBe(el);
   });
 
   it("resolveDomEditCapabilities enables editing for hfId-only element (no CSS selector)", () => {
     const result = resolveDomEditCapabilities({
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       hfId: "hf-abc" as any,
       selector: undefined,
       inlineStyles: { left: "10px", top: "20px", width: "100px", height: "50px" },

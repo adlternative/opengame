@@ -212,7 +212,6 @@ export function useTimelineSelectionPreviewSync({
     };
     // DOM selection changes are read through refs. Depending on them directly
     // would let the preview-to-timeline echo cancel an in-flight timeline click.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeCompPath,
     applyDomSelection,

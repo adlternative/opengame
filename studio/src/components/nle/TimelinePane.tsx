@@ -132,6 +132,7 @@ export function TimelinePane({
               initialDuration={initialTimelineDuration}
               preferInitialSnapshot={Boolean(hasCachedTimelineSnapshot)}
               readOnly={timelineDisabled}
+              autoFitRows={2}
               onContentHeightChange={sizing.onContentHeightChange}
               sessionEpoch={timelineSessionEpoch}
               onSeek={seek}

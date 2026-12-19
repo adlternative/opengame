@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { gameFetch } from '../gameHostBoundary/api';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 import type { MechanicAvailability, MechanicMetadata, MechanicParams, MechanicReport } from '../../../shared/game-mechanic-contract';
@@ -6,7 +7,7 @@ import type { MechanicAvailability, MechanicMetadata, MechanicParams, MechanicRe
 const VERIFY_DELAY_MS = 200;
 
 async function readMechanic<T>(url: string, init: RequestInit): Promise<MechanicAvailability<T>> {
-  const response = await fetch(url, init);
+  const response = await gameFetch(url, init);
   if (!response.ok) throw new Error('Mechanic request failed');
   return response.json();
 }

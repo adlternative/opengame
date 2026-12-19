@@ -70,6 +70,7 @@ export function AssetGenerationPlaceholder({
   const working = job.state === 'queued' || job.state === 'running';
   const done = job.state === 'completed';
   const saving = job.phase === 'downloading' || job.phase === 'saving';
+  const queuedConcurrency = job.state === 'queued' && job.queueReason === 'concurrency_limit';
   const queuedBusy = job.state === 'queued' && job.phase === 'queued_busy';
   const resumable = resumableJob(job);
   const accountImage = job.model.provider === 'account' && job.modality === 'image';
@@ -94,8 +95,10 @@ export function AssetGenerationPlaceholder({
     ? t('Saving to assets')
     : working && job.phase === 'reconnecting'
       ? t('Reconnecting…')
-      : queuedBusy
-        ? t('Service busy · retrying automatically…')
+      : queuedConcurrency
+        ? t('Queued · waiting for slot…')
+        : queuedBusy
+          ? t('Service busy · retrying automatically…')
         : job.state === 'queued'
           ? t('Queued')
           : working

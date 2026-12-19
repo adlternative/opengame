@@ -1,0 +1,87 @@
+/* Non-blocking concurrency queue acceleration bar (borderless neutral tonal surface, zero tinted wash box) */
+.om-concurrency-queue-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-8);
+  width: 100%;
+  min-width: 0;
+  padding: var(--motion-space-6) var(--motion-space-8) var(--motion-space-6) var(--motion-space-12);
+  box-sizing: border-box;
+  border: 0;
+  border-radius: var(--motion-radius-xl);
+  background: var(--motion-inset);
+}
+
+.om-concurrency-queue-bar__main {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.om-concurrency-queue-bar__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--motion-muted);
+}
+
+.om-concurrency-queue-bar__text {
+  font-size: var(--motion-text-xs);
+  line-height: 1.35;
+  color: var(--motion-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-motion-studio] .om-concurrency-queue-bar__cta,
+.om-concurrency-queue-bar__cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--motion-space-4);
+  height: 26px;
+  min-height: 26px;
+  padding-block: 0;
+  padding-inline: var(--motion-space-10);
+  box-sizing: border-box;
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--motion-radius-md);
+  background: color-mix(in srgb, var(--motion-text) 9%, transparent);
+  color: var(--motion-strong);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+:root[data-motion-studio] .om-concurrency-queue-bar__cta svg,
+.om-concurrency-queue-bar__cta svg {
+  color: var(--motion-accent);
+}
+
+:where([data-theme="paper"]) .om-concurrency-queue-bar__cta svg {
+  color: var(--motion-success);
+}
+
+:root[data-motion-studio] .om-concurrency-queue-bar__cta:hover,
+.om-concurrency-queue-bar__cta:hover {
+  border: 0;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  color: var(--motion-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion-studio] .om-concurrency-queue-bar__cta,
+  .om-concurrency-queue-bar__cta {
+    transition: none;
+  }
+}

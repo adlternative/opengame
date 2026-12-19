@@ -14,12 +14,17 @@ export function WorkspaceSaveStatus() {
   const disconnected = Boolean(workspace.error && workspace.errorSource === 'connection');
   const failed = snapshot.failed || saveState === t('Needs attention');
   const saving = snapshot.pending > 0 || saveState === t('Saving…');
-  const time = snapshot.savedAt ? new Date(snapshot.savedAt).toLocaleTimeString(locale, { hour12: false }) : '';
-  const label = failed ? t('Not saved') : disconnected ? t('Connection lost.') : saving ? t('Saving…') : saveState || (time ? t('Auto saved: {time}', { time }) : t('Auto save on'));
-  const detail = failed ? t('Changes could not be saved. Resolve the error before continuing.')
-    : disconnected ? t('Reconnecting…') : t('Changes save automatically. Pending edits are checked every 15 seconds.');
-  return <Tooltip label={`${label}. ${detail}`} side="bottom">
-    <span className="motion-autosave-status" role="status" aria-label={label} aria-live="polite" aria-atomic="true" data-state={failed || disconnected ? 'error' : saving ? 'saving' : 'saved'}>
+  const state = failed || disconnected ? 'error' : saving ? 'saving' : saveState ? 'busy' : 'saved';
+  const time = state === 'saved' && snapshot.savedAt
+    ? new Date(snapshot.savedAt).toLocaleTimeString(locale, { hour12: false })
+    : '';
+  const label = failed ? t('Not saved') : disconnected ? t('Connection lost.') : saving ? t('Saving…') : saveState || t('Auto save');
+  const tooltip = failed ? t('Changes could not be saved. Resolve the error before continuing.')
+    : disconnected ? t('Reconnecting…')
+    : state === 'saved' ? time || t('Auto save on') : label;
+  return <Tooltip label={tooltip} side="bottom" wrap={failed}>
+    <span className="motion-autosave-status" role="status" aria-label={time ? t('Auto saved: {time}', { time }) : label}
+      aria-live="polite" aria-atomic="true" data-state={state}>
       <RemixIcon name={failed || disconnected ? 'error-warning-line' : saving ? 'loader-4-line' : 'checkbox-circle-line'} size={14} />
       <span>{label}</span>
     </span>

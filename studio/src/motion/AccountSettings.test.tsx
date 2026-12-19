@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { safeLocalStorage } from '../utils/safeStorage';
 import { captureLandingAttribution } from '../../../tracking/browser-attribution';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -13,16 +14,18 @@ import { resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 import { clearActiveTemplateAttribution, readActiveTemplateAttribution, rememberActiveTemplateAttribution, setPendingAttribution } from './entitlementAttribution';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { notifyProvidersChanged } from './useProviderDirectory';
-import { trackMotion } from './tracking';
+import { trackMotion, isBrowserTrackingSuppressed } from './tracking';
 import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from './trackingV2';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config.ts';
-import { peekUpgradeIntent, resetUpgradeIntent } from './upgradeIntent';
+import { consumeBillingReturn } from './billingReturn';
+import { armGuestStudioAutoSubmit, clearAuthPendingDraft, hasPendingGuestStudioAutoSubmit, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { clearUpgradeIntent, peekUpgradeIntent, resetUpgradeIntent, saveUpgradeIntent } from './upgradeIntent';
 import { setPrivateSwrIdentity } from './swrCache';
 
 const hooks = vi.hoisted(() => ({ account: undefined as unknown, request: vi.fn() }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
-vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued'), isBrowserTrackingSuppressed: () => true }));
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued'), isBrowserTrackingSuppressed: vi.fn(() => true) }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | undefined;
 afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.innerHTML = ''; vi.clearAllMocks(); });
@@ -43,7 +46,8 @@ const button = (container: HTMLElement, label: string) => [...container.querySel
 const actions = (container: HTMLElement) => [...container.querySelectorAll('.om-settings-actions :is(button, a)')].map(item => item.textContent);
 const uuid = /^[0-9a-f-]{36}$/;
 
-it('opens hosted sign-in from the Account offer with its referring entry and current settings URL', async () => {
+it.each([false, true])('opens hosted sign-in from the Account offer with tracking suppressed=%s', async suppressed => {
+  vi.mocked(isBrowserTrackingSuppressed).mockReturnValue(suppressed);
   const originalUrl = window.location.href;
   const returnTo = '/settings/account?entry=provider#models';
   const entryId = crypto.randomUUID();
@@ -57,9 +61,13 @@ it('opens hosted sign-in from the Account offer with its referring entry and cur
     expect(assign).toHaveBeenCalledTimes(1);
     const login = new URL(String(assign.mock.calls[0]?.[0]), window.location.origin);
     expect(login.pathname).toBe('/auth/login');
-    expect(Object.fromEntries(login.searchParams)).toEqual({ returnTo, surface: 'cloud_web', hook_id: 'onboarding_signin', entry_id: entryId });
+    expect(Object.fromEntries(login.searchParams)).toEqual({
+      returnTo, surface: 'cloud_web',
+      ...(suppressed ? { tracking: 'off' } : { hook_id: 'onboarding_signin', entry_id: entryId, device_id: expect.stringMatching(uuid) }),
+    });
     expect(hooks.request.mock.calls.every(([, method]) => method !== 'POST')).toBe(true);
   } finally {
+    vi.mocked(isBrowserTrackingSuppressed).mockReturnValue(true);
     assign.mockRestore();
     setCachedCloudDisklessMode(null);
     window.history.replaceState(null, '', originalUrl);
@@ -608,6 +616,7 @@ it('signs out via /auth/logout in cloud mode on /settings/account without callin
     new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } }),
   );
   const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {});
   try {
     const page = await open({
       state: 'signed-in',
@@ -615,6 +624,9 @@ it('signs out via /auth/logout in cloud mode on /settings/account without callin
       plan: 'plus',
     }, 'en', 'account');
     hooks.request.mockClear();
+    localStorage.setItem('motion.super-agent.read-result.chat-a', '{}');
+    localStorage.setItem('motion.super-agent.read-result.chat-b', '{}');
+    localStorage.setItem('motion.studio.locale', 'en');
 
     await act(async () => {
       button(page, 'Sign out')!.click();
@@ -626,9 +638,14 @@ it('signs out via /auth/logout in cloud mode on /settings/account without callin
       method: 'POST',
       credentials: 'same-origin',
     }));
+    expect(safeLocalStorage()?.getItem('ogsd.logoutPending.v1')).toBeNull();
     expect(hooks.request).not.toHaveBeenCalledWith('settings/account/logout', expect.anything(), expect.anything());
     expect(document.body.textContent).not.toContain('Action not completed');
     expect(document.body.textContent).not.toContain('Could not sign out');
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/');
+    expect(localStorage.getItem('motion.super-agent.read-result.chat-a')).toBeNull();
+    expect(localStorage.getItem('motion.super-agent.read-result.chat-b')).toBeNull();
+    expect(localStorage.getItem('motion.studio.locale')).toBe('en');
     expect(page.textContent).toContain('Sign in now');
     expect(vi.mocked(notifyProvidersChanged)).toHaveBeenCalled();
     await act(async () => button(page, 'Sign in now')!.click());
@@ -637,6 +654,7 @@ it('signs out via /auth/logout in cloud mode on /settings/account without callin
     expect(login.searchParams.get('prompt')).toBe('login');
 
     // Failed /auth/logout surfaces the localized sign-out error instead of silently succeeding.
+    replace.mockClear();
     resetAccountSummaryCacheForTest();
     act(() => root?.unmount()); document.body.innerHTML = '';
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'failed' }), { status: 500 }));
@@ -645,14 +663,20 @@ it('signs out via /auth/logout in cloud mode on /settings/account without callin
       user: { name: 'Ada', email: 'ada@example.test' },
       plan: 'plus',
     }, 'zh-CN', 'account');
+    localStorage.setItem('motion.super-agent.read-result.retry-chat', '{}');
     await act(async () => {
       button(retryPage, '退出登录')!.click();
       await Promise.resolve();
       await Promise.resolve();
     });
+    expect(replace).not.toHaveBeenCalled();
+    expect(localStorage.getItem('motion.super-agent.read-result.retry-chat')).toBe('{}');
     expect(document.body.textContent).toContain('无法退出登录');
     expect(retryPage.textContent).toContain('退出登录');
   } finally {
+    replace.mockRestore();
+    localStorage.removeItem('motion.super-agent.read-result.retry-chat');
+    localStorage.removeItem('motion.studio.locale');
     assign.mockRestore();
     fetchSpy.mockRestore();
     resetOdSilentSignInAfterSignIn();
@@ -1322,5 +1346,53 @@ it('coalesces external motion:account-changed across multiple mounted hooks and 
     resetAgentRuntimesCacheForTest();
     setPrivateSwrIdentity(null);
     setCachedCloudDisklessMode(null);
+  }
+});
+
+it('refreshes billing on a Studio return and keeps previously armed drafts manual on replay', async () => {
+  const original = window.location.href;
+  const instruction = 'First line\nSecond line';
+  const page = '/studios/game?game=project-a';
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  try {
+    saveAuthPendingDraft({ action: 'start_session', returnTo: page, instruction, autoResume: true });
+    expect(readAuthPendingDraft()?.autoResume).toBe(true);
+    armGuestStudioAutoSubmit('game');
+    saveUpgradeIntent({ hookId: 'agent_media_gate', entryId: 'saved' }, 'agent_media_sign_in');
+    const Subscriber = () => {
+      const { account } = useAccountSummary();
+      return <div>{account?.plan} {account?.balance}</div>;
+    };
+    const container = document.createElement('div');
+    for (const outcome of ['success', 'cancel']) {
+      window.history.replaceState({}, '', page + '&billingReturn=1&outcome=' + outcome);
+      consumeBillingReturn(clearUpgradeIntent);
+      expect(window.location.search).toBe('?game=project-a&outcome=' + outcome);
+      expect(readAuthPendingDraft()?.instruction).toBe(instruction);
+      expect(readAuthPendingDraft()?.autoResume).toBeFalsy();
+      expect(hasPendingGuestStudioAutoSubmit('game')).toBe(false);
+      expect(peekUpgradeIntent()).toBeNull();
+      hooks.request.mockImplementation(async (route: string) => ({
+        authenticated: true, user: { id: 'user' },
+        billing: route === 'account/summary?refresh=true' ? { plan: 'plus', balanceUsd: 12.18 } : { plan: 'free', balanceUsd: 20 },
+      }));
+      root = createRoot(container);
+      await act(async () => root!.render(<Subscriber />));
+      expect(container.textContent).toBe('plus 12.18');
+      expect(hooks.request.mock.calls.every(([route, method]) => route === 'account/summary?refresh=true' && !method)).toBe(true);
+      act(() => root!.unmount());
+      root = undefined;
+      resetAccountSummaryCacheForTest();
+    }
+  } finally {
+    clearAuthPendingDraft();
+    resetUpgradeIntent();
+    setPrivateSwrIdentity(null);
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+    window.history.replaceState({}, '', original);
+    vi.unstubAllGlobals();
   }
 });

@@ -5,6 +5,7 @@ import { studioDestination, type StudioDestination } from './creativeStudios';
 import { modelHubCardById } from './modelHubCards';
 import { buildGptImageShowcaseCases, buildSeedanceShowcaseCases } from './model-hubs/curatedCases';
 import { buildHappywanShowcaseCases } from './model-hubs/happywanCases';
+import { buildSeedance26ShowcaseCases } from './model-hubs/seedance26Cases';
 import { MODEL_HUB_LATEST_MODELS, MODEL_HUB_MATCHERS } from './modelHubMeta';
 import { FABLE_5_2_HUB_ID } from './model-hubs/fableCollection';
 
@@ -79,6 +80,21 @@ const designTextToImage = studioDestination(design, 'text-to-image');
 
 export const modelHubs: ModelHub[] = [
   {
+    ...modelHubCardById['seedance-2-6'],
+    modelName: 'Seedance 2.6',
+    latestModel: MODEL_HUB_LATEST_MODELS['seedance-2-6'],
+    eyebrow: 'Template Collection',
+    summary: 'Choose a template and remix its prompt with Seedance 2.6.',
+    provider: 'opendesign',
+    modelPattern: MODEL_HUB_MATCHERS['seedance-2-6'].modelPattern,
+    companionPattern: /seedance|seedream|kling|veo|wan/i,
+    primaryDestination: cinemaTextToVideo,
+    primaryCta: 'Start Creating',
+    casesHeading: '1-Click Cinema Templates',
+    cases: buildSeedance26ShowcaseCases(cinemaTextToVideo),
+    videos: [],
+  },
+  {
     ...modelHubCardById['nano-banana-3'],
     modelName: 'Nano Banana 3',
     latestModel: MODEL_HUB_LATEST_MODELS['nano-banana-3'],
@@ -97,7 +113,7 @@ export const modelHubs: ModelHub[] = [
   },
   {
     ...modelHubCardById['happywan'],
-    modelName: 'Happywan',
+    modelName: 'HappyWan',
     latestModel: MODEL_HUB_LATEST_MODELS['happywan'],
     eyebrow: 'New model',
 

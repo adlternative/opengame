@@ -163,7 +163,6 @@ export interface TimelineState {
 }
 
 export interface TimelineActions {
-  labelColumn?: { width: number; min: number; max: number; resize: (width: number, commit?: boolean) => void };
   renderClipContent: TimelineLaneBaseProps["renderClipContent"];
   renderClipOverlay: TimelineLaneBaseProps["renderClipOverlay"];
   setFocusedEaseSegment: (target: {

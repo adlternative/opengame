@@ -1,6 +1,8 @@
 import { CURATED_RANK_MAP, FEED_BATCH_SIZE, indexGameFeedPool, isGameFeedEligible, seedXoshiro128ss, selectRandomGameFeed, type GameFeedPoolIndex } from '../../../../shared/game-trial-selection';
 export { computeGameQualityScore, indexGameFeedPool, isGameFeedEligible, seedXoshiro128ss, selectRandomGameFeed, type GameFeedIndexedItem, type GameFeedPoolIndex, type SelectRandomGameFeedOptions, type SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
 import { useCloudDisklessMode } from '../../utils/cloudRuntime';
+import { createVisitorFeedSeed } from './visitorFeedSeed';
+export { createVisitorFeedSeed } from './visitorFeedSeed';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GameCard } from '../../../../shared/game-contract';
 import {
@@ -21,41 +23,7 @@ import { readAllStoredGameReactions } from './gameReactions';
 import { isDeferredP2Error } from '../p2Deferred';
 
 const PREFETCH_THRESHOLD = 6;
-const FEED_SEED_SESSION_KEY = 'om.game-feed.seed.v1';
-
 export type FeedTransitionDirection = 'up' | 'down' | null;
-
-export function createVisitorFeedSeed(): string {
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      const existing = sessionStorage.getItem(FEED_SEED_SESSION_KEY)?.trim();
-      if (existing) return existing;
-    }
-  } catch {
-    /* sessionStorage may be unavailable. */
-  }
-  let generated = '';
-  try {
-    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-      const bytes = new Uint8Array(16);
-      crypto.getRandomValues(bytes);
-      generated = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-    }
-  } catch {
-    /* Fall back to Math.random below. */
-  }
-  if (!generated) {
-    generated = `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`;
-  }
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem(FEED_SEED_SESSION_KEY, generated);
-    }
-  } catch {
-    /* Ignore quota/sandbox failures. */
-  }
-  return generated;
-}
 
 export function buildRoundFeedSeed(
   visitorSeed: string,

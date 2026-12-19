@@ -891,20 +891,6 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
           },
         },
       },
-      {
-        name: 'openmotion_assets_use',
-        arguments: {
-          action: 'scenario',
-          scenario: { command: 'catalog' },
-        },
-      },
-      {
-        name: 'openmotion_assets',
-        arguments: {
-          action: 'scenario',
-          scenario: { command: 'list' },
-        },
-      },
     ];
 
     for (const [idx, call] of p2Calls.entries()) {
@@ -922,6 +908,25 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
       assert.equal(body.result.structuredContent.error.status, 501);
       assert.equal(body.result.structuredContent.error.applied, false);
     }
+
+    // Scenario workflows (`openmotion_assets_use` action=scenario) are no longer deferred P2;
+    // on a minimal dispatcher without `ports.assets`, it reaches the asset port check (SERVICE_UNAVAILABLE).
+    const scenarioRes = await rpcPost(
+      app,
+      {
+        jsonrpc: '2.0',
+        id: 199,
+        method: 'tools/call',
+        params: { name: 'openmotion_assets_use', arguments: { action: 'scenario', scenario: { command: 'catalog' } } },
+      },
+      { Authorization: `Bearer ${pat.token}` },
+    );
+    assert.equal(scenarioRes.status, 200);
+    const scenarioBody = (await scenarioRes.json()) as {
+      result: { isError: boolean; structuredContent: { error: { code: string; status: number } } };
+    };
+    assert.equal(scenarioBody.result.isError, true);
+    assert.equal(scenarioBody.result.structuredContent.error.code, 'SERVICE_UNAVAILABLE');
 
     // Read-only openmotion_design_catalog works in P1!
     const catalogRes = await rpcPost(

@@ -12,6 +12,7 @@
  * in `checks`, `gaps`, `screenshots`, and store-text.txt so the conversation Agent captures them.
  */
 import { prioritizeGameScreenshotPaths } from '../../../../shared/playtest-screenshots';
+import { getGameFetch } from '../../gameHostBoundary/api';
 import { gameReader, formatBytes, zipStore, type GamePackageCheck, type GamePackageResult } from './gamePackage';
 
 export const TAPTAP_ICON_SIZE = 512;
@@ -405,7 +406,7 @@ async function revisionCover(
 
 /** Builds the TapTap store art zip: icon, 16:9 image with game name, available screenshots, and store text. */
 export async function buildTaptapStoreArt(input: TaptapStoreArtInput): Promise<TaptapStoreArtResult> {
-  const fetchImpl = input.fetchImpl ?? fetch;
+  const fetchImpl = input.fetchImpl ?? getGameFetch()!;
   const decode = input.decode ?? (blob => createImageBitmap(blob));
   const rasterize = input.rasterize ?? canvasRasterize;
   const base = `/motion-api/games/${encodeURIComponent(input.gameId)}`;

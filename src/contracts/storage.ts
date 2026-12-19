@@ -1,3 +1,4 @@
+import { gameExportDownload } from '../../shared/game-export-download.ts';
 import type { Readable } from 'node:stream';
 
 export const BLOB_SCOPES = ['workspace', 'catalog', 'patch'] as const;
@@ -88,6 +89,8 @@ export interface PresignGetOptions {
   expiresInSec?: number;
   responseContentDisposition?: string;
   responseContentType?: string;
+  responseCacheControl?: string;
+  gameExportProof?: string;
   /** Fixed UTC signing window in seconds for cacheable presigned URLs. Pass `0` to bypass. */
   cacheWindowSec?: number;
 }
@@ -120,7 +123,7 @@ export interface BucketCorsRule {
 /** Required CORS headers for mediabunny, thumbnailDiskCache, and VideoFrameThumbnail across 302 presigned GET/PUT. */
 export const S3_CANONICAL_CORS_SPEC = {
   AllowedMethods: ['GET', 'HEAD', 'PUT'] as const,
-  AllowedHeaders: ['Range', 'If-None-Match', 'If-Match', 'Content-Type', 'Content-Length'] as const,
+  AllowedHeaders: ['Range', 'If-None-Match', 'If-Match', 'Content-Type', 'Content-Length', gameExportDownload.header] as const,
   ExposeHeaders: ['Content-Range', 'Content-Length', 'Accept-Ranges', 'ETag', 'Content-Type'] as const,
   MaxAgeSeconds: 3600,
 } as const;

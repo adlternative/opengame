@@ -46,9 +46,7 @@ export function syncMotionTrackingIdentity(identity: TrackingUserIdentity): void
   lastSyncedIdentityKey = nextIdentityKey;
 
   if (signedInAfterGuest || signedOutAfterSignIn || switchedAccountOrWorkspace) {
-    // Clear queued browser v2 events and abort in-flight flushes so events queued under one
-    // session or workspace cannot be flushed under a different account or workspace.
-    clearTrackingV2Queue();
+    clearTrackingV2Queue({ guestSignIn: signedInAfterGuest });
   }
   setTrackingV2SessionIdentity({
     signedIn: identity.signedIn,

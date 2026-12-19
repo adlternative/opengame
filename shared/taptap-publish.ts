@@ -1,7 +1,9 @@
+import { LEGACY_API_PREFIX } from './api-paths.ts';
+
 /** The Studio shell and the cloud Agent both use the authenticated game API on the app origin. */
 export function gamePublishPath(gameId: string, resource: string, revision?: string) {
   const query = revision ? '?revision=' + encodeURIComponent(revision) : '';
-  return '/motion-api/games/' + encodeURIComponent(gameId) + '/' + resource + query;
+  return LEGACY_API_PREFIX + '/games/' + encodeURIComponent(gameId) + '/' + resource + query;
 }
 
 export function gamePlayUrl(gameId: string, playUrl?: string, origin = globalThis.location?.origin) {
@@ -11,7 +13,7 @@ export function gamePlayUrl(gameId: string, playUrl?: string, origin = globalThi
   if (!effectiveOrigin || !playUrl || !URL.canParse(playUrl, effectiveOrigin)) return undefined;
   const url = new URL(playUrl, effectiveOrigin);
   const play = '/games/' + encodeURIComponent(gameId) + '/play';
-  if (url.origin !== effectiveOrigin || !['/motion-api', '/cloud-api', '/api'].some(prefix =>
+  if (url.origin !== effectiveOrigin || ![LEGACY_API_PREFIX, '/motion-api', '/cloud-api', '/api'].some(prefix =>
     url.pathname === prefix + play || url.pathname.startsWith(prefix + play + '/'))) return undefined;
   return url;
 }

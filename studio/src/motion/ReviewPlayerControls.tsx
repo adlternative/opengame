@@ -1,5 +1,5 @@
-import { IconButton, Tooltip } from '../components/ui';
-import { Menu, MenuItem } from '../components/ui/Menu';
+import { IconButton } from '../components/ui';
+import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { useReviewPresentationStore } from './reviewPresentationStore';
@@ -10,7 +10,7 @@ export function ReviewCommentsListSlot() {
   return <div ref={useReviewPresentationStore.getState().setListHost} className="h-full min-h-0" />;
 }
 
-/** Review tools share the existing transport row; activating them never resizes the video. */
+/** One stable trigger keeps review actions out of the player's time display. */
 export function ReviewPlayerControls({ projectId, disabled }: { projectId: string; disabled: boolean }) {
   const { t } = useI18n();
   const reviewCommentsEnabled = useCloudFeatureEnabled('reviewComments');
@@ -18,12 +18,25 @@ export function ReviewPlayerControls({ projectId, disabled }: { projectId: strin
   const busy = useReviewPresentationStore(state => state.busy);
   const request = useReviewPresentationStore.getState().request;
   if (!reviewCommentsEnabled) return null;
-  return <div className="motion-review-player flex shrink-0 items-center" data-review-player data-studio-keyboard-owner onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); request(projectId, 'cancel'); } }}>
-    <Tooltip label={t('Comment here')}><IconButton size="sm" aria-label={t('Comment here')} aria-pressed={mode === 'comment'} variant={mode === 'comment' ? 'primary' : 'ghost'} disabled={disabled || busy} icon={<RemixIcon name="chat-1-line" size={16} />} onClick={() => request(projectId, 'comment')} /></Tooltip>
-    <Tooltip label={t('Draw a comment')}><IconButton size="sm" aria-label={t('Draw a comment')} aria-pressed={mode === 'annotate'} variant={mode === 'annotate' ? 'primary' : 'ghost'} disabled={disabled || busy} icon={<RemixIcon name="edit-line" size={16} />} onClick={() => request(projectId, 'annotate')} /></Tooltip>
-    <ReviewCommentsAction compact />
-    <Menu modal={false} align="start" side="top" aria-label={t('More review options')} trigger={<IconButton size="sm" disabled={disabled || busy} aria-label={t('More review options')} icon={<RemixIcon name="more-line" size={16} />} />}>
-      <MenuItem disabled={Boolean(mode)} onClick={() => request(projectId, 'project')}>{t('Comment on the whole video')}</MenuItem>
+  const label = t('Comments');
+  return <div className="motion-review-player flex shrink-0 items-center" data-review-player data-studio-keyboard-owner>
+    <Menu modal={false} align="start" side="top" aria-label={label} tooltip={label}
+      trigger={<IconButton size="sm" aria-label={label} aria-pressed={Boolean(mode)} variant={mode ? 'primary' : 'ghost'}
+        icon={<RemixIcon name="chat-1-line" size={16} />}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && mode && !busy && event.currentTarget.getAttribute('aria-expanded') !== 'true') {
+            event.stopPropagation();
+            request(projectId, 'cancel');
+          }
+        }} />}>
+      <MenuItem disabled={disabled || busy} icon={<RemixIcon name="chat-1-line" size={16} />}
+        onClick={() => request(projectId, 'comment')}>{t('Comment here')}</MenuItem>
+      <MenuItem disabled={disabled || busy} icon={<RemixIcon name="edit-line" size={16} />}
+        onClick={() => request(projectId, 'annotate')}>{t('Draw a comment')}</MenuItem>
+      <MenuItem disabled={disabled || busy || Boolean(mode)} icon={<RemixIcon name="movie-line" size={16} />}
+        onClick={() => request(projectId, 'project')}>{t('Comment on the whole video')}</MenuItem>
+      <MenuSeparator />
+      <ReviewCommentsAction />
     </Menu>
   </div>;
 }

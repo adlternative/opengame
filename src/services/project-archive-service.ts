@@ -1037,6 +1037,17 @@ export class ProjectArchiveService {
     return this.storage.headObject(s3Key);
   }
 
+  /** Read a tenant-scoped project archive ZIP buffer directly for internal bundle assembly. */
+  async readArchiveBytes(ctx: AuthContext, archiveId: string): Promise<Buffer> {
+    assertValidUuid(ctx.workspaceId, 'workspaceId');
+    assertValidUuid(archiveId, 'archiveId');
+    if (!(await this.canReadArchive(ctx, archiveId))) {
+      throw new CloudError('NOT_FOUND', `Project archive '${archiveId}' not found`, { status: 404, applied: false });
+    }
+    const s3Key = assertTenantScopedKey(ctx.workspaceId, archiveKey(ctx.workspaceId, archiveId));
+    return this.storage.getObjectBuffer(s3Key);
+  }
+
   /** Generate a short-lived tenant-scoped Presigned GET URL for downloading a ZIP archive. */
   async presignArchiveDownload(
     ctx: AuthContext,

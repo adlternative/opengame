@@ -22,6 +22,19 @@ export type TriggerTarget =
       reasoning?: string;
     };
 
+/**
+ * Why the last run failed, when a person can act on it. Paid-generation refusals only; other failures carry no code.
+ * - `paid_generation_needs_approval`: an unattended run needed paid generation while the workspace asks first.
+ * - `paid_generation_forbidden`: the workspace forbids paid generation.
+ * - `webhook_paid_generation`: webhook runs never start paid generation or nested automation.
+ */
+export const triggerRunErrorCodes = ['paid_generation_needs_approval', 'paid_generation_forbidden', 'webhook_paid_generation'] as const;
+export type TriggerRunErrorCode = typeof triggerRunErrorCodes[number];
+
+export function isTriggerRunErrorCode(value: unknown): value is TriggerRunErrorCode {
+  return typeof value === 'string' && (triggerRunErrorCodes as readonly string[]).includes(value);
+}
+
 export type TriggerSummary = {
   id: string;
   name: string;
@@ -32,6 +45,7 @@ export type TriggerSummary = {
   nextRunAt?: number;
   lastRunAt?: number;
   lastRunState?: 'completed' | 'failed';
+  lastRunErrorCode?: TriggerRunErrorCode;
   runCount: number;
   webhookPath?: string;
   tokenPrefix?: string;
@@ -49,6 +63,7 @@ export type TriggerRunRecord = {
   outputSummary?: string;
   output?: unknown;
   error?: string;
+  errorCode?: TriggerRunErrorCode;
 };
 
 export const triggerCommands = ['list', 'get', 'create', 'update', 'delete', 'fire', 'runs'] as const;

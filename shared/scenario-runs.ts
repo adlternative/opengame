@@ -45,6 +45,12 @@ export type IterationOutput =
   | { type: 'script'; text: string }
   | { type: 'social'; posts: SocialPost[] };
 
+export type ScenarioJobState = 'queued' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
+
+export function isScenarioJobPending(state: ScenarioJobState | string | undefined): boolean {
+  return state === 'queued' || state === 'running' || state === 'cancelling';
+}
+
 export type StepIteration = {
   id: string;
   number: number;
@@ -56,8 +62,10 @@ export type StepIteration = {
   outputs: IterationOutput[];
   job?: {
     jobId: string;
-    state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+    state: ScenarioJobState;
     phase?: string;
+    queueReason?: 'concurrency_limit' | 'server_busy';
+    concurrencyLimit?: number;
     modality: 'image' | 'video' | 'audio';
     model: string;
     error?: string;
@@ -110,18 +118,26 @@ export type ScenarioRunSummary = Pick<
   ScenarioRun,
   'id' | 'scenarioId' | 'title' | 'createdAt' | 'updatedAt' | 'archivedAt' | 'revision' | 'activeStepId'
 > & {
+  productName?: string;
   poolCount: number;
   doneSteps: number;
   pendingJobs: number;
 };
 
 export type ScenarioBundleReceipt = {
+  partial?: boolean;
+  issues?: import('./scenario-delivery.ts').ScenarioDeliveryIssue[];
+  runId?: string;
   bundleId: string;
   filename: string;
   bytes: number;
   sha256: string;
   archivePath: string;
   downloadUrl: string;
+  signedDownloadUrl?: string;
+  downloadExpiresAt?: number;
+  includedCount?: number;
+  missingCount?: number;
   entries: number;
 };
 

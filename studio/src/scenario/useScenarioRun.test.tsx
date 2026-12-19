@@ -114,6 +114,41 @@ afterEach(() => {
 });
 
 describe('useScenarioRun', () => {
+  it('surfaces a newly failed media job once without repeating the toast on refresh', async () => {
+    let responseRun = makeRun();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ run: responseRun }));
+    const onToast = vi.fn();
+    let latest!: UseScenarioRunResult;
+    renderHook({ scenarioId: 'black-friday', runId: RUN_ID_1, active: true, locale: 'en', t: msg => msg,
+      onRunCreated: vi.fn(), onToast }, value => { latest = value; });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    responseRun = structuredClone(responseRun);
+    responseRun.steps['product-images'].iterations = [{ id: ITER_ID_1, number: 1, source: 'generated', createdAt: 0, inputs: [], outputs: [], job: { jobId: 'balance-job', model: 'fixture', modality: 'image', state: 'failed', error: 'Insufficient balance' } }];
+    responseRun.steps['product-images'].activeIterationId = ITER_ID_1;
+    await act(async () => { await latest.refresh(); await latest.refresh(); });
+    expect(onToast).toHaveBeenCalledExactlyOnceWith('Insufficient balance', 'error', 'feedback');
+    expect(latest.run?.steps['product-images'].iterations[0].job?.state).toBe('failed');
+  });
+
+  it('propagates read errors to task reconciliation while passive refresh remains quiet', async () => {
+    const run = makeRun();
+    let failRead = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const { command } = parsePhase1Call(init);
+      if (command === 'get' && !failRead) return jsonResponse({ run });
+      return jsonResponse({ error: 'WORKFLOW_READ_BLOCKED: unavailable' }, 503);
+    });
+    let latest!: UseScenarioRunResult;
+    renderHook({ scenarioId: 'black-friday', runId: RUN_ID_1, active: true, locale: 'en', t: msg => msg,
+      onRunCreated: vi.fn(), onToast: vi.fn() }, value => { latest = value; });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(latest.run?.id).toBe(RUN_ID_1);
+    failRead = true;
+    await expect(latest.refresh({ throwOnError: true })).rejects.toThrow(/unavailable/);
+    await expect(latest.refresh()).resolves.toBeUndefined();
+    expect(latest.run?.id).toBe(RUN_ID_1);
+  });
+
   it('enters draft mode when no recent run exists and lazily creates a run on first mutation', async () => {
     const createdRun = makeRun({ id: RUN_ID_1, revision: 1 });
     const updatedRun = makeRun({ id: RUN_ID_1, revision: 2, brief: { productName: 'Weekender Tote' } });

@@ -172,6 +172,7 @@ const creative = { studio_id: 'slug', scene_id: 'slug', model_provider: 'slug', 
   // Which primary navigation the build renders: the top tab bar or the app sidebar. Lets one dashboard compare the two layouts.
   nav_layout: ['top', 'sidebar'] } as const;
 // A model hub (page=model-hub) and one of its community videos, by catalogue id; whether the viewer is signed in to OpenDesign.
+const remixSource = ['card', 'detail', 'campaign_link'] as const;
 const modelHub = { hub_id: 'slug', hub_video_id: 'slug', signed_in: 'boolean' } as const;
 // One game in Game Studio. Built-in and community games have catalogue ids; games made here have UUIDs. Titles, briefs and URLs never leave the browser.
 const game = { game_id: 'code', game_source: ['template', 'community', 'mine'], game_genre: 'slug', game_status: ['draft', 'building', 'ready', 'published', 'failed'],
@@ -191,7 +192,7 @@ const generationOffer = { offer_kind: ['sign_in', 'upgrade'], offer_visit_id: 'u
 export const entitlementHookIds = [
   ...ENTITLEMENT_HOOK_IDS,
   'onetap', 'failure_card_concurrency', 'failure_card_tier_upgrade', 'failure_card_billing_attention',
-  'model_hub_upgrade', 'model_hub_bf_pill', 'explore_bf_hero', 'explore_bf_grid',
+  'model_hub_upgrade', 'explore_bf_hero', 'explore_bf_grid',
   'game_publish_signin', 'cloud_share_signin',
   'balance_gate_topup', 'concurrency_gate_upgrade',
   'game_publish_panel_signin', 'game_publish_unlisted_upgrade',
@@ -424,6 +425,7 @@ export const omEvents = {
     turn_index: 'integer', is_resume: 'boolean', resumed_from_stale: 'boolean',
     input_tokens: { min: 0, max: 10_000_000_000, integer: true },
     cached_input_tokens: { min: 0, max: 10_000_000_000, integer: true },
+    cache_write_input_tokens: { min: 0, max: 10_000_000_000, integer: true },
     output_tokens: { min: 0, max: 10_000_000_000, integer: true },
     reasoning_output_tokens: { min: 0, max: 10_000_000_000, integer: true },
     context_compacted_count: 'integer',
@@ -557,7 +559,7 @@ export const omEvents = {
     ...skill, ...brand, brand_collection: brandCollection, ...mcp, entry_from: entryFrom, ...referenceEntry, ...referenceSource,
     doc_id: ['mcp_tools', 'skills', 'agent_adapters', 'docs_home', 'repository'], section_id: 'slug', faq_index: 'integer',
     search_scope: paletteScope, palette_item_kind: paletteItemKind, palette_action: paletteAction, resource_id: 'slug',
-    ...workspacePages, modality: attributionModality, ...creative, ...modelHub, ...campaign, ...yearEnd, ...generationOffer,
+    ...workspacePages, modality: attributionModality, ...creative, ...modelHub, remix_source: remixSource, ...campaign, ...yearEnd, ...generationOffer,
     ...entitlementAttribution, ...game, ...gameLeaderboard, game_option_kind: ['genre', 'style', 'setting', 'orientation', 'playable_ad', 'multiplayer'], game_view: ['preview', 'code', 'trailer'], ...gameNews, publish_target: webPublishTargets, publish_platform: gamePublishPlatforms, ...landingAttribution },
     required: ['page_name', 'area', 'element'] },
   // Studio UI exports run in the editor's own render pipeline, not the worker that owns export_result.
@@ -586,7 +588,7 @@ export const omEvents = {
     required: ['outcome', 'entry_point', 'requested_count', 'added_count', 'failed_count'] },
   // A surface that became visible: the library, a template card, one template's detail, or the instruction to copy.
   // A card counts once it is at least half visible for a second, once per result set.
-  surface_view: { producers: ['studio'], fields: { page_name: pages, area: ['template_library', 'template_card', 'template_detail', 'template_instruction', 'template_discovery', 'template_related', 'template_guide', 'skill_detail', 'brand_detail', 'template_series_card', 'template_series_detail', 'template_series_work', 'campaign_banner', 'campaign_modal', 'command_palette', 'template_zero_result_skills', 'asset_create', 'account', 'entitlement_modal', 'entitlement_gate', 'explore_collection', 'game_market', 'game_community', 'game_detail', 'game_news', 'game_handoff', 'game_leaderboard', 'game_remix', 'hub_header', 'hub_videos', 'provider_detail', 'ads_recreate', 'ads_workbench',
+  surface_view: { producers: ['studio'], fields: { page_name: pages, area: ['template_library', 'template_card', 'template_detail', 'template_instruction', 'template_discovery', 'template_related', 'template_guide', 'skill_detail', 'brand_detail', 'template_series_card', 'template_series_detail', 'template_series_work', 'campaign_banner', 'campaign_modal', 'command_palette', 'template_zero_result_skills', 'asset_create', 'account', 'entitlement_modal', 'entitlement_gate', 'explore_featured', 'explore_collection', 'game_market', 'game_community', 'game_detail', 'game_news', 'game_handoff', 'game_leaderboard', 'game_remix', 'hub_header', 'hub_videos', 'provider_detail', 'ads_recreate', 'ads_workbench',
       'header', 'sidebar', 'account_menu', 'model_picker', 'generation_params', 'game_build_wait'],
     element: ['library', 'card', 'detail', 'instruction', 'search_recovery', 'reference', 'related', 'guide', 'banner', 'palette', 'skill_fallback', 'modal', 'gate_card', 'handoff', 'news', 'leaderboard', 'pricing_entry', 'upgrade', 'tier_badge'], ...generationOffer, settings_section: settingsSection, scene_id: creative.scene_id, collection_id: creative.collection_id, ...campaign, ...yearEnd, filter_value: 'slug', placement, position: 'integer', source_template_id: 'slug', ...templateList, ...templateDetail, ...template, ...templateSeries,
     ...skill, ...brand, ...referenceEntry, brand_state: brandState, recovery_reason: ['no_results', 'unsuitable', 'catalog_empty'],
@@ -637,7 +639,7 @@ export const omEvents = {
   // Workspace assets. A submitted generation is accepted work, not a finished asset; the worker reports the media result.
   asset_generation_submit_result: { producers: ['studio'], fields: { page_name: ['assets', 'creative_studio'], modality, outcome: ['success', 'failure'],
     reference_count: 'integer', new_version: 'boolean', studio_id: creative.studio_id, scene_id: creative.scene_id, model_provider: creative.model_provider, model_id: creative.model_id, capability_id: 'code',
-    hub_id: modelHub.hub_id, template_id: template.template_id, prompt_edited: 'boolean' }, required: ['modality', 'outcome', 'reference_count', 'new_version'] },
+    hub_id: modelHub.hub_id, template_id: template.template_id, prompt_edited: 'boolean', remix_source: remixSource }, required: ['modality', 'outcome', 'reference_count', 'new_version'] },
   asset_update_result: { producers: ['studio'], fields: { page_name: ['assets'], modality, action: ['rename', 'trash', 'restore', 'switch_version', 'other'],
     outcome: ['success', 'failure'] }, required: ['action', 'outcome'] },
   // Settings. One result per saved change; credentials, names, URLs and model ids never become fields.

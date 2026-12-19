@@ -127,7 +127,7 @@ export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackT
           <div className="om-motion-scenes" role="group" aria-label={t('Scenes')}>
             {MOTION_SCENES.map(scene => <Button key={scene.label} variant="plain" type="button" className="om-motion-scene" onClick={() => {
               reportCreativeClick('creative_studio', 'studio_bar', 'select_scene', { studio: 'motion', navTarget: scene.id });
-              queueSuperAgentHandoff({ prompt: t(scene.prompt), mode: 'motion', newChat: true, autoSend: false });
+              queueSuperAgentHandoff({ prompt: t(scene.prompt), mode: 'motion', newChat: true, autoSend: true });
               onOpenAgent();
             }}><RemixIcon name={scene.icon} size={18} /><span>{t(scene.label, undefined, 'motion scene')}</span></Button>)}
           </div>

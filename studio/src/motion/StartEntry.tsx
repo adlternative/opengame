@@ -10,9 +10,12 @@ import { notifyProvidersChanged } from './useProviderDirectory';
 import type { CreativePage } from './exploreTracking';
 import { newTrackingId } from './reporting';
 import { trackMotion } from './tracking';
-import { trackV2ElementClicked } from './trackingV2';
+import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
+import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
+import { isDesktopApp } from '../utils/platformHost';
+import { prefetchShowcase } from './signInShowcaseLoader';
 import styles from './StartEntry.module.css';
 
 /**
@@ -37,12 +40,24 @@ export function resetStartEntrySession() { countedEntryId = undefined; ownedEntr
 export function StartEntry({ account, trackingPage, openAccount }: { account: AccountSummary; trackingPage: CreativePage; openAccount: () => void }) {
   const { t } = useI18n();
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
+  const [entryId, setEntryId] = useState(newTrackingId);
+  const viewedEntryIdRef = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Unknown until the observer reports, so a clipped entry never flashes or counts its popover on mount.
   const [onScreen, setOnScreen] = useState(() => typeof IntersectionObserver === 'undefined');
   const authorizing = account.state === 'authorizing';
+  const warm = !authorizing && isEmbeddedAuthEnabled() && !isDesktopApp() ? prefetchShowcase : undefined;
+  useEffect(() => {
+    if (!warm || !onScreen) return;
+    if (window.requestIdleCallback) {
+      const id = window.requestIdleCallback(warm);
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(warm, 2000);
+    return () => window.clearTimeout(id);
+  }, [warm, onScreen]);
   const syncing = authorizing && account.syncing;
   const activationUrl = authorizing && !syncing ? account.authorizationUrl : undefined;
   const [, setOwned] = useState(ownedEntryId);
@@ -59,12 +74,30 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
     return () => observer.disconnect();
   }, []);
 
-  const entryId = account.signInEntryId;
+  const waitingEntryId = account.signInEntryId;
   useEffect(() => {
-    if (!showWaitingHint || !entryId || entryId === countedEntryId) return;
-    countedEntryId = entryId;
-    void trackMotion('surface_view', { page_name: trackingPage, area: 'account', element: 'guide', offer_kind: 'sign_in', hook_id: 'header_signin', entry_id: entryId });
-  }, [showWaitingHint, entryId, trackingPage]);
+    if (routeCtx.suppressed || !onScreen || authorizing || busy) return;
+    const viewKey = `header_signin:${routeCtx.page}:${routeCtx.scene ?? ''}:${entryId}`;
+    if (viewedEntryIdRef.current === viewKey) return;
+    viewedEntryIdRef.current = viewKey;
+    trackV2ElementViewed(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'header',
+        element: 'start_entry',
+        hook_id: 'header_signin',
+        entry_id: entryId,
+      },
+      { viewKey },
+    );
+  }, [routeCtx.suppressed, routeCtx.page, routeCtx.scene, onScreen, authorizing, busy, entryId]);
+
+  useEffect(() => {
+    if (!showWaitingHint || !waitingEntryId || waitingEntryId === countedEntryId) return;
+    countedEntryId = waitingEntryId;
+    void trackMotion('surface_view', { page_name: trackingPage, area: 'account', element: 'guide', offer_kind: 'sign_in', hook_id: 'header_signin', entry_id: waitingEntryId });
+  }, [showWaitingHint, waitingEntryId, trackingPage]);
 
   function trackBrowserReopen(interactionMethod: 'keyboard' | 'pointer') {
     void trackMotion('ui_click', {
@@ -109,13 +142,14 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
       }
       return;
     }
-    const entryId = newTrackingId();
+    const clickedEntryId = entryId;
+    setEntryId(newTrackingId());
     void trackMotion('ui_click', {
       page_name: trackingPage,
       area: 'header',
       element: 'start_sign_in',
       hook_id: 'header_signin',
-      entry_id: entryId,
+      entry_id: clickedEntryId,
       interaction_method: interactionMethod,
     });
     trackV2ElementClicked({
@@ -124,12 +158,12 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
       area: 'header',
       element: 'start_entry',
       hook_id: 'header_signin',
-      entry_id: entryId,
+      entry_id: clickedEntryId,
     });
-    own(entryId);
+    own(clickedEntryId);
     setBusy(true);
     try {
-      const started = await startAccountLogin({ hookId: 'header_signin', entryId });
+      const started = await startAccountLogin({ hookId: 'header_signin', entryId: clickedEntryId });
       if (!started) return;
       notifyProvidersChanged();
       // A sign-in already running elsewhere answers with its own entry id: the visitor asked for it here, so guide it here.
@@ -150,7 +184,8 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
       <Popover.Root modal={false} open={showWaitingHint}>
         <Popover.Trigger
           render={
-            <Button ref={triggerRef} variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}>
+            <Button ref={triggerRef} onPointerEnter={warm} onFocus={warm} onPointerDown={warm}
+              variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}>
               <RemixIcon className={styles.icon} name="sparkling-fill" size={14} />
               <span>{t(syncing ? 'Finishing sign-in' : activationUrl ? 'Continue in browser' : authorizing ? 'Signing in…' : 'Get started')}</span>
             </Button>

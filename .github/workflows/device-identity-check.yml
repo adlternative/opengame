@@ -2,6 +2,7 @@ name: Native device identity
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - '.github/workflows/device-identity-check.yml'
@@ -21,11 +22,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: device-identity-${{ github.event.pull_request.number || github.ref }}
+  group: device-identity-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   native:
+    if: github.event.pull_request.draft != true
     name: Device identity (${{ matrix.runner }})
     strategy:
       fail-fast: false

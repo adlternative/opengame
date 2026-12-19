@@ -7,6 +7,7 @@ import { execute, pluginRoot } from '../hyperframes.ts';
 import { verificationBinaries } from '../scripts/verify-export.ts';
 import { TranscriptionService, transcriptsFor, closeTranscripts } from '../gateway/transcription.ts';
 import { transcriptionParameters } from '../gateway/transcription-provider.ts';
+import { writeSettings } from '../gateway/settings-storage.ts';
 import { exportTranscript, normalizeTranscript, parseTranscriptSubtitles, type TranscriptDocument } from '../shared/transcript.ts';
 import { createCaptionSourceOperations } from '../shared/transcript-captions.ts';
 import { exportCaptionSource } from '../shared/caption-export.ts';
@@ -338,4 +339,37 @@ test('public caption toggle is replay-safe, revision guarded and reversible', ()
   const current = await service.call('openmotion_get_project', { projectId });
   await service.call('openmotion_restore_version', { projectId, requestId: 'restore-no-captions', versionId: before.currentVersionId, expectedRevision: current.revision, expectedVersionId: current.currentVersionId });
   assert.equal((await call({ command: 'caption_tracks', projectId, compositionPath: 'index.html' })).tracks.length, 0);
+}));
+
+test('forbid policy prevents new transcription submissions and queued provider requests', () => fixture(async store => {
+  let calls = 0;
+  const service = new TranscriptionService(store, { fetcher: async () => {
+    calls++;
+    return Response.json(result);
+  } });
+  await configure(service);
+  const sourcePath = await source(store);
+  const input = { projectId: store.projectId, sourcePath, requestId: 'policy-check' };
+  const preferences = path.join(store.directory, 'super-agent', 'preferences.json');
+  try {
+    const queued = await service.submit(input);
+    await writeSettings(preferences, { autoMultimodalGeneration: false, paidGenerationPolicy: 'forbid' });
+    await assert.rejects(service.submit({ ...input, requestId: 'blocked' }), /PAID_GENERATION_FORBIDDEN/);
+    await assert.rejects(service.submit({ ...input, requestId: 'blocked-unconfigured', sourcePath: 'missing.wav', model: 'missing:model' }), /PAID_GENERATION_FORBIDDEN/);
+    assert.equal((await service.submit(input)).id, queued.id, 'A replay must not create another paid job');
+    await rm(path.join(service.root, 'requests'), { recursive: true });
+    assert.equal((await service.submit(input)).id, queued.id, 'An interrupted receipt remains recoverable without another paid job');
+    await service.tick();
+    const done = await service.job(store.projectId, queued.id);
+    assert.equal(done.state, 'failed');
+    assert.match(done.error!, /PAID_GENERATION_FORBIDDEN/);
+    assert.equal(calls, 0);
+    await writeSettings(preferences, { autoMultimodalGeneration: true, paidGenerationPolicy: 'auto' });
+    const allowed = await service.submit({ ...input, requestId: 'allowed' });
+    await service.tick();
+    assert.equal((await service.job(store.projectId, allowed.id)).state, 'completed');
+    assert.equal(calls, 1);
+  } finally {
+    await service.close();
+  }
 }));

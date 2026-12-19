@@ -1,10 +1,12 @@
+import { gameShellTarget } from './gameShell';
+
 export const WORKSPACE_LOCATION_CHANGED = 'motion:workspace-location';
 const entryKey = 'openmotionHistoryIndex';
 const sessionKey = 'openmotionHistorySession';
 const sourceKey = 'openmotionHistorySource';
 const settingsSourceKey = 'openmotionSettingsSource';
 
-export type WorkspaceSource = { href: string; index: number };
+export type WorkspaceSource = { href: string; index: number; sidebarSearch?: true };
 type WorkspaceNavigationContext = { page: WorkspaceSource | null; settings: WorkspaceSource | null; selectedAgentMode?: string | null };
 export type WorkspaceLocationState = {
   selectedAgentMode?: string | null;
@@ -153,6 +155,13 @@ export function navigateWorkspaceHistory(
       });
     }
     window.dispatchEvent(new Event(WORKSPACE_LOCATION_CHANGED));
+    return Promise.resolve();
+  }
+
+  const game = gameShellTarget(url);
+  if (game) {
+    if (replace) location.replace(game);
+    else location.assign(game);
     return Promise.resolve();
   }
 

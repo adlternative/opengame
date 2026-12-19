@@ -18,10 +18,13 @@ export { capabilityScene, creativeStudios, studioScenes, type StudioScene };
 export const motionStudio = creativeStudios.find(studio => studio.surface === 'editor')!;
 type GeneratingStudio = MediaStudio | TechniqueStudio;
 /** home: the Sound Studio home (banner and templates) rather than its generation page. */
-export type StudioDestination = { studio: GeneratingStudio; scene: StudioScene; model: string | null; landing?: true; home?: true; mediaTab?: true };
+export type StudioDestination = { studio: GeneratingStudio; scene: StudioScene; model: string | null; landing?: true; home?: true; mediaTab?: true; workspaceRail?: true };
 export const mediaLabels: Record<Modality, string> = { image: 'Image', video: 'Video', audio: 'Audio' };
 
 export const studioComingSoon = (studio: CreativeStudio | undefined) => Boolean(studio && 'navBadge' in studio && studio.navBadge === 'Coming soon');
+
+export const primaryStudioBadge = (studio: CreativeStudio) =>
+  'navBadge' in studio && studio.navBadge === 'Hot' ? 'HOT' : undefined;
 
 /** A Skill brief keeps its own draft, including in the unified editor, so briefs from different studios never share a scene draft. */
 export function studioDraftKey({ studio, scene, landing }: StudioDestination, skill?: string | null) {
@@ -70,6 +73,13 @@ export function mediaEditorDestination(sceneOrId: StudioScene | StudioScene['id'
   return scene.modality === 'audio'
     ? { ...studioDestination(findMediaStudio('sound')!, scene.id, model), mediaTab: true as const }
     : sceneDestination(scene, null, model);
+}
+
+/** Both navigation surfaces keep the current scene and model when reselecting a generator. */
+export function mediaNavDestination(kind: 'image' | 'video', current?: StudioDestination | null) {
+  return current?.landing && current.scene.modality === kind
+    ? mediaEditorDestination(current.scene, current.model)
+    : mediaEditorDestination(kind === 'image' ? 'text-to-image' : 'text-to-video');
 }
 
 export const needsImage = (scene: StudioScene) => 'requiresImage' in scene && scene.requiresImage;

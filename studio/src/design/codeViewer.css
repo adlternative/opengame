@@ -35,7 +35,7 @@
 }
 
 .om-design-code-line:hover {
-  background: color-mix(in srgb, var(--motion-text) 4%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 4%, transparent), var(--motion-hover));
 }
 
 .om-design-code-ln {

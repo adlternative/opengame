@@ -1,4 +1,5 @@
 import { buildGameAudioBridgeScript } from '../../../../shared/preview-bridge';
+import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
 
 const AUDIO_PREF_KEY = 'om.game-feed.audio.v1';
 
@@ -19,8 +20,7 @@ export function clampVolume(value: number): number {
 
 export function readGameAudioPref(): GameAudioPref {
   try {
-    if (typeof localStorage === 'undefined') return DEFAULT_GAME_AUDIO_PREF;
-    const raw = localStorage.getItem(AUDIO_PREF_KEY);
+    const raw = readStorage('local', AUDIO_PREF_KEY);
     if (!raw) return DEFAULT_GAME_AUDIO_PREF;
     const parsed = JSON.parse(raw) as Partial<GameAudioPref> | null;
     if (!parsed || typeof parsed !== 'object') return DEFAULT_GAME_AUDIO_PREF;
@@ -38,8 +38,8 @@ export function readGameAudioPref(): GameAudioPref {
 
 export function writeGameAudioPref(pref: GameAudioPref): void {
   try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(
+    writeStorage(
+      'local',
       AUDIO_PREF_KEY,
       JSON.stringify({
         muted: Boolean(pref.muted),

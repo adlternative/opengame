@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
+import { notifyAccountChanged, useAccountLifetime } from '../gameHostBoundary/account';
 import { gatewayRequest } from '../motion/gatewayClient';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
@@ -31,7 +32,7 @@ export function accountHandoffHookId(card: Pick<SuperAgentActionCard, 'kind' | '
 const sessions = new Map<string, HandoffSession>();
 // One continuation per key, shared by every mount: in flight or succeeded. A failed one is removed so Retry re-sends.
 const resumeRuns = new Map<string, Promise<void>>();
-/** Test-only: forget in-flight handoffs and resumed cards. */
+/** Forget in-flight handoffs and resumed cards when the account is released. */
 export function resetAccountHandoffSessions() { sessions.clear(); resumeRuns.clear(); }
 function persisted(state: AccountHandoffState) {
   return ['starting', 'signed_in', 'authorizing', 'opening_plan', 'awaiting_upgrade', 'failed'].includes(state.status);
@@ -39,6 +40,7 @@ function persisted(state: AccountHandoffState) {
 
 export function useAccountHandoff(card: SuperAgentActionCard, onResume?: AccountHandoffResume, handoffKey = card.id) {
   const cloud = useCloudWebMode();
+  const lifetime = useAccountLifetime(resetAccountHandoffSessions);
   const { refresh: refreshAccount } = useAccountSummary({ eager: false });
   const readAccount = useCallback(async (billing = false) => {
     if (!cloud) return gatewayRequest<AccountSummary>('settings/account' + (billing ? '?refresh=true' : ''));
@@ -80,7 +82,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
     if (persisted(next)) sessions.set(key.current, { state: next, entryId: entryId.current, deadline: deadline.current, plansEntryId: plansEntryId.current });
     else sessions.delete(key.current);
   }, []);
-  const isCurrent = useCallback((run: number) => mounted.current && generation.current === run, []);
+  const isCurrent = useCallback((run: number) => !lifetime?.aborted && mounted.current && generation.current === run, [lifetime]);
   // Right after sign-in the connector may report signed-in before its first billing read lands (no plan yet).
   // Read once with refresh so Free/Go accounts are not mistaken for "unknown plan" and resumed without the plans page.
   const withPlan = useCallback(async (summary: AccountSummary) => (
@@ -90,7 +92,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
   ), [readAccount, signInOnly]);
   const notify = useCallback(() => {
     notifyProvidersChanged();
-    window.dispatchEvent(new Event('motion:account-changed'));
+    notifyAccountChanged();
   }, []);
 
   // Confirms the local sign-in, then lets the reducer pick resume / plans / polling. The login POST is
@@ -202,14 +204,14 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
   const openPlans = useCallback((planUrl: string) => {
     const status = current.current.status;
     const upgradeFailed = status === 'failed' && (current.current as { phase?: string }).phase === 'upgrade';
-    if (!mounted.current || !(status === 'opening_plan' || status === 'idle' || upgradeFailed)) return;
+    if (lifetime?.aborted || !mounted.current || !(status === 'opening_plan' || status === 'idle' || upgradeFailed)) return;
     ++generation.current;
     polling.current = null;
     deadline.current = Date.now() + UPGRADE_TIMEOUT;
     plansEntryId.current = entryId.current;
     attempts.current++;
     transition({ status: 'awaiting_upgrade', planUrl });
-  }, [transition]);
+  }, [lifetime, transition]);
 
   useEffect(() => {
     const login = state.status === 'starting' || state.status === 'authorizing';
@@ -245,14 +247,14 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
   }, [state.status, refresh]);
 
   useEffect(() => {
-    if (state.status !== 'resuming') return;
+    if (state.status !== 'resuming' || (lifetime && current.current !== state)) return;
     const run = generation.current;
     const resumeKey = key.current;
     let runOnce = resumeRuns.get(resumeKey);
     if (!runOnce) {
       // Reserved before the callback runs (Strict Mode, remounts). It still runs if this mount goes away first;
       // the workspace's stable requestId keeps a re-send idempotent.
-      runOnce = Promise.resolve().then(() => resume.current?.(card, { plan: state.plan, key: resumeKey })).then(() => undefined);
+      runOnce = Promise.resolve().then(() => lifetime?.aborted ? undefined : resume.current?.(card, { plan: state.plan, key: resumeKey })).then(() => undefined);
       resumeRuns.set(resumeKey, runOnce);
       runOnce.catch(() => { if (resumeRuns.get(resumeKey) === runOnce) resumeRuns.delete(resumeKey); });
     }
@@ -262,7 +264,7 @@ export function useAccountHandoff(card: SuperAgentActionCard, onResume?: Account
       // Signed in fine; only the follow-up send failed. Retry re-sends the same continuation.
       if (isCurrent(run)) transition({ status: 'failed', reason: 'continue_failed', message: error instanceof Error ? error.message : undefined });
     });
-  }, [state, card, isCurrent, transition]);
+  }, [state, card, isCurrent, lifetime, transition]);
 
   const cancel = useCallback(async () => {
     if (current.current.status !== 'authorizing') return;

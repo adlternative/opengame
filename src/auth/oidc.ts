@@ -6,8 +6,10 @@ import {
   type JWTVerifyGetKey,
 } from 'jose';
 import { isUuid } from '../../shared/project-validation.ts';
+import { isSpaRoutePath } from '../../shared/spa-routes.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
+import type { OidcAttempt } from './oidc-diagnostics.ts';
 import type { AppConfig } from '../infra/config.ts';
 import type { AmrPilotAuthClient, AmrPilotIdentity } from './amr-pilot-auth.ts';
 import type { AmrIdentityClient } from './amr-identity.ts';
@@ -108,17 +110,52 @@ export function verifyPkceS256(codeVerifier: string, expectedChallenge: string):
   return timingSafeStringEqual(computed, expectedChallenge);
 }
 
+export interface VerifiedOidcTransaction {
+  popup: boolean;
+  trackingSuppressed: boolean;
+  popupAttemptId?: string;
+  returnTo: string;
+  hookId?: string;
+  entryId?: string;
+}
+
+interface CallbackContext {
+  state: string;
+  txCookieValue?: string | null;
+  iss?: string | null;
+  attempt: OidcAttempt;
+  onTransactionVerified?: (meta: VerifiedOidcTransaction) => void;
+}
+
 interface OidcTransactionRecord {
+  trackingSuppressed?: boolean;
+  attemptId?: string;
+  hookId?: string;
+  entryId?: string;
   nonce: string;
   codeVerifier: string;
   returnTo: string;
   txSecretHash: string;
   popup?: boolean;
   popupAttemptId?: string;
+  previousUserId?: string;
   createdAt: number;
 }
 
-const OIDC_TX_TTL_SEC = 600; // 10 minutes
+export const OIDC_TX_TTL_SEC = 600;
+export const OIDC_RESTART_TTL_SEC = 1800;
+
+function restartKey(state: string, secret: string) {
+  return 'om:oidc:restart:' + sha256Hex(JSON.stringify([state, secret]));
+}
+
+// Never resume an authorization, checkout, CLI consent or other service endpoint
+// after the original transaction expires. Only a Studio navigation can survive.
+function studioDestination(raw: string) {
+  const target = new URL(assertSafeReturnTo(raw), 'https://local.invalid');
+  if (!isSpaRoutePath(target.pathname)) return '/';
+  return assertSafeReturnTo(target.pathname + target.search + target.hash);
+}
 
 export function oidcTxCacheKey(state: string): string {
   return `om:oidc:tx:${state}`;
@@ -253,12 +290,15 @@ export class OidcService {
       statePrefix?: string;
       popup?: boolean;
       popupAttemptId?: string;
+      previousUserId?: string;
       v2Handoff?: Record<string, string>;
+      trackingSuppressed?: boolean;
     } = {},
   ): Promise<{
     authorizationUrl: string;
     state: string;
     txCookieValue: string;
+    restartSecret?: string;
   }> {
     const doc = await this.discover();
     // An optional prefix lets the callback classify the attempt (e.g. silent sign-in) before reading any cookie.
@@ -273,10 +313,28 @@ export class OidcService {
       returnTo: assertSafeReturnTo(returnTo),
       txSecretHash: sha256Hex(txCookieValue),
       ...(options.popup ? { popup: true } : {}),
+      ...(options.previousUserId ? { previousUserId: options.previousUserId } : {}),
       ...(options.popup && options.popupAttemptId ? { popupAttemptId: options.popupAttemptId } : {}),
+      attemptId: options.v2Handoff?.attempt_id,
+      hookId: options.v2Handoff?.hook_id,
+      entryId: options.v2Handoff?.entry_id,
+      trackingSuppressed: options.trackingSuppressed,
       createdAt: Date.now(),
     };
     await this.cache.set(oidcTxCacheKey(state), JSON.stringify(txRecord), OIDC_TX_TTL_SEC);
+
+    // A separate, browser-bound bookmark cannot be used for code exchange.
+    // Losing this optional cache write only drops the destination on expiry.
+    let restartSecret: string | undefined;
+    if (!options.popup && options.prompt !== 'none' && this.cache.getdel) {
+      const destination = studioDestination(txRecord.returnTo);
+      if (destination !== '/') {
+        const secret = randomBase64Url(24);
+        const record = JSON.stringify({ destination, createdAt: txRecord.createdAt });
+        restartSecret = await this.cache.set(restartKey(state, secret), record, OIDC_RESTART_TTL_SEC)
+          .then(() => secret, () => undefined);
+      }
+    }
 
     const authUrl = new URL(doc.authorization_endpoint);
     authUrl.searchParams.set('response_type', 'code');
@@ -302,7 +360,20 @@ export class OidcService {
       authorizationUrl: authUrl.toString(),
       state,
       txCookieValue,
+      restartSecret,
     };
+  }
+
+  // Consume on the first matching callback, including success or cancellation.
+  // An early cache miss is not evidence that ten minutes have elapsed.
+  async takeRestartDestination(state: string, secret: string, iss: string | null): Promise<string | undefined> {
+    const raw = await this.cache.getdel?.(restartKey(state, secret));
+    if (!raw || (iss && iss !== (this.cachedDiscovery?.doc.issuer ?? this.cfg.issuer))) return;
+    const { destination, createdAt } = JSON.parse(raw);
+    const age = Date.now() - createdAt;
+    if (typeof destination === 'string' && age >= OIDC_TX_TTL_SEC * 1000 && age < OIDC_RESTART_TTL_SEC * 1000) {
+      return studioDestination(destination);
+    }
   }
 
   // The browser knows the OIDC transaction secret, but receives the session token
@@ -323,88 +394,62 @@ export class OidcService {
     return { binding, token: `${binding}.${sha256Hex(`${salt}:${txSecret}`)}` };
   }
 
-  /**
-   * Resolves an OIDC authorization error callback (such as `login_required` or `access_denied`
-   * when the user clicks "Cancel" on the IdP login screen).
-   *
-   * Security guarantees:
-   * - Always consumes the single-use `state` transaction in cache so it cannot be replayed.
-   * - Rejects non-cancellation errors and mismatched RFC 9207 `iss` values with 401 `UNAUTHORIZED`.
-   * - Honors `tx.returnTo` (with `verified: true`) only when the single-use `state` and
-   *   `om_oidc_tx` cookie binding match.
-   * - When a known cancellation error arrives with an expired, already-consumed, missing, or
-   *   cross-tab-overwritten transaction, falls back safely to `{ returnTo: '/', verified: false }`
-   *   without trusting any caller-controlled redirect target or creating a session.
-   */
-  async resolveCancelledCallback(input: {
-    state: string;
-    txCookieValue?: string | null;
-    iss?: string | null;
-    error: string;
-    onTransactionVerified?: (meta: { popup: boolean; popupAttemptId?: string; returnTo: string }) => void;
-  }): Promise<{ returnTo: string; verified: boolean; popup: boolean; popupAttemptId?: string }> {
-    const key = input.state ? oidcTxCacheKey(input.state) : null;
-    const rawTx = key ? await this.cache.get(key) : null;
-    if (key) {
-      await this.cache.del(key); // Single-use transaction — never allow replay after error callback
-    }
+  private async consumeTransaction(input: CallbackContext): Promise<OidcTransactionRecord | null> {
+    if (!input.state) return null;
+    const key = oidcTxCacheKey(input.state);
+    input.attempt.reason = 'transaction_store_failed';
+    const raw = this.cache.getdel ? await this.cache.getdel(key) : await this.cache.get(key);
+    if (!this.cache.getdel) await this.cache.del(key);
 
-    // Verify single-use state + cookie binding before checking error kind so verified popup
-    // transactions returning non-cancellation IdP errors (e.g. server_error) can still render
-    // a clean popup error page instead of stranding the popup on raw JSON.
-    let verifiedTx: { returnTo: string; popup: boolean; popupAttemptId?: string } | null = null;
-    if (rawTx && input.txCookieValue) {
-      try {
-        const tx = JSON.parse(rawTx) as OidcTransactionRecord;
-        if (timingSafeStringEqual(sha256Hex(input.txCookieValue), tx.txSecretHash)) {
-          verifiedTx = {
-            returnTo: assertSafeReturnTo(tx.returnTo),
-            popup: Boolean(tx.popup),
-            popupAttemptId: tx.popupAttemptId,
-          };
-          input.onTransactionVerified?.(verifiedTx);
-        }
-      } catch {
-        verifiedTx = null;
-      }
+    input.attempt.reason = 'transaction_missing_or_expired';
+    if (!raw) return null;
+    let tx: OidcTransactionRecord;
+    try {
+      tx = JSON.parse(raw);
+    } catch {
+      input.attempt.reason = 'state_failed';
+      return null;
     }
+    if (!Number.isFinite(tx?.createdAt) || Date.now() - tx.createdAt >= OIDC_TX_TTL_SEC * 1000) return null;
+    input.attempt.reason = 'binding_failed';
+    if (!input.txCookieValue || typeof tx.txSecretHash !== 'string' ||
+        !timingSafeStringEqual(sha256Hex(input.txCookieValue), tx.txSecretHash)) return null;
 
+    // Only a bound server transaction can supply the random cross-service correlation id.
+    if (isUuid(tx.attemptId)) input.attempt.id = tx.attemptId;
+    tx.returnTo = assertSafeReturnTo(tx.returnTo);
+    input.onTransactionVerified?.({
+      popup: Boolean(tx.popup), popupAttemptId: tx.popupAttemptId, returnTo: tx.returnTo,
+      hookId: tx.hookId, entryId: tx.entryId,
+      trackingSuppressed: tx.trackingSuppressed !== false,
+    });
+    return tx;
+  }
+
+  /** Only a verified cancellation can resume its destination or close a popup. */
+  async resolveCancelledCallback(input: CallbackContext & { error: string }): Promise<{
+    returnTo: string; verified: boolean; popup: boolean; popupAttemptId?: string;
+  }> {
+    const tx = await this.consumeTransaction(input);
     if (!OIDC_CANCELLED_ERRORS.has(input.error)) {
-      throw new CloudError('UNAUTHORIZED', `OIDC authorization failed: ${input.error}`, {
-        status: 401,
-      });
+      if (tx) input.attempt.reason = 'authorization_failed';
+      throw new CloudError('UNAUTHORIZED', 'OIDC authorization failed', { status: 401 });
     }
-
-    if (input.iss) {
-      const expectedIssuer = this.cachedDiscovery?.doc.issuer ?? this.cfg.issuer;
-      if (input.iss !== expectedIssuer) {
-        throw new CloudError('UNAUTHORIZED', 'OIDC callback issuer mismatch', { status: 401 });
-      }
+    if (input.iss && input.iss !== (this.cachedDiscovery?.doc.issuer ?? this.cfg.issuer)) {
+      input.attempt.reason = 'state_failed';
+      throw new CloudError('UNAUTHORIZED', 'OIDC callback issuer mismatch', { status: 401 });
     }
-
-    if (!verifiedTx) {
-      return { returnTo: '/', verified: false, popup: false };
-    }
-
-    return {
-      returnTo: verifiedTx.returnTo,
-      verified: true,
-      popup: verifiedTx.popup,
-      popupAttemptId: verifiedTx.popupAttemptId,
-    };
+    if (!tx) return { returnTo: '/', verified: false, popup: false };
+    return { returnTo: tx.returnTo, verified: true, popup: Boolean(tx.popup), popupAttemptId: tx.popupAttemptId };
   }
 
   async completeCallback(
     store: AuthStore,
-    input: {
+    input: CallbackContext & {
       code: string;
-      state: string;
-      txCookieValue?: string | null;
-      iss?: string | null;
       error?: string | null;
       amrIdentity?: AmrIdentityClient;
       amrPilotAuth?: AmrPilotAuthClient;
-      onTransactionVerified?: (meta: { popup: boolean; popupAttemptId?: string; returnTo: string }) => void;
     },
   ): Promise<{
     membership: MembershipResolution;
@@ -412,54 +457,41 @@ export class OidcService {
     returnTo: string;
     popup: boolean;
     popupAttemptId?: string;
+    sameAccount: boolean;
     oneTapVerified: boolean;
     idToken: string;
     motionSessionProof: string | null;
     amrPilotIdentity?: AmrPilotIdentity;
   }> {
     if (input.error) {
-      if (input.state) {
-        await this.cache.del(oidcTxCacheKey(input.state));
-      }
-      throw new CloudError('UNAUTHORIZED', `OIDC authorization failed: ${input.error}`, {
-        status: 401,
-      });
+      if (input.state) await this.cache.del(oidcTxCacheKey(input.state));
+      input.attempt.reason = 'authorization_failed';
+      throw new CloudError('UNAUTHORIZED', 'OIDC authorization failed', { status: 401 });
     }
-
-    if (!input.code || !input.state || !input.txCookieValue) {
-      throw new CloudError('UNAUTHORIZED', 'Missing OIDC callback parameters or state cookie', {
-        status: 401,
-      });
+    if (!input.code || !input.state) {
+      throw new CloudError('UNAUTHORIZED', 'Missing OIDC callback parameters', { status: 401 });
     }
-
-    const key = oidcTxCacheKey(input.state);
-    const rawTx = await this.cache.get(key);
-    await this.cache.del(key); // Single-use transaction
-    if (!rawTx) {
-      throw new CloudError('UNAUTHORIZED', 'OIDC login session expired or invalid state', {
-        status: 401,
-      });
+    if (!input.txCookieValue) {
+      // Without a browser binding, do not consume a still-live code transaction.
+      input.attempt.reason = 'transaction_store_failed';
+      input.attempt.reason = await this.cache.get(oidcTxCacheKey(input.state))
+        ? 'binding_failed' : 'transaction_missing_or_expired';
+      throw new CloudError('UNAUTHORIZED', 'Missing OIDC state cookie', { status: 401 });
     }
-
-    let tx: OidcTransactionRecord;
-    try {
-      tx = JSON.parse(rawTx) as OidcTransactionRecord;
-    } catch {
-      throw new CloudError('UNAUTHORIZED', 'Corrupted OIDC state transaction', { status: 401 });
-    }
-
-    if (!timingSafeStringEqual(sha256Hex(input.txCookieValue), tx.txSecretHash)) {
-      throw new CloudError('UNAUTHORIZED', 'OIDC login state binding mismatch', { status: 401 });
+    const tx = await this.consumeTransaction(input);
+    if (!tx) {
+      throw new CloudError('UNAUTHORIZED', 'OIDC login session expired or invalid state', { status: 401 });
     }
     const popup = Boolean(tx.popup);
     const popupAttemptId = tx.popupAttemptId;
-    const safeReturnTo = assertSafeReturnTo(tx.returnTo);
-    input.onTransactionVerified?.({ popup, popupAttemptId, returnTo: safeReturnTo });
-
+    const safeReturnTo = tx.returnTo;
+    input.attempt.reason = 'discovery_failed';
     const doc = await this.discover();
     if (input.iss && input.iss !== doc.issuer) {
+      input.attempt.reason = 'state_failed';
       throw new CloudError('UNAUTHORIZED', 'OIDC callback issuer mismatch', { status: 401 });
     }
+    input.attempt.reason = 'exchange_failed';
     const form = new URLSearchParams();
     form.set('grant_type', 'authorization_code');
     form.set('code', input.code);
@@ -481,10 +513,11 @@ export class OidcService {
     });
 
     if (!tokenRes.ok) {
+      const unavailable = tokenRes.status >= 500;
       throw new CloudError(
-        'UNAUTHORIZED',
+        unavailable ? 'SERVICE_UNAVAILABLE' : 'UNAUTHORIZED',
         `OIDC token exchange failed with HTTP ${tokenRes.status}`,
-        { status: 401, cause: { upstreamStatus: tokenRes.status } },
+        { status: unavailable ? 502 : 401, cause: { upstreamStatus: tokenRes.status } },
       );
     }
 
@@ -495,6 +528,7 @@ export class OidcService {
       });
     }
 
+    input.attempt.reason = 'id_token_failed';
     let payload: JWTPayload;
     try {
       payload = await this.verifyIdToken(tokenJson.id_token, doc);
@@ -503,6 +537,7 @@ export class OidcService {
     }
 
     if (typeof payload.nonce !== 'string' || !timingSafeStringEqual(payload.nonce, tx.nonce)) {
+      input.attempt.reason = 'binding_failed';
       throw new CloudError('UNAUTHORIZED', 'OIDC id_token nonce mismatch', { status: 401 });
     }
 
@@ -510,6 +545,7 @@ export class OidcService {
     if (!sub) {
       throw new CloudError('UNAUTHORIZED', 'OIDC id_token missing subject claim', { status: 401 });
     }
+    input.attempt.reason = 'identity_failed';
     const amrPilotIdentity = await input.amrPilotAuth?.resolveIdentity(sub);
     const email = readStringClaim(payload, this.cfg.claimEmail);
     const displayName =
@@ -545,7 +581,7 @@ export class OidcService {
         ? payload.motion_session_proof.trim()
         : null;
 
-    return { membership, isNewUser: !existedBefore, returnTo: safeReturnTo, popup, popupAttemptId, oneTapVerified, idToken: tokenJson.id_token, motionSessionProof, amrPilotIdentity };
+    return { membership, sameAccount: tx.previousUserId === membership.user.id, isNewUser: !existedBefore, returnTo: safeReturnTo, popup, popupAttemptId, oneTapVerified, idToken: tokenJson.id_token, motionSessionProof, amrPilotIdentity };
   }
 
   /**

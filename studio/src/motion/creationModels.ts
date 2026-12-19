@@ -127,15 +127,15 @@ export function creationModels(
   const nb3Hub = templateModelId === 'hub:nano-banana-3';
   const nb3Provider = providers.find(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment');
   const nb3Strict = nb3Hub && (!nb3Provider || nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free');
-  const preferred = pinned ?? (modelId && !featureScene ? undefined
-    : nb3Strict ? templateMatch(available) ?? templateMatch(compatible)
+  const automatic = nb3Strict ? templateMatch(available) ?? templateMatch(compatible)
     : templateMatch(available) ?? recommended(available)
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
       ?? templateMatch(accountPreviews) ?? recommended(accountPreviews) ?? accountPreviews[0]
-      ?? (scene ? templateMatch(compatible) ?? recommended(compatible) ?? compatible[0] : undefined));
+      ?? (scene ? templateMatch(compatible) ?? recommended(compatible) ?? compatible[0] : undefined);
+  const preferred = pinned ?? (modelId && !featureScene ? undefined : automatic);
   const selected = available.find(model => model.id === preferred?.id);
   const choices = scene ? compatible : available;
-  return { available, selected, choices, compatible, preferred, accountPrompt };
+  return { available, selected, choices, compatible, preferred, automatic, accountPrompt };
 }
 
 /**

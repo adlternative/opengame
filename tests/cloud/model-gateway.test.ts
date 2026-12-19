@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { Hono } from 'hono';
 import sharp from 'sharp';
 import { mediaType } from '../../gateway/network.ts';
+import { apiUrl } from '../../shared/api-paths.ts';
 import {
   InMemoryAuthStore,
   SESSION_COOKIE_NAME,
@@ -1599,6 +1600,41 @@ describe('OpenDesignModelGateway Direct S2S HTTP Contract (Zero vela-cli / Zero 
 });
 
 describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
+  it('returns the signed-in image resolution cap for the requested model without caching account data', async () => {
+    const config = makeGatewayConfig();
+    const authStore = new InMemoryAuthStore();
+    const { user, workspace } = authStore.seedWorkspace({ role: 'owner' });
+    const session = await createBrowserSession(authStore, { userId: user.id, workspaceId: workspace.id });
+    const gateway = createPlatformModelGateway(config);
+    const app = new Hono<AuthEnv>();
+    app.use('/motion-api/*', createAuthMiddleware({ config, store: authStore }));
+    app.route('/motion-api/account', createAccountRoutes({ config, authStore, gateway }));
+    const path = apiUrl('account/resolution-cap');
+    assert.equal((await app.request(path)).status, 401);
+    for (const [plan, modelId, cap, unavailable] of [
+      ['plus', 'nano-banana-2-lite', '1K', false],
+      ['Go Plus', 'gpt-image-2.0', '2K', false],
+      ['plus', 'gpt-image-2', '2K', false],
+      ['plus', 'gpt-image-2.6-flare', '1K', false],
+      ['pro', '', '2K', false],
+      ['go_max', 'nano-banana-2-lite', '4K', false],
+      ['free', 'nano-banana-2-lite', null, false],
+      ['max', 'nano-banana-2-lite', null, true],
+    ] as const) {
+      gateway.getBillingSummary = async (ctx) => {
+        assert.equal(ctx.workspaceId, workspace.id);
+        return { plan, mediaEntitlement: 'unknown', unavailable };
+      };
+      const response = await app.request(modelId ? path + '?modelId=' + modelId : path, {
+        headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` },
+      });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      assert.equal(response.headers.get('vary'), 'Cookie, Authorization');
+      assert.deepEqual(await response.json(), { cap });
+    }
+  });
+
   it('enforces RBAC + strict scope checks on model defaults and workspace switch', async () => {
     const config = makeGatewayConfig();
     const authStore = new InMemoryAuthStore();

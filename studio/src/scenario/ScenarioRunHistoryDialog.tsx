@@ -16,7 +16,7 @@ import { scenarioClient } from './scenarioClient';
 import { scenarioCover } from './scenarioCovers';
 import { makeScenarioRequestId } from './useScenarioRun';
 
-export const RUN_HISTORY_KEEP_LATEST = 5;
+const RUN_HISTORY_KEEP_LATEST = 5;
 const RUN_HISTORY_PAGE_SIZE = 12;
 
 export type ScenarioRunHistoryDialogProps = {

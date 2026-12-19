@@ -187,6 +187,28 @@ test('release packaging rejects floating npm versions, lock drift, unpinned nati
   assert.throws(() => checkReleaseLocks(pkg, lock, browser), /Browser must match/);
 });
 
+test('checkReleaseLocks accepts pinned npm package aliases and rejects floating or mismatched aliases', async () => {
+  const pkg = await json('package.json'), lock = await json('package-lock.json'), runtime = await json('scripts/runtime-lock.json');
+  const pinned = structuredClone(pkg), pinnedLock = structuredClone(lock);
+  for (const group of ['dependencies', 'devDependencies']) {
+    for (const [name, version] of Object.entries(pinned[group] || {})) {
+      if (typeof version === 'string' && /^[\^~]/.test(version)) {
+        const resolved = pinnedLock.packages['node_modules/' + name].version;
+        pinned[group][name] = resolved;
+        pinnedLock.packages[''][group][name] = resolved;
+      }
+    }
+  }
+  checkReleaseLocks(pinned, pinnedLock, runtime);
+  const floatingAlias = structuredClone(pinned), floatingAliasLock = structuredClone(pinnedLock);
+  floatingAlias.devDependencies['open-design-ui-tabs'] = 'npm:open-design-ui@^0.2.2';
+  floatingAliasLock.packages[''].devDependencies['open-design-ui-tabs'] = 'npm:open-design-ui@^0.2.2';
+  assert.throws(() => checkReleaseLocks(floatingAlias, floatingAliasLock, runtime), /exact npm/);
+  const wrongTargetLock = structuredClone(pinnedLock);
+  wrongTargetLock.packages['node_modules/open-design-ui-tabs'].name = 'other-ui';
+  assert.throws(() => checkReleaseLocks(pinned, wrongTargetLock, runtime), /Resolved npm package/);
+});
+
 test('test npm artifacts contain their application, locked manifest and no bundled native runtime', { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'motion-npm-pack-'));
   const before = await readFile('package.json', 'utf8');

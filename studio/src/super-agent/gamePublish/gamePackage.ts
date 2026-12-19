@@ -1,3 +1,4 @@
+import { downloadGameFile } from '../gameDownload';
 /**
  * Builds real packages in the browser from the game's own files:
  *  - prefers `/motion-api/games/:id/export` for platform zips so workspace library assets
@@ -11,21 +12,21 @@
  * Every check result is measured on the file the user downloads.
  */
 import { TAPTAP_ZIP_LIMIT } from '../../../../shared/taptap-publish';
+import { fetchHostedChannelPackage } from './hostedChannelPackage';
+import { getGameFetch } from '../../gameHostBoundary/api';
 import { parse, type Literal, type Node } from 'acorn';
 import {
   buildMiniGameAdsConfig,
   buildMiniGameBridgeScript,
   countConfiguredMiniGameUnits,
   injectMiniGameBridgeHtml,
-  MINIGAME_ADS_CONFIG_FILE,
-  MINIGAME_BRIDGE_SCRIPT_FILE,
+  MINIGAME_ADS_CONFIG_FILE, MINIGAME_BRIDGE_SCRIPT_FILE,
 } from '../../../../shared/game-sdk/minigame-bridge';
 import {
   buildOpenPaaSAdsConfig,
   buildOpenPaaSBridgeScript,
   injectOpenPaaSBridgeHtml,
-  OPENPAAS_ADS_CONFIG_FILE,
-  OPENPAAS_BRIDGE_SCRIPT_FILE,
+  OPENPAAS_ADS_CONFIG_FILE, OPENPAAS_BRIDGE_SCRIPT_FILE,
   type OpenPaaSExportUnits,
 } from '../../../../shared/game-sdk/openpaas-bridge';
 import {
@@ -655,7 +656,7 @@ type LoaderArgs = [revision?: string, fetchImpl?: typeof fetch] | [fetchImpl?: t
 export function gameReader(gameId: string, ...[first, second]: LoaderArgs) {
   const base = `/motion-api/games/${encodeURIComponent(gameId)}`;
   let pinnedRevision = typeof first === 'string' ? first : typeof second === 'string' ? second : undefined;
-  const fetchImpl = typeof first === 'function' ? first : typeof second === 'function' ? second : fetch;
+  const fetchImpl = typeof first === 'function' ? first : typeof second === 'function' ? second : getGameFetch()!;
   const play = new URL(base + '/play/', location.origin);
   const readAsset = async (ref: string) => {
     const url = new URL(ref, play);
@@ -726,7 +727,7 @@ export async function buildTaptapPackage(gameId: string, slug: string, revision?
 
 export function gamePackageFetch(gameId: string, ...[first, second]: LoaderArgs): typeof fetch {
   const revision = typeof first === 'string' ? first : typeof second === 'string' ? second : undefined;
-  const read = typeof first === 'function' ? first : typeof second === 'function' ? second : fetch;
+  const read = typeof first === 'function' ? first : typeof second === 'function' ? second : getGameFetch()!;
   if (!revision) return read;
   const root = '/motion-api/games/' + encodeURIComponent(gameId) + '/';
   return async (input, init) => {
@@ -1214,7 +1215,7 @@ async function listGameOwnedPaths(gameId: string, fetchImpl: typeof fetch): Prom
  */
 export async function loadGameExport(
   gameId: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = getGameFetch()!,
   options: { target?: GamePackageTarget; bundle?: 'default' | 'es2017' } = {},
 ): Promise<LoadedGameDirectory | null> {
   const isPlaygama = options.target === 'playgama';
@@ -2706,7 +2707,7 @@ export async function buildPlatformPackage(
   gameId: string,
   target: Exclude<GamePackageTarget, 'playable' | 'taptap-store'>,
   slug: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = getGameFetch()!,
   options: PlatformPackageOptions = {},
 ): Promise<GamePackageResult> {
   if (target === 'crazygames') {
@@ -2991,7 +2992,7 @@ export async function buildPlatformPackage(
 export async function buildPlayablePackage(
   gameId: string,
   input: Omit<PlayableBuildInput, 'html' | 'network'> & { networkName: string; slug: string },
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = getGameFetch()!,
 ): Promise<GamePackageResult> {
   const loaded = await loadGameHtml(gameId, fetchImpl);
   const network = playableNetwork(input.networkName);
@@ -3033,29 +3034,10 @@ export function gameSlug(title: string, gameId: string): string {
 /** Saves the package with the browser's download. */
 export function downloadPackage(result: Pick<GamePackageResult, 'blob' | 'fileName'>) {
   const url = URL.createObjectURL(result.blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = result.fileName;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
+  downloadGameFile(url, result.fileName);
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-/** Build from one authorized source revision and download the package validated by the server. */
-export async function buildHostedChannelPackage(gameId: string, params: URLSearchParams): Promise<GamePackageResult> {
-  params.set('report', '1');
-  const base = '/motion-api/games/' + encodeURIComponent(gameId) + '/export';
-  const response = await fetch(base + '?' + params, { cache: 'no-store' });
-  if (!response.ok) throw new Error('Channel export failed (' + response.status + ')');
-  const report = await response.json() as {
-    fileName: string; bytes: number; limitBytes?: number; downloadUrl: string;
-    checks: Array<{ label: string; detail: string; tone: GamePackageCheck['tone'] }>;
-  };
-  const download = new URL(report.downloadUrl, location.origin);
-  if (download.origin !== location.origin || download.pathname !== base) throw new Error('Invalid game download URL');
-  const result = await fetch(download.href, { cache: 'no-store' });
-  if (!result.ok) throw new Error('Game download failed (' + result.status + ')');
-  return { fileName: report.fileName, bytes: report.bytes, limitBytes: report.limitBytes, blob: await result.blob(),
-    checks: report.checks.map(check => ({ label: check.label, value: check.detail, tone: check.tone })) };
+export function buildHostedChannelPackage(gameId: string, params: URLSearchParams): Promise<GamePackageResult> {
+  return fetchHostedChannelPackage('/motion-api/games/' + encodeURIComponent(gameId) + '/export', params);
 }

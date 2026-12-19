@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { GameRemixFileOverride, GameRemixSpec, GameRemixState } from '../shared/game-contract.ts';
+import { markSafeClientHttpError } from '../shared/game-error.ts';
 
 export type RemixFiles = {
   read(path: string): Promise<Buffer>;
@@ -44,7 +45,7 @@ export async function compileRemixArtwork(
   const desired = new Map<string, { slot: string; src: string; bytes: Buffer }>();
   for (const [slot, { src }] of Object.entries(overrides)) {
     const target = slotFile(spec, skin, slot);
-    if (!target) throw Object.assign(new Error('Invalid skin artwork path'), { status: 400 });
+    if (!target) throw markSafeClientHttpError(new Error('Invalid skin artwork path'), 400);
     // When a preset is the template's own slot, restoring the stock file serves the preset directly.
     if (src === target) continue;
     let bytes = await files.read(src);

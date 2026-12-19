@@ -28,7 +28,7 @@ const testPilotAccess = (client: unknown) => {
   return { sessionKey: 'session-test', open: async () => lease(), adopt: async () => lease(), discard: async () => {} };
 };
 
-type Received = { sessionId: string; requestId: string; text: string; recordOnDisk: any; mediaPolicy?: unknown };
+type Received = { sessionId: string; requestId: string; text: string; recordOnDisk: any; mediaPolicy?: unknown; controlled?: boolean };
 type ProjectInput = { shelfProjectId: string; name: string; access: 'rw' | 'ro' };
 type Mount = { name: string; shelfProjectId: string; path: string; writable: boolean };
 type Created = { requestId: string; modelProvider: string; modelId: string; instructions: string; projects?: ProjectInput[] };
@@ -56,6 +56,12 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
   const sessions = new Map<string, Map<string, string>>();
   const created = new Map<string, Created & { sessionId: string }>();
   const received: Received[] = [];
+  const approvalSnapshots = new Map<string, {
+    approvalsRevision: number;
+    consentRevision: number;
+    approvals: Array<Record<string, unknown>>;
+  }>();
+  const approvalDecisions: Array<{ sessionId: string; approvalId: string; body: Record<string, unknown> }> = [];
   const reply = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -110,11 +116,77 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
       if (!session || !sessions.has(sessionId)) return reply(res, 404, { error: { code: 'not_found' } });
       return reply(res, 200, { sessionId, state: 'idle', createdBy: null, reason: null, queuedInput: false, mounts: readMounts(session) });
     }
-    const match = /^\/v1\/sessions\/([^/]+)\/(inputs|events|history)$/.exec(url.pathname);
+    const turnApprovalsMatch = /^\/v1\/sessions\/([^/]+)\/inputs\/([^/]+)\/approvals$/.exec(url.pathname);
+    if (req.method === 'GET' && turnApprovalsMatch) {
+      const sessionId = decodeURIComponent(turnApprovalsMatch[1]);
+      const turnReqId = decodeURIComponent(turnApprovalsMatch[2]);
+      const sessionInputs = sessions.get(sessionId);
+      if (!sessionInputs || !sessionInputs.has(turnReqId)) return reply(res, 404, { error: { code: 'not_found' } });
+      const key = `${sessionId}:${turnReqId}`;
+      const state = approvalSnapshots.get(key) ?? { approvalsRevision: 0, consentRevision: 0, approvals: [] };
+      const since = url.searchParams.get('sinceRevision');
+      const inputState = isComplete() ? 'completed' : 'processing';
+      if (since !== null && Number(since) === state.approvalsRevision) {
+        return reply(res, 200, {
+          unchanged: true,
+          inputState,
+          approvalsRevision: state.approvalsRevision,
+          consentRevision: state.consentRevision,
+        });
+      }
+      return reply(res, 200, {
+        sessionId,
+        requestId: turnReqId,
+        runId: `run-${turnReqId}`,
+        inputState,
+        effectiveMediaPolicy: { version: 1, mode: 'ask', failFastOnApproval: false, approvalTimeoutMs: 300_000 },
+        scopeRevisions: { workspace: 0, actor: 0, session: 0 },
+        approvalsRevision: state.approvalsRevision,
+        consentRevision: state.consentRevision,
+        approvals: state.approvals,
+      });
+    }
+    const decisionMatch = /^\/v1\/sessions\/([^/]+)\/approvals\/([^/]+)\/decision$/.exec(url.pathname);
+    if (req.method === 'POST' && decisionMatch) {
+      const sessionId = decodeURIComponent(decisionMatch[1]);
+      const approvalId = decodeURIComponent(decisionMatch[2]);
+      const body = await readBody(req) as { decision: 'approve' | 'decline'; expectedRevision: number };
+      for (const [key, state] of approvalSnapshots.entries()) {
+        if (!key.startsWith(`${sessionId}:`)) continue;
+        const idx = state.approvals.findIndex(item => item.approvalId === approvalId);
+        if (idx < 0) continue;
+        const record = state.approvals[idx] as Record<string, unknown>;
+        if (record.status !== 'pending') {
+          return reply(res, 409, { error: { code: 'approval_terminal', details: { approval: record, approvalsRevision: state.approvalsRevision, consentRevision: state.consentRevision } } });
+        }
+        if (record.revision !== body.expectedRevision) {
+          return reply(res, 409, { error: { code: 'approval_revision_conflict', details: { approval: record, approvalsRevision: state.approvalsRevision, consentRevision: state.consentRevision } } });
+        }
+        approvalDecisions.push({ sessionId, approvalId, body });
+        const updated = {
+          ...record,
+          status: body.decision === 'approve' ? 'approved' : 'declined',
+          revision: Number(record.revision) + 1,
+          updatedAt: new Date().toISOString(),
+        };
+        state.approvals[idx] = updated;
+        state.approvalsRevision += 1;
+        return reply(res, 200, {
+          approval: updated,
+          idempotentReplay: false,
+          approvalsRevision: state.approvalsRevision,
+          consentRevision: state.consentRevision,
+          alwaysAllowGranted: false,
+          batchApprovedIds: [],
+        });
+      }
+      return reply(res, 404, { error: { code: 'not_found' } });
+    }
+    const match = /^\/v1\/sessions\/([^/]+)\/(inputs|controlled-inputs|events|history)$/.exec(url.pathname);
     const inputs = match ? sessions.get(decodeURIComponent(match[1])) : undefined;
     if (!match || !inputs) return reply(res, 404, { error: { code: 'not_found' } });
     const sessionId = decodeURIComponent(match[1]);
-    if (req.method === 'GET' && match[2] !== 'inputs') {
+    if (req.method === 'GET' && match[2] !== 'inputs' && match[2] !== 'controlled-inputs') {
       const after = Number(url.searchParams.get('after'));
       const { frames } = timeline(inputs);
       const shown = frames.filter(frame => frame.at >= after);
@@ -130,8 +202,25 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
     if (req.method === 'POST') {
       const body = await readBody(req);
       if (typeof body.text !== 'string' || body.text.includes('\0')) return reply(res, 400, { error: { code: 'invalid_request' } });
-      received.push({ sessionId, requestId: body.requestId, text: body.text, mediaPolicy: body.mediaPolicy, recordOnDisk: await readRecord() });
+      const controlled = match[2] === 'controlled-inputs';
+      received.push({ sessionId, requestId: body.requestId, text: body.text, mediaPolicy: body.mediaPolicy, controlled, recordOnDisk: await readRecord() });
       if (!inputs.has(body.requestId)) inputs.set(body.requestId, body.text);
+      if (controlled) {
+        return reply(res, 200, {
+          commandId: `cmd-${body.requestId}`,
+          requestId: body.requestId,
+          runId: `run-${body.requestId}`,
+          effectiveMediaPolicy: {
+            version: 1,
+            mode: body.mediaPolicy?.mode ?? 'ask',
+            failFastOnApproval: Boolean(body.mediaPolicy?.failFastOnApproval),
+            approvalTimeoutMs: Number(body.mediaPolicy?.approvalTimeoutMs ?? 300_000),
+          },
+          scopeRevisions: { workspace: 0, actor: 0, session: 0 },
+          approvalsRevision: 0,
+          consentRevision: 0,
+        });
+      }
       return reply(res, 200, { commandId: `cmd-${body.requestId}` });
     }
     const requestId = url.searchParams.get('requestId') ?? '';
@@ -144,7 +233,7 @@ function startPilot(readRecord: () => Promise<any>, isComplete = () => true,
     const revisions = completed && session ? revisionsFor(requestId, session) : undefined;
     return reply(res, 200, { requestId, state: completed ? 'completed' : 'processing', finalCursor, reason: null, ...(revisions ? { revisions } : {}) });
   });
-  return { server, sessions, created, received, requests };
+  return { server, sessions, created, received, requests, approvalSnapshots, approvalDecisions };
 }
 
 test('the API scrape counts each settled Pilot turn once across retries and alert thresholds', t => fixture(async store => {
@@ -493,8 +582,17 @@ test('cloud paid media policy reaches the real SDK HTTP body and policy denials 
       const finished = await service.waitForChat(chat.id);
       assert.equal(finished.state, 'idle', finished.error);
       const sent = pilot.received.at(-1)!;
-      assert.deepEqual(sent.mediaPolicy, { version: 1, mode });
-      assert.deepEqual(sent.recordOnDisk.remote.activeInput.mediaPolicy, sent.mediaPolicy);
+      if (mode === 'ask') {
+        assert.equal(sent.controlled, true);
+        assert.equal((sent.mediaPolicy as any)?.version, 1);
+        assert.equal((sent.mediaPolicy as any)?.mode, 'ask');
+        assert.equal((sent.mediaPolicy as any)?.failFastOnApproval, false);
+        assert.equal((sent.mediaPolicy as any)?.approvalTimeoutMs, 300_000);
+        assert.deepEqual(sent.recordOnDisk.remote.activeInput.mediaPolicy, { version: 1, mode: 'ask' });
+      } else {
+        assert.deepEqual(sent.mediaPolicy, { version: 1, mode });
+        assert.deepEqual(sent.recordOnDisk.remote.activeInput.mediaPolicy, sent.mediaPolicy);
+      }
       if (mode !== 'auto') {
         const tool = finished.messages.find(message => message.id === 'tool:media-' + requestId)?.toolEvent;
         assert.equal(tool?.status, 'blocked');
@@ -513,6 +611,106 @@ test('cloud paid media policy reaches the real SDK HTTP body and policy denials 
     assert.equal(finished.state, 'idle', finished.error);
     assert.deepEqual(pilot.received.at(-1)!.mediaPolicy, { version: 1, mode: 'forbid' });
     assert.equal(finished.messages.find(message => message.id === 'tool:media-option-forbid')?.toolEvent?.status, 'blocked');
+  } finally {
+    await service.close();
+    process.env = env;
+    await new Promise<void>(resolve => pilot.server.close(() => resolve()));
+  }
+}));
+
+test('cloud media approvals (OPEND-6604): real Pilot SDK 0.8.0 controlled-inputs and approval card round-trip over HTTP', () => fixture(async store => {
+  const env = { ...process.env };
+  let completed = false;
+  let chatFile = '';
+  const pilot = startPilot(async () => JSON.parse(await readFile(chatFile, 'utf8')), () => completed);
+  await new Promise<void>(resolve => pilot.server.listen(0, '127.0.0.1', resolve));
+  const service = new SuperAgentConversations(store, { pilotApprovalPollMs: 15 });
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.PILOT_URLS = `http://127.0.0.1:${(pilot.server.address() as AddressInfo).port}`;
+    process.env.PILOT_TICKET = 'test-ticket';
+    const runtime = {
+      origin: 'http://127.0.0.1:4173',
+      phase1: () => { throw new Error('not used'); },
+      pilotAccess: testPilotAccess(createPilotClient()!),
+    };
+    const chat = await service.create({ permissionMode: 'on-request' });
+    chatFile = await service.file(chat.id);
+    const turnReqId = `og-turn:${chat.id}:img-ask-1`;
+    const nowIso = new Date().toISOString();
+    const expiresIso = new Date(Date.now() + 120_000).toISOString();
+    pilot.approvalSnapshots.set(`s-1:${turnReqId}`, {
+      approvalsRevision: 1,
+      consentRevision: 0,
+      approvals: [{
+        approvalId: 'apr-img-1',
+        operationId: 'op-img-1',
+        toolRequestId: 'tool-req-1',
+        toolCallId: 'call-img-1',
+        attempt: 1,
+        revision: 1,
+        status: 'pending',
+        submitDispatched: false,
+        allowBatchApprove: false,
+        capabilityId: 'media.image.generate',
+        mediaKind: 'image',
+        model: 'nano-banana-3',
+        summary: {},
+        quote: {
+          currency: 'credits',
+          credits: 91,
+          minCredits: 91,
+          maxCredits: 91,
+          exact: true,
+          isEstimate: false,
+          range: false,
+          waiverApplied: false,
+          priceVersion: 'v1',
+          quoteExpiresAt: expiresIso,
+        },
+        expiresAt: expiresIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      }],
+    });
+    await service.start(chat.id, { requestId: 'img-ask-1', text: 'Generate a hero icon and confirm cost first.' }, runtime);
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      const current = await service.get(chat.id);
+      if (current.approvals.length === 1) break;
+      await delay(20);
+    }
+    const waiting = await service.get(chat.id);
+    assert.equal(waiting.state, 'waiting');
+    assert.equal(waiting.turnActivity?.phase, 'waiting_approval');
+    assert.equal(waiting.approvals.length, 1);
+    const card = waiting.approvals[0];
+    assert.equal(card.title, 'Generate image');
+    assert.equal(card.target, 'nano-banana-3');
+    assert.equal(card.estimatedCredits, 91);
+    assert.equal(card.singleUse, true);
+    const sent = pilot.received.at(-1)!;
+    assert.equal(sent.controlled, true);
+    assert.equal((sent.mediaPolicy as any)?.mode, 'ask');
+    assert.equal((sent.mediaPolicy as any)?.failFastOnApproval, false);
+
+    const afterApprove = await service.answer(chat.id, card.id, true);
+    assert.equal(afterApprove.approvals.length, 0);
+    assert.equal(pilot.approvalDecisions.length, 1);
+    assert.deepEqual(pilot.approvalDecisions[0], {
+      sessionId: 's-1',
+      approvalId: 'apr-img-1',
+      body: { decision: 'approve', expectedRevision: 1 },
+    });
+    // Simulate Pilot advancing the approved record to consumed before turn completion.
+    const snap = pilot.approvalSnapshots.get(`s-1:${turnReqId}`)!;
+    snap.approvals[0] = { ...snap.approvals[0], status: 'consumed' };
+    snap.approvalsRevision += 1;
+    completed = true;
+
+    const done = await service.waitForChat(chat.id);
+    assert.equal(done.state, 'idle', done.error);
+    assert.ok(done.messages.some(msg => msg.id === card.id && msg.toolEvent?.tool === 'paid_media_approval' && msg.toolEvent.summary === 'Paid media approved.'));
   } finally {
     await service.close();
     process.env = env;

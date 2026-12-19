@@ -1,8 +1,10 @@
 // The one game build a player left to play community games. Kept in localStorage so the
 // "your game is ready" notice survives route changes, reloads and closed tabs.
 import { useSyncExternalStore } from 'react';
+import { subscribeAccountChanged } from '../gameHostBoundary/account';
+import { readStorage, storageLifetime, subscribeStorage, writeStorage } from '../gameHostBoundary/storage';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
-import { getPrivateSwrIdentity } from '../motion/swrCache';
+import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import type { GameBuildWaitPhase } from './GameBuildWait';
 
@@ -23,6 +25,18 @@ export interface BuildWaitRecord {
 
 const STORAGE_KEY = 'opengame.build-wait.v1';
 function storageKey(): string | null {
+  let lifetime: AbortSignal | undefined;
+  try { lifetime = storageLifetime(); } catch {
+    // fail-open: Ignore late build notifications after the mount has been released.
+    return null;
+  }
+  if (activeLifetime !== lifetime) {
+    activeLifetime = lifetime;
+    memoryOnly = false;
+    memoryKey = null;
+    cachedRaw = undefined;
+    cachedRecord = null;
+  }
   if (!getCachedCloudDisklessMode()) return STORAGE_KEY;
   const owner = getPrivateSwrIdentity();
   return owner ? `${STORAGE_KEY}:${owner}` : null;
@@ -35,6 +49,14 @@ let cachedRecord: BuildWaitRecord | null = null;
 /** Used instead of localStorage once a write to it failed (private mode, full quota). */
 let memoryOnly = false;
 let memoryKey: string | null = null;
+let activeLifetime: AbortSignal | undefined;
+subscribePrivateStorageInvalidation(() => {
+  cachedRaw = undefined;
+  cachedRecord = null;
+  memoryOnly = false;
+  memoryKey = null;
+  for (const listener of listeners) listener();
+});
 
 function parse(raw: string | null): BuildWaitRecord | null {
   if (!raw) return null;
@@ -63,7 +85,7 @@ function parse(raw: string | null): BuildWaitRecord | null {
 
 function readRaw(key: string): string | null {
   try {
-    return window.localStorage.getItem(key);
+    return readStorage('local', key);
   } catch {
     return null;
   }
@@ -87,12 +109,11 @@ export function readBuildWait(): BuildWaitRecord | null {
 }
 
 export function writeBuildWait(next: BuildWaitRecord | null): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !isCurrentPrivateStorageEpoch(getPrivateStorageEpoch())) return;
   const key = storageKey();
   if (!key) return;
   try {
-    if (next) window.localStorage.setItem(key, JSON.stringify({ ...next, updatedAt: Date.now() }));
-    else window.localStorage.removeItem(key);
+    writeStorage('local', key, next ? JSON.stringify({ ...next, updatedAt: Date.now() }) : null);
     memoryOnly = false;
   } catch {
     // Storage can be unavailable (private mode); the in-memory copy still drives this tab.
@@ -111,15 +132,14 @@ export function updateBuildWait(patch: Partial<BuildWaitRecord>): void {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  const onStorage = (event: StorageEvent) => {
+  const offStorage = subscribeStorage('local', event => {
     if (event.key === null || event.key === storageKey()) listener();
-  };
-  window.addEventListener('storage', onStorage);
-  window.addEventListener('motion:account-changed', listener);
+  });
+  const offAccount = subscribeAccountChanged(listener);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
-    window.removeEventListener('motion:account-changed', listener);
+    offStorage();
+    offAccount();
   };
 }
 

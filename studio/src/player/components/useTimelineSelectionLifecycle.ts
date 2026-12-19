@@ -16,7 +16,6 @@ export function useTimelineSelectionLifecycle(
   const selectedElementRef = useRef<TimelineElement | null>(selectedElement);
   selectedElementRef.current = selectedElement;
   const previousSelectedRef = useRef(selectedElementRef.current);
-  // eslint-disable-next-line no-restricted-syntax, react-hooks/exhaustive-deps
   useEffect(() => {
     const previous = previousSelectedRef.current;
     const current = selectedElementRef.current;

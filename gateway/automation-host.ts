@@ -9,6 +9,9 @@ import {
 import type { TriggerTarget } from '../shared/triggers.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { contentBatchesFor } from './content-batch.ts';
+import { allowsAutomationPaidGeneration, paidMediaAction } from './paid-media-action.ts';
+import { paidGenerationForbiddenError, readWorkspacePaidGenerationPolicy } from './settings-storage.ts';
+import { isKernelToolName } from '../shared/opendesign-kernel-tools.ts';
 import { superAgentConversations } from './super-agent.ts';
 import type { TriggerExecutionHost } from './triggers.ts';
 
@@ -46,13 +49,30 @@ export function createAutomationHost(options: {
   origin: () => string;
   phase1: () => Phase1Service;
   runtimeRoot?: string;
+  /** True only for a run launched explicitly by an authorized caller. */
+  paidRunApproved?: boolean;
 }): TriggerExecutionHost {
-  const { store, origin, phase1, runtimeRoot } = options;
+  const { store, origin, phase1, runtimeRoot, paidRunApproved = false } = options;
 
   return {
-    callMcpTool: (tool, args) => phase1().call(tool, args),
+    callMcpTool: async (tool, args) => {
+      if (paidMediaAction(tool, args)) {
+        const policy = await readWorkspacePaidGenerationPolicy((store.workspaceStore ?? store).directory);
+        if (!allowsAutomationPaidGeneration(policy, paidRunApproved)) {
+          throw Object.assign(paidGenerationForbiddenError('Paid generation requires authorization for this automation run.'), {
+            // Record why, so Studio can explain the refusal; the decision itself is unchanged.
+            triggerRunErrorCode: policy === 'forbid' ? 'paid_generation_forbidden' as const : 'paid_generation_needs_approval' as const,
+          });
+        }
+      }
+      const callOptions = { automationPaidRunApproved: paidRunApproved };
+      return isKernelToolName(tool)
+        ? phase1().callKernel(tool, args, undefined, callOptions)
+        : phase1().call(tool, args, undefined, callOptions);
+    },
     contentBatches: () => contentBatchesFor(store),
-    runAgentOptimization: async (batch, item, signal) => {
+    runAgentOptimization: async (batch, item, signal, runApproved) => {
+      const approved = runApproved ?? paidRunApproved;
       const manager = superAgentConversations(store);
       const chat = await manager.create({
         title: `[Batch] ${item.label}`.slice(0, 120),
@@ -65,6 +85,7 @@ export function createAutomationHost(options: {
       await manager.start(
         chat.id,
         {
+          ...(runApproved === false ? { paidGenerationPolicy: 'forbid' as const } : {}),
           text: prompt,
           requestId: `batch-sa-${randomUUID().slice(0, 16)}`,
           engine: batch.agentConfig?.engine as any,
@@ -72,12 +93,15 @@ export function createAutomationHost(options: {
           model: batch.agentConfig?.model,
           reasoning: batch.agentConfig?.reasoning,
           permissionMode: batch.agentConfig?.permissionMode ?? 'auto',
+          // Headless runs have no approval UI: fail instead of waiting forever.
+          failFastOnApproval: true,
         },
         {
           origin: origin(),
           phase1,
           runtimeRoot,
         },
+        { automationPaidRunApproved: approved },
       );
       const finalChat = await manager.waitForChat(chat.id, signal);
       if (finalChat.state === 'failed') {
@@ -106,7 +130,9 @@ export function createAutomationHost(options: {
     runSuperAgentTurn: async (
       target: Extract<TriggerTarget, { kind: 'super-agent' }>,
       _payload,
+      runApproved,
     ) => {
+      const approved = runApproved ?? paidRunApproved;
       const manager = superAgentConversations(store);
       const chat = await manager.create({
         title: `[Trigger] ${target.prompt.slice(0, 60)}`,
@@ -118,6 +144,7 @@ export function createAutomationHost(options: {
       await manager.start(
         chat.id,
         {
+          ...(runApproved === false ? { paidGenerationPolicy: 'forbid' as const } : {}),
           text: target.prompt,
           requestId: `trg-sa-${randomUUID().slice(0, 16)}`,
           engine: target.engine as any,
@@ -125,12 +152,15 @@ export function createAutomationHost(options: {
           model: target.model,
           reasoning: target.reasoning,
           permissionMode: 'auto',
+          // Headless runs have no approval UI: fail instead of waiting forever.
+          failFastOnApproval: true,
         },
         {
           origin: origin(),
           phase1,
           runtimeRoot,
         },
+        { automationPaidRunApproved: approved },
       );
       const finalChat = await manager.waitForChat(chat.id);
       if (finalChat.state === 'failed') {

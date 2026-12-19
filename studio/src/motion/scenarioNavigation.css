@@ -342,7 +342,7 @@
 }
 
 .om-studio-mega-scene[aria-selected="true"] {
-  background: var(--motion-inset);
+  background: light-dark(var(--motion-inset), var(--motion-chrome-active));
   color: var(--motion-strong);
   font-weight: var(--motion-weight-medium);
 }

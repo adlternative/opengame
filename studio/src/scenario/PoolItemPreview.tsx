@@ -70,6 +70,7 @@ export function PoolThumb({
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [hovered, setHovered] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
 
   const src = useMemo(() => {
     if (item.ref.type === 'asset') {
@@ -79,6 +80,12 @@ export function PoolThumb({
   }, [item]);
 
   useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoaded(true);
+      setFailed(false);
+      return;
+    }
     setLoaded(false);
     setFailed(false);
   }, [src]);
@@ -99,9 +106,10 @@ export function PoolThumb({
           <>
             {!loaded && <Skeleton className="om-scenario-thumb-skeleton" />}
             <img
+              ref={imgRef}
               src={src}
               alt={item.label}
-              loading="lazy"
+              loading={size === 'sm' ? 'lazy' : 'eager'}
               decoding="async"
               draggable={false}
               onLoad={() => setLoaded(true)}
@@ -236,10 +244,12 @@ export function PoolItemPreviewDialog({
 }: PoolItemPreviewDialogProps) {
   const { t } = useI18n();
   const [failed, setFailed] = useState(false);
+  const [pageViewport, setPageViewport] = useState<'desktop' | 'mobile'>('desktop');
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     setFailed(false);
+    setPageViewport('desktop');
   }, [item?.id]);
 
   // Pause video automatically when offscreen or unmounted.
@@ -273,125 +283,253 @@ export function PoolItemPreviewDialog({
     item.ref.type === 'text' ||
     (item.ref.type === 'motion' && canDownloadMotion);
 
+  const isPagePreview = item.kind === 'page' && Boolean(pageUrl);
+
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Backdrop className="hf-overlay-backdrop om-scenario-backdrop" />
+        <Dialog.Backdrop
+          forceRender
+          className="hf-overlay-backdrop om-scenario-backdrop"
+          data-preview-kind={isPagePreview ? 'page' : item.kind}
+        />
         <Dialog.Popup
           data-feedback-modal=""
+          data-preview-kind={isPagePreview ? 'page' : item.kind}
           className="om-dialog om-scenario-preview-dialog"
           onKeyDown={event => event.stopPropagation()}
         >
-          <header className="om-scenario-preview-header">
-            <div className="om-scenario-preview-heading">
-              <Dialog.Title className="om-subtitle">{item.label}</Dialog.Title>
-              <span className="om-badge">{t(POOL_KIND_LABELS[item.kind])}</span>
-            </div>
-            <IconButton
-              variant="ghost"
-              size="sm"
-              aria-label={t('Close preview')}
-              onClick={onClose}
-              icon={<RemixIcon name="close-line" size={18} />}
-            />
-          </header>
+          {isPagePreview && pageUrl ? (
+            <>
+              <header className="om-scenario-page-preview-bar">
+                <div className="om-scenario-page-preview-identity">
+                  <span className="om-scenario-page-preview-dots" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  <Dialog.Title className="om-scenario-page-preview-title">
+                    {item.label}
+                  </Dialog.Title>
+                </div>
 
-          <div className="om-scenario-preview-stage">
-            {failed ? (
-              <div className="om-scenario-preview-error" role="alert">
-                <RemixIcon name="error-warning-line" size={24} />
-                <p>{t('Preview unavailable')}</p>
-                <Button variant="secondary" size="sm" onClick={() => setFailed(false)}>
-                  {t('Retry')}
-                </Button>
-              </div>
-            ) : item.kind === 'image' && assetUrl ? (
-              <img
-                className="om-scenario-preview-media"
-                src={assetUrl}
-                alt={item.label}
-                onError={() => setFailed(true)}
-              />
-            ) : item.kind === 'video' && assetUrl ? (
-              <video
-                ref={videoRef}
-                className="om-scenario-preview-media"
-                src={assetUrl}
-                controls
-                playsInline
-                preload="metadata"
-                onError={() => setFailed(true)}
-              />
-            ) : item.kind === 'audio' && assetUrl ? (
-              <div className="om-scenario-preview-audio">
-                <AssetAudioPreview src={assetUrl} onError={() => setFailed(true)} />
-              </div>
-            ) : item.kind === 'page' && pageUrl ? (
-              <iframe
-                className="om-scenario-preview-iframe"
-                sandbox="allow-scripts"
-                src={pageUrl}
-                title={item.label}
-              />
-            ) : item.kind === 'motion' && item.ref.type === 'motion' ? (
-              <div className="om-scenario-preview-motion">
-                <RemixIcon name="film-line" size={36} />
-                <strong>{item.label}</strong>
-                <span className="om-muted">{item.ref.projectId}</span>
-              </div>
-            ) : (
-              <pre className="om-scenario-preview-text">{fullText ?? item.label}</pre>
-            )}
-          </div>
+                <div
+                  className="om-scenario-page-preview-viewport"
+                  role="group"
+                  aria-label={t('View mode')}
+                >
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="om-scenario-page-preview-vp-btn"
+                    data-active={pageViewport === 'desktop' ? 'true' : 'false'}
+                    aria-pressed={pageViewport === 'desktop'}
+                    icon={<RemixIcon name="computer-line" size={14} />}
+                    onClick={() => setPageViewport('desktop')}
+                  >
+                    {t('Desktop view')}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="om-scenario-page-preview-vp-btn"
+                    data-active={pageViewport === 'mobile' ? 'true' : 'false'}
+                    aria-pressed={pageViewport === 'mobile'}
+                    icon={<RemixIcon name="smartphone-line" size={14} />}
+                    onClick={() => setPageViewport('mobile')}
+                  >
+                    {t('Mobile')}
+                  </Button>
+                </div>
 
-          <footer className="om-scenario-preview-footer">
-            {canUseInCurrentStep && onUseInCurrentStep && (
-              <Button
-                variant="primary"
-                size="sm"
-                icon={<RemixIcon name="check-line" size={14} />}
-                onClick={() => {
-                  onUseInCurrentStep(item);
-                  onClose();
-                }}
+                <div className="om-scenario-page-preview-actions">
+                  {canUseInCurrentStep && onUseInCurrentStep && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon={<RemixIcon name="check-line" size={14} />}
+                      onClick={() => {
+                        onUseInCurrentStep(item);
+                        onClose();
+                      }}
+                    >
+                      {t('Use in current step')}
+                    </Button>
+                  )}
+                  {canDownload && onDownload && (
+                    <IconButton
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t('Download')}
+                      title={t('Download')}
+                      onClick={() => onDownload(item)}
+                      icon={<RemixIcon name="download-2-line" size={15} />}
+                    />
+                  )}
+                  {onCopyReference && (
+                    <IconButton
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t('Copy reference')}
+                      title={t('Copy reference')}
+                      onClick={() => onCopyReference(item)}
+                      icon={<RemixIcon name="file-copy-line" size={15} />}
+                    />
+                  )}
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    aria-label={t('Open preview in new tab')}
+                    title={t('Open preview in new tab')}
+                    onClick={() => window.open(pageUrl, '_blank', 'noopener,noreferrer')}
+                    icon={<RemixIcon name="external-link-line" size={15} />}
+                  />
+                  {canOpen && onOpen && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="om-scenario-page-preview-edit-btn"
+                      icon={<RemixIcon name="edit-line" size={13} />}
+                      onClick={() => {
+                        onOpen(item);
+                        onClose();
+                      }}
+                    >
+                      {t('Edit layout')}
+                    </Button>
+                  )}
+                  <span className="om-scenario-page-preview-sep" aria-hidden="true" />
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    aria-label={t('Close preview')}
+                    onClick={onClose}
+                    icon={<RemixIcon name="close-line" size={17} />}
+                  />
+                </div>
+              </header>
+
+              <div
+                className="om-scenario-page-preview-stage"
+                data-viewport={pageViewport}
               >
-                {t('Use in current step')}
-              </Button>
-            )}
-            {canDownload && onDownload && (
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<RemixIcon name="download-2-line" size={14} />}
-                onClick={() => onDownload(item)}
-              >
-                {t('Download')}
-              </Button>
-            )}
-            {canOpen && onOpen && (
-              <Button
-                variant="secondary"
-                size="sm"
-                icon={<RemixIcon name="external-link-line" size={14} />}
-                onClick={() => {
-                  onOpen(item);
-                  onClose();
-                }}
-              >
-                {t('Open')}
-              </Button>
-            )}
-            {onCopyReference && (
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<RemixIcon name="file-copy-line" size={14} />}
-                onClick={() => onCopyReference(item)}
-              >
-                {t('Copy reference')}
-              </Button>
-            )}
-          </footer>
+                <div className="om-scenario-page-preview-frame" data-viewport={pageViewport}>
+                  <iframe
+                    className="om-scenario-page-preview-iframe"
+                    sandbox="allow-scripts"
+                    src={pageUrl}
+                    title={item.label}
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <header className="om-scenario-preview-header">
+                <div className="om-scenario-preview-heading">
+                  <Dialog.Title className="om-subtitle">{item.label}</Dialog.Title>
+                  <span className="om-badge">{t(POOL_KIND_LABELS[item.kind])}</span>
+                </div>
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t('Close preview')}
+                  onClick={onClose}
+                  icon={<RemixIcon name="close-line" size={18} />}
+                />
+              </header>
+
+              <div className="om-scenario-preview-stage">
+                {failed ? (
+                  <div className="om-scenario-preview-error" role="alert">
+                    <RemixIcon name="error-warning-line" size={24} />
+                    <p>{t('Preview unavailable')}</p>
+                    <Button variant="secondary" size="sm" onClick={() => setFailed(false)}>
+                      {t('Retry')}
+                    </Button>
+                  </div>
+                ) : item.kind === 'image' && assetUrl ? (
+                  <img
+                    className="om-scenario-preview-media"
+                    src={assetUrl}
+                    alt={item.label}
+                    onError={() => setFailed(true)}
+                  />
+                ) : item.kind === 'video' && assetUrl ? (
+                  <video
+                    ref={videoRef}
+                    className="om-scenario-preview-media"
+                    src={assetUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    onError={() => setFailed(true)}
+                  />
+                ) : item.kind === 'audio' && assetUrl ? (
+                  <div className="om-scenario-preview-audio">
+                    <AssetAudioPreview src={assetUrl} onError={() => setFailed(true)} />
+                  </div>
+                ) : item.kind === 'motion' && item.ref.type === 'motion' ? (
+                  <div className="om-scenario-preview-motion">
+                    <RemixIcon name="film-line" size={36} />
+                    <strong>{item.label}</strong>
+                    <span className="om-muted">{item.ref.projectId}</span>
+                  </div>
+                ) : (
+                  <pre className="om-scenario-preview-text">{fullText ?? item.label}</pre>
+                )}
+              </div>
+
+              <footer className="om-scenario-preview-footer">
+                {canUseInCurrentStep && onUseInCurrentStep && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={<RemixIcon name="check-line" size={14} />}
+                    onClick={() => {
+                      onUseInCurrentStep(item);
+                      onClose();
+                    }}
+                  >
+                    {t('Use in current step')}
+                  </Button>
+                )}
+                {canDownload && onDownload && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<RemixIcon name="download-2-line" size={14} />}
+                    onClick={() => onDownload(item)}
+                  >
+                    {t('Download')}
+                  </Button>
+                )}
+                {canOpen && onOpen && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<RemixIcon name="external-link-line" size={14} />}
+                    onClick={() => {
+                      onOpen(item);
+                      onClose();
+                    }}
+                  >
+                    {t('Open')}
+                  </Button>
+                )}
+                {onCopyReference && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<RemixIcon name="file-copy-line" size={14} />}
+                    onClick={() => onCopyReference(item)}
+                  >
+                    {t('Copy reference')}
+                  </Button>
+                )}
+              </footer>
+            </>
+          )}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

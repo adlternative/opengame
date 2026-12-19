@@ -450,7 +450,10 @@ describe("Timeline row virtualization", { timeout: 30_000 }, () => {
 });
 
 describe("MVP centered track geometry", () => {
-  it.each(["0", "1"])("centers tracks, retains intrinsic sizing and aligns drops with virtualization=%s", async flag => {
+  it.each([
+    { flag: "0", autoFitRows: undefined }, { flag: "1", autoFitRows: undefined },
+    { flag: "0", autoFitRows: 2 }, { flag: "1", autoFitRows: 2 },
+  ])("centers tracks and aligns drops with virtualization=$flag and autoFitRows=$autoFitRows", async ({ flag, autoFitRows }) => {
     vi.stubEnv("VITE_STUDIO_TIMELINE_ROW_VIRTUALIZATION_ENABLED", flag);
     vi.resetModules();
     const [{ Timeline }, { usePlayerStore }, { StudioHostContext }, { dragTimelineFixtureAsset }] = await Promise.all([
@@ -461,7 +464,7 @@ describe("MVP centered track geometry", () => {
     const onAssetDrop = vi.fn();
     const onContentHeightChange = vi.fn();
     const { host, root } = await mountTimeline(<StudioHostContext.Provider value={{ mvpEditor: true }}>
-      <Timeline onAssetDrop={onAssetDrop} onContentHeightChange={onContentHeightChange} />
+      <Timeline autoFitRows={autoFitRows} onAssetDrop={onAssetDrop} onContentHeightChange={onContentHeightChange} />
     </StudioHostContext.Provider>);
     try {
       const viewport = host.querySelector<HTMLElement>("[data-timeline-scroll-viewport]")!;
@@ -474,7 +477,7 @@ describe("MVP centered track geometry", () => {
         const pad = Math.max(8, Math.min(spare / 2, spare - 48));
         const lane = host.querySelector<HTMLElement>('[data-testid="timeline-ghost-lane"]')!;
         expect(parseFloat(lane.style.top)).toBe(24 + pad + tracksHeight + 3);
-        expect(onContentHeightChange.mock.calls.at(-1)?.[0]).toBe(24 + 8 + tracksHeight + 48);
+        expect(onContentHeightChange.mock.calls.at(-1)?.[0]).toBe(24 + 8 + (autoFitRows ? 48 + 48 : tracksHeight + 48));
         for (const [track, rowHeight] of rowHeights.entries()) {
           const rowTop = 24 + pad + track * 48;
           act(() => usePlayerStore.getState().setSelectedElementId(`clip-${track}`));
@@ -538,31 +541,24 @@ describe("Timeline without row virtualization", { timeout: 30_000 }, () => {
     };
   }
 
-  it("resizes the control column with the final pointer sample and keeps the saved width across narrow hosts", async () => {
+  it("keeps time zero fixed when switching projects with different legacy column widths", async () => {
     const { host, dispose } = await renderUnvirtualizedTimeline(true);
+    const { usePlayerStore } = await import("../store/playerStore");
+    const projects = { first: 159, second: 220 };
     try {
-      const handle = host.querySelector<HTMLElement>('[aria-label="Resize track controls"]')!;
-      handle.setPointerCapture = vi.fn(); handle.releasePointerCapture = vi.fn();
-      const pointer = (type: string, x: number) => handle.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, button: 0, clientX: x }));
-      await act(async () => pointer("pointerdown", 132));
-      await act(async () => pointer("pointermove", 180));
-      await act(async () => pointer("pointerup", 220));
-      const origin = () => Number(host.querySelector<HTMLElement>("[data-timeline-scroll-viewport]")!.dataset.timelineContentOrigin);
-      expect(origin()).toBe(220);
-      expect(host.querySelector<HTMLElement>('[role="rowheader"]')!.style.width).toBe("220px");
-      clientWidth = 320;
-      await act(async () => resizeObservers.forEach(observer => observer.resize()));
-      expect(origin()).toBe(106);
-      clientWidth = 900;
-      await act(async () => resizeObservers.forEach(observer => observer.resize()));
-      expect(origin()).toBe(220);
-      await act(async () => handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", shiftKey: true, bubbles: true })));
-      expect(origin()).toBe(210);
-      await act(async () => pointer("pointerdown", 210));
-      await act(async () => pointer("pointermove", 180));
-      await act(async () => pointer("pointercancel", 180));
-      expect(origin()).toBe(210);
-    } finally { dispose(); localStorage.clear(); }
+      for (const [id, width] of Object.entries(projects)) {
+        localStorage.setItem(`hf-studio-ui-preferences:${id}`, JSON.stringify({ timelineLabelWidth: width }));
+      }
+      for (const id of ["first", "second", "first"]) {
+        await act(async () => usePlayerStore.setState({ timelineProjectId: id }));
+        expect(host.querySelector('[role="separator"][aria-orientation="vertical"]')).toBeNull();
+        expect(host.querySelector<HTMLElement>("[data-timeline-scroll-viewport]")!.dataset.timelineContentOrigin).toBe("132");
+        expect(host.querySelector<HTMLElement>('[role="rowheader"]')!.style.width).toBe("132px");
+      }
+    } finally {
+      dispose();
+      for (const id of Object.keys(projects)) localStorage.removeItem(`hf-studio-ui-preferences:${id}`);
+    }
   });
 
   it("keeps narrow MVP headers, ruler seeking and drag bounds aligned through resizing", async () => {
@@ -582,7 +578,7 @@ describe("Timeline without row virtualization", { timeout: 30_000 }, () => {
         expect(Number(scroller.dataset.timelineAutoScrollLeftInset)).toBe(labelWidth);
         expect(host.querySelector<HTMLElement>(".sticky.left-0")!.style.width).toBe(`${origin}px`);
         expect(width - origin).toBeGreaterThan(width / 2);
-        if (width === 900) expect(labelWidth).toBe(132);
+        expect(labelWidth).toBe(132);
         const tick = host.querySelectorAll<HTMLElement>('[data-timeline-grid-cell="major"]')[1]!;
         const [, minutes, seconds] = /(\d+):(\d+)/.exec(tick.textContent ?? "")!;
         const at = { bubbles: true, clientX: origin + parseFloat(tick.style.left) + 0.5, clientY: 4, button: 0, pointerId: 1 };

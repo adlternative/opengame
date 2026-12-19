@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomHex } from './crypto.ts';
+import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gt, isNull, lt, notExists, or, sql } from 'drizzle-orm';
 import {
   DEFAULT_PAT_SCOPES,
@@ -23,32 +24,7 @@ import {
 } from '../db/schema/auth.ts';
 import { projectGrants } from '../db/schema/projects.ts';
 
-// ---------------------------------------------------------------------------
-// Crypto & Scope Primitives
-// ---------------------------------------------------------------------------
-
-export function sha256Hex(value: string): string {
-  return createHash('sha256').update(value, 'utf8').digest('hex');
-}
-
-export function sha256Base64Url(value: string): string {
-  return createHash('sha256').update(value, 'utf8').digest('base64url');
-}
-
-export function randomBase64Url(byteLength = 32): string {
-  return randomBytes(byteLength).toString('base64url');
-}
-
-export function randomHex(byteLength = 4): string {
-  return randomBytes(byteLength).toString('hex');
-}
-
-export function timingSafeStringEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.byteLength !== bufB.byteLength) return false;
-  return timingSafeEqual(bufA, bufB);
-}
+export { sha256Hex, sha256Base64Url, randomBase64Url, randomHex, timingSafeStringEqual } from './crypto.ts';
 
 const VIEWER_SCOPES: readonly PatScope[] = ['projects:read', 'assets:read', 'mcp:tools'] as const;
 
@@ -254,6 +230,7 @@ export interface ProjectGrantRecord {
 export interface AuthStore {
   // Users & workspaces
   findUserById(userId: string): Promise<UserRecord | null>;
+  findUsersByAppUserId(appUserId: string, options: { limit: 2 }): Promise<UserRecord[]>;
   findUserByOidcSub(oidcSub: string): Promise<UserRecord | null>;
   upsertOidcUserAndWorkspace(input: {
     oidcSub: string;
@@ -511,6 +488,10 @@ export class InMemoryAuthStore implements AuthStore {
 
   async findUserById(userId: string): Promise<UserRecord | null> {
     return this.users.get(userId) ?? null;
+  }
+
+  async findUsersByAppUserId(appUserId: string, { limit }: { limit: 2 }) {
+    return [...this.users.values()].filter(user => user.appUserId === appUserId).slice(0, limit);
   }
 
   async findUserByOidcSub(oidcSub: string): Promise<UserRecord | null> {
@@ -1203,6 +1184,10 @@ export function createPgAuthStore(db: Database): AuthStore {
     async findUserById(userId) {
       const [row] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
       return row ?? null;
+    },
+
+    async findUsersByAppUserId(appUserId, { limit }) {
+      return db.select().from(users).where(eq(users.appUserId, appUserId)).limit(limit);
     },
 
     async findUserByOidcSub(oidcSub) {

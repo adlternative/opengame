@@ -134,7 +134,7 @@ export function McpDeveloperDrawer({
   });
   const costs = isHttp ? [
     'Connecting does not run a model or start a render. Agent subscriptions and OpenDesign media charges are separate.',
-    'Media generation routes through the unified OpenDesign Model Gateway and depends on workspace plan entitlement and available balance. Local development supports MODEL_GATEWAY_MODE=mock without external billing.',
+    'Media generation uses OpenDesign Cloud models and depends on workspace plan entitlement and available balance. Local development supports MODEL_GATEWAY_MODE=mock without external billing.',
     'Use the same generation or export job to check progress. Cancellation depends on the task and worker state; it does not guarantee a refund.',
   ] : [
     'Connecting does not run a model or start a render. Agent subscriptions and media-provider charges are separate.',
@@ -144,7 +144,7 @@ export function McpDeveloperDrawer({
   const privacy = isHttp ? [
     'External MCP Agents authenticate via OAuth 2.1 or scoped Personal Access Tokens—browser session cookies are never accepted on /mcp.',
     'All projects, snapshots, assets and renders stay isolated per workspace in Postgres and S3 content-addressed storage. No BYOK third-party API keys are stored in workspaces.',
-    'Cloud media generation sends only the requested prompt and pinned reference assets to the OpenDesign Model Gateway. Revoke any Personal Access Token anytime under Account settings.',
+    'Cloud media generation sends only the requested prompt and pinned reference assets to OpenDesign Cloud. Revoke any Personal Access Token anytime under Account settings.',
   ] : [
     'The local Agent receives access to workspace tools. Keep your existing MCP servers and connect the correct installation.',
     'Provider credentials are stored outside projects and injected by the local service. Never paste API keys into a conversation.',
@@ -225,7 +225,7 @@ export function McpDeveloperDrawer({
             <div className="om-mcp-dev-subhead">
               <h3>{t('Your visual MCP guide')}</h3>
               <p className="om-muted">{t(isHttp
-                ? 'Choose a task and copy its example into your connected Agent. Projects and assets stay in your cloud workspace; media generation routes through the OpenDesign Model Gateway.'
+                ? 'Choose a task and copy its example into your connected Agent. Projects and assets stay in your cloud workspace; media generation uses OpenDesign Cloud models.'
                 : 'Choose a task and copy its example into your connected Agent. Projects and assets stay in your workspace; media generation uses your configured providers.')}</p>
             </div>
 
@@ -321,7 +321,7 @@ export function McpDeveloperDrawer({
                 </ul>
                 <Button variant="ghost" className="om-button h-auto" onClick={onOpenProviders}>
                   <RemixIcon name="sparkling-line" size={16} />
-                  {t(isHttp ? 'Model gateway' : 'Manage providers')}
+                  {t(isHttp ? 'Model settings' : 'Manage providers')}
                 </Button>
               </div>
               <div>

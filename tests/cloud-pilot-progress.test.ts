@@ -3,10 +3,16 @@
 // Shelf files changed and the game page exists.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import type { SettledEvent, StreamUpdate } from '@powerformer-internal/pilot-sdk';
 import type { AgentRunEvent } from '../shared/agent-runtimes.ts';
 import { createPilotEventTranslator, type PilotMediaJobUpdate } from '../gateway/cloud/pilot/events.ts';
-import { previewJson } from '../gateway/super-agent.ts';
+import { busyQueueGuidanceForJob } from '../gateway/media-use.ts';
+import { ModelGateway } from '../gateway/service.ts';
+import { SuperAgentConversations, previewJson } from '../gateway/super-agent.ts';
+import { WorkspaceStore } from '../workspace.ts';
 import { followPilotTurn, type PilotInputClient } from '../gateway/cloud/pilot/run.ts';
 import { checkPilotDelivery, PILOT_DELIVERY_NOTICES, shelfFilesDigest, shouldNotifyPilotPresentFailure } from '../gateway/cloud/pilot/delivery.ts';
 import { SHELF_ATTACHMENTS_DIR } from '../gateway/cloud/shelf/client.ts';
@@ -156,15 +162,19 @@ test('pilot progress: media saved into the conversation outputs project gets a c
     media('1', JSON.stringify({ path: '/workspace/projects/_outputs/assets/tree.png', projectPath: 'assets/tree.png', bytes: 2048, mimeType: 'image/png', kind: 'image' })),
     media('2', JSON.stringify({ path: '/workspace/projects/_outputs/../secret.png', bytes: 1, kind: 'image' })),
     media('3', JSON.stringify({ path: '/workspace/projects/game-a/assets/x.png', bytes: 1, kind: 'image' })),
+    media('4', JSON.stringify({ path: 'assets/smoke/clip.mp4', bytes: 4096, mimeType: 'video/mp4', kind: 'video' })),
   ] as StreamUpdate[]) await translator.apply(update);
   const finished = events.filter(event => event.type === 'tool.finished') as Extract<AgentRunEvent, { type: 'tool.finished' }>[];
   assert.deepEqual(finished[0].fileOp, { action: 'create', path: 'assets/tree.png', binary: true, sizeBytes: 2048, previewUrl: '/outputs/assets/tree.png' });
   assert.equal(finished[1].fileOp, undefined);
   assert.equal(finished[2].fileOp, undefined);
+  assert.deepEqual(finished[3].fileOp, { action: 'create', path: 'assets/smoke/clip.mp4', binary: true, sizeBytes: 4096 });
   const completed = jobs.filter(job => job.state === 'completed');
-  assert.equal(completed.length, 1);
+  assert.equal(completed.length, 2);
   assert.equal(completed[0].path, 'assets/tree.png');
   assert.equal(completed[0].previewUrl, '/outputs/assets/tree.png');
+  assert.equal(completed[1].path, 'assets/smoke/clip.mp4');
+  assert.equal(completed[1].previewUrl, '/outputs/assets/smoke/clip.mp4');
 });
 
 test('pilot progress: opendesign media jobs saved into the conversation outputs project get a card and a file preview (OPEND-6755)', async () => {
@@ -337,6 +347,68 @@ test('pilot progress: when the stream breaks, the rest is read from history with
   const completes = shown.filter(event => event.type === 'message.complete') as Extract<AgentRunEvent, { type: 'message.complete' }>[];
   assert.deepEqual(completes.map(event => event.text), ['Building the game.', 'Done.']);
   assert.equal(shown.filter(event => event.type === 'tool.finished').length, 1);
+});
+
+for (const { name, pages, expected } of [
+  {
+    name: 'applies the last page even when next is non-null and hasMore is false',
+    pages: [{ items: [history[1]], next: '2', hasMore: false }],
+    expected: ['2'],
+  },
+  {
+    name: 'continues past a short legacy page and stops on an empty page with the same cursor',
+    pages: [{ items: [history[1]], next: '2' }, { items: [], next: '2' }],
+    expected: ['2'],
+  },
+  {
+    name: 'stops at the final cursor within a page even when hasMore is true',
+    pages: [
+      { items: [history[1]], next: '2', hasMore: true },
+      { items: [history[2], assistant('4', 'Next turn')], next: '4', hasMore: true },
+    ],
+    expected: ['2', '3'],
+  },
+  {
+    name: 'stops when the server supplies no next cursor',
+    pages: [{ items: [history[1]], next: null, hasMore: true }],
+    expected: ['2'],
+  },
+  {
+    name: 'stops on an empty page even when hasMore is true',
+    pages: [{ items: [], next: '1', hasMore: true }],
+    expected: [],
+  },
+]) {
+  test(`pilot history: stream recovery ${name}`, async t => {
+    const { client } = fakeClient({ stream: [], history, finalCursor: '3' });
+    const requests: (string | null | undefined)[] = [];
+    const shown: string[] = [];
+    t.mock.method(client, 'readHistory', async (_id, { after }) => {
+      requests.push(after);
+      return pages[requests.length - 1];
+    });
+    const result = await followPilotTurn({
+      client, sessionId: 's-1', requestId: 'og-turn:c:r', after: '1', onEvent: () => {},
+      onProgress: cursor => { shown.push(cursor); }, signal: new AbortController().signal, settleMs: 0, log: () => {},
+    });
+    assert.deepEqual(requests, ['1', ...pages.slice(0, -1).map(page => page.next)]);
+    assert.deepEqual(shown, expected);
+    assert.equal(result.cursor, expected.at(-1) ?? '1');
+  });
+}
+
+test('pilot history: stream recovery stops at 100 pages when the final cursor is still ahead', async t => {
+  const { client } = fakeClient({ stream: [], history, finalCursor: '101' });
+  const read = t.mock.method(client, 'readHistory', async (_id, { after }) => {
+    const next = String(Number(after) + 1);
+    return { items: [assistant(next, 'Working')], next, hasMore: true };
+  });
+  const result = await followPilotTurn({
+    client, sessionId: 's-1', requestId: 'og-turn:c:r', after: null, onEvent: () => {},
+    signal: new AbortController().signal, settleMs: 0, log: () => {},
+  });
+  assert.equal(read.mock.callCount(), 100);
+  assert.equal(result.cursor, '100');
 });
 
 test('pilot progress: when the SDK gives up reconnecting, the turn subscribes again and keeps showing progress', async () => {
@@ -986,4 +1058,213 @@ test('pilot delivery: export-only workspace-file artifact does not suppress fail
     deliveredDesignCount: 0,
     presentedArtifactIds: new Set(['workspace-file:export-1']),
   }), true);
+});
+
+test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance, local ModelGateway two-hop requeue, and SuperAgent turn deadline renewal', async () => {
+  const updates: PilotMediaJobUpdate[] = [];
+  const translator = createPilotEventTranslator(() => {}, 'turn-queue-9', undefined, {
+    onMediaJobs: batch => { updates.push(...batch); },
+  });
+  const progress = {
+    kind: 'media_job_progress',
+    jobs: [
+      {
+        id: 'vid-1',
+        requestId: 'req-vid-1',
+        state: 'running',
+        phase: 'generating',
+        modality: 'video',
+        capabilityId: 'text-to-video',
+      },
+      {
+        id: 'vid-5',
+        requestId: 'req-vid-5',
+        state: 'queued',
+        phase: 'queued_busy',
+        queueReason: 'concurrency_limit',
+        concurrencyLimit: 4,
+        modality: 'video',
+        capabilityId: 'text-to-video',
+      },
+    ],
+  };
+  await translator.apply({
+    kind: 'draft',
+    text: '',
+    reset: false,
+    tools: [
+      {
+        callId: 'call-wait',
+        name: 'opendesign_job_read',
+        status: 'running',
+        text: JSON.stringify(progress),
+        details: progress,
+      },
+    ],
+  } as StreamUpdate);
+
+  const queuedUpdate = updates.find(item => item.id === 'vid-5');
+  assert.ok(queuedUpdate);
+  assert.equal(queuedUpdate.requestId, 'req-vid-5');
+  assert.equal(queuedUpdate.state, 'queued');
+  assert.equal(queuedUpdate.stage, 'queued_concurrency');
+  assert.equal(queuedUpdate.queueReason, 'concurrency_limit');
+  assert.equal(queuedUpdate.concurrencyLimit, 4);
+
+  const concurrencyGuidance = busyQueueGuidanceForJob(
+    {
+      state: 'queued',
+      phase: 'queued_busy',
+      queueReason: 'concurrency_limit',
+      nextAttemptAt: 100_000 + 8_000,
+    },
+    100_000,
+  );
+  assert.equal(concurrencyGuidance.queueReason, 'concurrency_limit');
+  assert.equal(concurrencyGuidance.retryAfterSeconds, 8);
+  assert.match(concurrencyGuidance.hint ?? '', /plan concurrency slots are full/i);
+
+  const tmpStoreDir = await mkdtemp(path.join(os.tmpdir(), 'om-test-local-gw-'));
+  try {
+    const store = new WorkspaceStore(tmpStoreDir);
+    const gw = new ModelGateway(store, { detect: async () => [] });
+    try {
+      const fakeAccountJob = {
+        id: '44444444-4444-4444-8444-444444444444',
+        modality: 'video',
+        model: { id: 'account:happywan-lite', provider: 'account', modelId: 'happywan-lite', label: 'HappyWan', modality: 'video' },
+      };
+      const classifyBusy = (err: unknown, cur: unknown) =>
+        (gw as unknown as {
+          classifyBusyFailure: (job: unknown, error: unknown, current: unknown) => {
+            isBusy: boolean;
+            canRequeue: boolean;
+            kind?: string;
+            queueReason?: string;
+          };
+        }).classifyBusyFailure(fakeAccountJob, err, cur);
+
+      for (const concurrencyCode of [
+        'concurrency_limit',
+        'concurrency_limit_exceeded',
+        'video_concurrency_limit_exceeded',
+        'provider_concurrency_exceeded',
+        'too_many_concurrent_tasks',
+        'tier_limit_exceeded',
+      ]) {
+        const preSubmitConcurrency = classifyBusy(
+          Object.assign(new Error(`Pre-submit ${concurrencyCode}`), {
+            status: 429,
+            upstreamCode: concurrencyCode,
+          }),
+          {},
+        );
+        assert.equal(preSubmitConcurrency.canRequeue, true, `pre-submit ${concurrencyCode} must queue`);
+        assert.equal(preSubmitConcurrency.kind, 'pre_submit_busy');
+        assert.equal(preSubmitConcurrency.queueReason, 'concurrency_limit');
+
+        const asyncConcurrencyBusy = classifyBusy(
+          Object.assign(new Error(`Async ${concurrencyCode}`), {
+            status: 429,
+            upstreamCode: concurrencyCode,
+            remoteTerminal: true,
+          }),
+          { remoteId: 'amr_task_99', remoteTerminal: true },
+        );
+        assert.equal(asyncConcurrencyBusy.canRequeue, true, `remote terminal ${concurrencyCode} must queue`);
+        assert.equal(asyncConcurrencyBusy.kind, 'remote_terminal_busy');
+        assert.equal(asyncConcurrencyBusy.queueReason, 'concurrency_limit');
+
+        // Also handles structured `code` / `errorCode` / nested `cause.upstreamCode` shapes symmetrically with cloud worker.
+        const codeFieldConcurrency = classifyBusy(
+          Object.assign(new Error(`Code field ${concurrencyCode}`), {
+            status: 429,
+            code: concurrencyCode,
+          }),
+          {},
+        );
+        assert.equal(codeFieldConcurrency.canRequeue, true, `code=${concurrencyCode} must queue`);
+        assert.equal(codeFieldConcurrency.queueReason, 'concurrency_limit');
+
+        const nestedCauseConcurrency = classifyBusy(
+          Object.assign(new Error(`Nested cause ${concurrencyCode}`), {
+            status: 429,
+            cause: { upstreamCode: concurrencyCode },
+          }),
+          {},
+        );
+        assert.equal(nestedCauseConcurrency.canRequeue, true, `cause.upstreamCode=${concurrencyCode} must queue`);
+        assert.equal(nestedCauseConcurrency.queueReason, 'concurrency_limit');
+      }
+
+      for (const nonQueueableCode of [
+        'model_limit_exceeded',
+        'insufficient_balance',
+        'quota_exceeded',
+        'tier_model_not_entitled',
+      ]) {
+        const hardBlocked = classifyBusy(
+          Object.assign(new Error(`Hard block ${nonQueueableCode}`), {
+            status: 429,
+            upstreamCode: nonQueueableCode,
+          }),
+          {},
+        );
+        assert.equal(hardBlocked.canRequeue, false, `${nonQueueableCode} must not queue`);
+      }
+
+      const reportedCap = () =>
+        (gw as unknown as {
+          reportedAccountConcurrencyLimit: (job?: { accountPlan?: string }) => number | undefined;
+          defaultLaneConcurrency: (provider: string, job?: { accountPlan?: string }) => number;
+        });
+      // Account/plan concurrency metadata reports the real plan cap (10 for Go, 20 for Plus, 3 for Free)
+      // rather than the local scheduler's 4-worker cap, and stays undefined when plan is unknown.
+      assert.equal(reportedCap().defaultLaneConcurrency('account', { accountPlan: 'go' }), 4);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({ accountPlan: 'go' }), 10);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({ accountPlan: 'plus' }), 20);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({ accountPlan: 'free' }), 3);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({ accountPlan: 'unknown' }), undefined);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({}), undefined);
+      gw.account.concurrencyLimit = () => 15;
+      assert.equal(reportedCap().defaultLaneConcurrency('account', { accountPlan: 'plus' }), 4);
+      assert.equal(reportedCap().reportedAccountConcurrencyLimit({ accountPlan: 'plus' }), 15);
+    } finally {
+      await gw.close();
+    }
+
+    const sa = new SuperAgentConversations(store, {} as never);
+    const baseLimitMs = 20 * 60_000;
+    const t0 = 1_700_000_000_000;
+    const activeStub: Record<string, unknown> = {
+      chat: { id: 'chat-lease-1' },
+      stopped: false,
+      deleted: false,
+      turnStartedAt: t0,
+      baseTurnLimitMs: baseLimitMs,
+      turnDeadlineAt: t0 + baseLimitMs,
+      timer: setTimeout(() => {}, 60_000),
+    };
+    (activeStub.timer as NodeJS.Timeout).unref?.();
+    try {
+      const renew = (now: number) =>
+        (sa as unknown as {
+          extendTurnDeadlineForMediaQueue: (
+            active: Record<string, unknown>,
+            allJobs: Array<{ state: string }>,
+            nowMs: number,
+          ) => void;
+        }).extendTurnDeadlineForMediaQueue(activeStub, [{ state: 'running' }, { state: 'queued' }], now);
+
+      renew(t0 + 15 * 60_000);
+      assert.equal(activeStub.turnDeadlineAt, t0 + 25 * 60_000);
+
+      renew(t0 + 35 * 60_000);
+      assert.equal(activeStub.turnDeadlineAt, t0 + 40 * 60_000);
+    } finally {
+      clearTimeout(activeStub.timer as NodeJS.Timeout);
+    }
+  } finally {
+    await rm(tmpStoreDir, { recursive: true, force: true });
+  }
 });

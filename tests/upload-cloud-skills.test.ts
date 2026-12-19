@@ -103,6 +103,20 @@ test('front matter name must match the Skill directory', async t => {
   assert.equal(frontMatterValue('---\nname: \'quoted\'\n---\n', 'name'), 'quoted');
 });
 
+test('the packaged prototype entry covers imagery even when no specialist guide is loaded', async () => {
+  const { skills: [prototype] } = await buildSkillPackage(undefined, ['prototype']);
+  const entry = prototype.files.find(file => file.path === 'prototype/SKILL.md')!.content;
+  for (const file of prototype.files) {
+    assert.doesNotMatch(file.content, /Core imagery(?:-by-type)? rule/i, file.path);
+  }
+  const sourcing = entry.split('**Author real interactive craftsmanship')[0]!;
+  assert.match(sourcing, /original artwork[\s\S]*check (?:live|available) image capabilities/i);
+  assert.match(sourcing, /automatic generation[\s\S]*submit/i);
+  assert.match(sourcing, /real subjects[\s\S]*authentic/i);
+  assert.match(sourcing, /SVG[\s\S]*icons/i);
+  assert.match(sourcing, /code-only/i);
+});
+
 test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions and --publish needs a version', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'cloud-skills-out-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -121,6 +135,47 @@ test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions
   );
   assert.deepEqual(skillPackage.skills.map(skill => skill.name), [...CLOUD_SKILLS]);
   assert.deepEqual(skillPackage.instructions, buildSkillInstructions(buildPilotInstructions()));
+
+  const prototype = skillPackage.skills.find(skill => skill.name === 'prototype')!;
+  const review = prototype.files.find(file => file.path === 'prototype/SKILL.md')!.content;
+  assert.match(skillPackage.instructions!.content, /Prototypes only.*viewport, section or edit does not reset the cap/);
+  assert.match(review, /at most three JPEGs.*across all viewports combined/);
+  assert.match(review, /full review.*artwork.*visible at each target size/i);
+  assert.match(skillPackage.instructions!.content, /Prototypes only.*800 px wide and 2000 px tall/);
+  assert.match(review, /final JPEG dimensions.*800 px wide and 2000 px tall.*rescale or split/i);
+  assert.doesNotMatch(skillPackage.instructions!.content + review, /prototype-checks:v1/);
+  const prototypeHost = skillPackage.instructions!.content.split('\n').find(line => line.includes('**Prototypes only**'))!;
+  assert.match(prototypeHost, /one full review.*one targeted confirmation/i);
+  const browserHost = skillPackage.instructions!.content.split('\n').find(line => line.includes('**Sandbox browser checks**'))!;
+  assert.match(browserHost, /`prototype_verify`.*already loaded.*local HTTP.*chromium/i);
+  assert.match(browserHost, /standalone.*only if.*absent.*top-level.*`unsupported: true`.*no check ran/i);
+  assert.match(browserHost, /same scope and remaining.*budgets.*across paths/i);
+  assert.match(prototypeHost, /exit status/i);
+  assert.match(browserHost, /other deliverables.*3 diagnostic JPEGs.*per check/i);
+  assert.match(prototypeHost, /3 JPEGs.*full review.*1.*confirmation/i);
+  // Browser routing belongs to the host. The portable skill describes the evidence contract.
+  assert.match(browserHost, /preview.*debug.*review/i);
+  assert.match(browserHost, /standalone.*nonzero/i);
+  assert.match(review, /all.*IDs.*viewports/i);
+  assert.match(review, /unresolved|unverified/i);
+  assert.match(review, /expected.*state/i);
+  assert.match(review, /same.*project/i);
+  for (const file of prototype.files) {
+    assert.doesNotMatch(file.content, /prototype_verify|allowedChecks/, file.path);
+  }
+  // References load after the entry Skill and must respect the selected browser path.
+  for (const file of prototype.files.filter(f => f.path.startsWith('prototype/references/'))) {
+    assert.doesNotMatch(file.content, /serve\s+the\s+(?:mounted|updated)\s+\w+\s+over\s+local\s+HTTP/i, file.path);
+  }
+  assert.match(review, /before.*full review.*main journeys/i);
+  assert.match(review, /independent flows.*fresh browser context.*dependent actions/i);
+  assert.match(review, /visible and enabled.*expected visible result/i);
+  assert.match(review, /missing.*skipped.*unverified/i);
+  assert.match(review, /one repair batch.*targeted confirmation/i);
+  assert.match(review, /shared styles.*navigation.*breakpoints/i);
+  assert.match(review, /single full review/i);
+  assert.match(review, /stop.*unverified/i);
+  assert.doesNotMatch(review, /broaden checks|fix and retry the affected check/i);
 
   assert.doesNotMatch(skillPackage.instructions!.content, /runSelfTests|selfTestReport/);
   for (const name of ['game', 'video', 'media', 'poster']) {

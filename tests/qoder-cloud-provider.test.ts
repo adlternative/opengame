@@ -13,6 +13,7 @@ import {
 import type { AgentRunEvent } from '../shared/agent-runtimes.ts';
 
 type MockOptions = {
+  oversizedModels?: boolean;
   failToolResultPosts?: number;
   toolResultFailStatus?: number;
   failSseStatuses?: number[];
@@ -46,6 +47,10 @@ function startMockQcaServer(options: MockOptions = {}) {
     const body = bodyText ? JSON.parse(bodyText) : {};
 
     if (req.method === 'GET' && url.pathname === '/api/v1/cloud/models') {
+      if (options.oversizedModels) {
+        res.end(JSON.stringify({ data: [], padding: ' '.repeat(1024 * 1024) }));
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         data: [
@@ -227,6 +232,17 @@ test('Qoder Cloud endpoint detection supports both Global and CN origins with or
   assert.equal(resolveQoderCloudEndpoint('https://openapi.qoder.com.cn/api/v1/cloud'), 'https://openapi.qoder.com.cn/api/v1/cloud');
 });
 
+test('Qoder Cloud probes enforce the agent service response limit and suppress remote error bodies', async t => {
+  const mock = await startMockQcaServer({ oversizedModels: true });
+  t.after(() => mock.close());
+  const config = { endpoint: mock.endpoint, authType: 'bearer' as const };
+  const denied = await probeRemoteAgentService(config);
+  assert.equal(denied.error, 'Qoder Cloud API HTTP 401');
+  const large = await probeRemoteAgentService({ ...config, secret: 'pt-test-secret' });
+  assert.equal(large.ok, false);
+  assert.match(large.error ?? '', /exceeds 1 MB/);
+});
+
 test('Qoder Cloud native provider probes models, resumes SSE after disconnect, and executes custom tools', async () => {
   const mock = await startMockQcaServer();
   try {
@@ -373,7 +389,7 @@ test('Qoder Cloud provider retries transient 503 SSE connection failures and fai
             signal: new AbortController().signal,
           },
         ),
-      /simulated sse failure 401/,
+      /Qoder Cloud SSE failed \(401\)/,
     );
     assert.equal(authFailMock.stats().sseConnections, 1, 'should not retry non-retryable 401');
   } finally {

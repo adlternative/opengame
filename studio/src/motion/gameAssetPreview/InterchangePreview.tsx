@@ -11,7 +11,7 @@ import type { GameAssetPreviewProps } from './formats';
 
 type Stage = Awaited<ReturnType<typeof createModelStage>>;
 
-export default function InterchangePreview({ path, url, resolveFileUrl }: GameAssetPreviewProps) {
+export default function InterchangePreview({ path, url, resolveFileUrl, onSettled }: GameAssetPreviewProps & { onSettled?: () => void }) {
   const { t } = useI18n();
   const host = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState<Stage>();
@@ -37,6 +37,7 @@ export default function InterchangePreview({ path, url, resolveFileUrl }: GameAs
     const timer = window.setInterval(() => setTime(stage.time()), 100);
     return () => clearInterval(timer);
   }, [stage, playing]);
+  useEffect(() => { if (stage || error) onSettled?.(); }, [stage, error, onSettled]);
   const duration = stage?.clips[Number(clip)]?.duration || 0;
   function seek(seconds: number) { stage?.seek(seconds); setTime(seconds); setPlaying(false); }
   return <div className="om-game-preview-inspector">

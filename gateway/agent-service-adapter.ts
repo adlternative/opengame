@@ -9,6 +9,8 @@ import {
 } from '../shared/agent-runtimes.ts';
 import type { AgentAuth, LocalAgent } from '../shared/local-agents.ts';
 import { normalizeAgentModels } from './agent-discovery.ts';
+import { fetchService, validateServiceHost } from './agent-service-network.ts';
+import { readCappedText } from './network.ts';
 import {
   QODER_CLOUD_PROTOCOL,
   executeQoderCloudRun,
@@ -16,6 +18,8 @@ import {
   probeQoderCloudService,
 } from './qoder-cloud-provider.ts';
 
+const MAX_PROBE_BYTES = 1024 * 1024;
+const MAX_RUN_BYTES = 64 * 1024 * 1024;
 const PROBE_TIMEOUT_MS = 8_000;
 const MAX_SSE_BUFFER_BYTES = 8 * 1024 * 1024;
 const VALID_AGENT_ID = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
@@ -48,6 +52,7 @@ export function validateServiceEndpoint(raw: unknown): string {
   if (parsed.search || parsed.hash) {
     throw new Error('Agent service endpoint must not include query strings or URL fragments');
   }
+  validateServiceHost(parsed);
   const cleanPath = parsed.pathname.replace(/\/+$/, '');
   return `${parsed.origin}${cleanPath === '/' ? '' : cleanPath}`;
 }
@@ -114,18 +119,12 @@ async function fetchServiceJson(
   headers: Record<string, string>,
   signal: AbortSignal,
 ): Promise<any> {
-  const response = await fetch(url, { method: 'GET', headers, signal });
-  const text = await response.text();
+  const response = await fetchService(url, { method: 'GET', headers, signal });
   if (!response.ok) {
-    let message = `HTTP ${response.status}`;
-    try {
-      const parsed = JSON.parse(text);
-      if (typeof parsed?.error === 'string' && parsed.error.trim()) message = parsed.error.trim();
-    } catch {
-      if (text.trim()) message = `${message}: ${text.trim().slice(0, 160)}`;
-    }
-    throw new Error(message);
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`HTTP ${response.status}`);
   }
+  const text = await readCappedText(response, MAX_PROBE_BYTES);
   try {
     return text ? JSON.parse(text) : {};
   } catch {
@@ -179,10 +178,12 @@ export async function probeRemoteAgentService(
 export async function consumeSseFrames(
   stream: ReadableStream<Uint8Array>,
   onFrame: (eventType: string, dataText: string) => Promise<void> | void,
+  maxBytes = Infinity,
 ): Promise<void> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let bytes = 0;
 
   const dispatchBlock = async (block: string) => {
     const lines = block.split(/\r?\n/);
@@ -205,6 +206,8 @@ export async function consumeSseFrames(
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) throw new Error('Agent event stream exceeded response limit');
       buffer += decoder.decode(value, { stream: true });
       if (buffer.length > MAX_SSE_BUFFER_BYTES) {
         throw new Error('Agent event stream exceeded buffer limit');
@@ -222,6 +225,7 @@ export async function consumeSseFrames(
       await dispatchBlock(buffer);
     }
   } finally {
+    await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
@@ -254,12 +258,12 @@ export async function executeRemoteServiceRun(
   const sendBestEffortCancel = () => {
     if (cancelRequested) return;
     cancelRequested = true;
-    void fetch(`${endpoint}/v1/runs/${encodeURIComponent(dispatch.runId)}/cancel`, {
+    void fetchService(`${endpoint}/v1/runs/${encodeURIComponent(dispatch.runId)}/cancel`, {
       method: 'POST',
       headers: jsonHeaders,
       body: JSON.stringify({ runId: dispatch.runId }),
       signal: AbortSignal.timeout(5_000),
-    }).catch(() => {});
+    }).then(response => response.body?.cancel()).catch(() => {});
   };
   const onAbort = () => {
     sendBestEffortCancel();
@@ -273,7 +277,7 @@ export async function executeRemoteServiceRun(
 
   let sawTerminal = false;
   try {
-    const response = await fetch(`${endpoint}/v1/runs`, {
+    const response = await fetchService(`${endpoint}/v1/runs`, {
       method: 'POST',
       headers: sseHeaders,
       body: JSON.stringify({ protocol: AGENT_SERVICE_PROTOCOL, ...dispatch }),
@@ -281,14 +285,14 @@ export async function executeRemoteServiceRun(
     });
 
     if (!response.ok || !response.body) {
-      const detail = await response.text().catch(() => '');
+      await response.body?.cancel().catch(() => {});
       throw Object.assign(new Error(
-        sanitizeServiceError(detail || `Remote Agent service failed (${response.status})`),
+        `Remote Agent service failed (${response.status})`,
       ), { status: response.status });
     }
 
     const postToolResult = async (callId: string, result: AgentToolCallResponse) => {
-      const postRes = await fetch(
+      const postRes = await fetchService(
         `${endpoint}/v1/runs/${encodeURIComponent(dispatch.runId)}/tool-results`,
         {
           method: 'POST',
@@ -297,6 +301,7 @@ export async function executeRemoteServiceRun(
           signal: controller.signal,
         },
       );
+      await postRes.body?.cancel().catch(() => {});
       if (!postRes.ok) {
         throw new Error(`Could not deliver tool result (${postRes.status})`);
       }
@@ -332,7 +337,7 @@ export async function executeRemoteServiceRun(
         sawTerminal = true;
       }
       await handlers.onEvent(event);
-    });
+    }, MAX_RUN_BYTES);
 
     await Promise.all(pendingToolCalls);
     if (!sawTerminal && !handlers.signal.aborted) {

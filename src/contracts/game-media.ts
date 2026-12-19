@@ -4,7 +4,7 @@
  * PostgreSQL, so an API replica that did not make them can still show them, and the server needs no data disk.
  */
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
-import type { GameTrailer } from '../../shared/game-contract.ts';
+import type { CancelledGameTrailer, GameTrailer } from '../../shared/game-contract.ts';
 
 /** A trailer's progress record: what the studio shows, plus the run that writes it. */
 export type StoredGameTrailer = GameTrailer & {
@@ -39,8 +39,11 @@ export interface GameTrailerStore {
   ownerAlive(gameId: string, trailer: StoredGameTrailer): Promise<boolean>;
   /** Keeps a running trailer marked as worked on until the returned function is called. */
   keepAlive(gameId: string, runId: string): () => void;
-  /** Forgets the game's trailers when the game is deleted. */
-  remove(gameId: string): Promise<void>;
+  /**
+   * Forgets the game's trailers when the game is deleted. Gives the run it cancelled when one was still running and
+   * the store keeps it as cancelled (the cloud); nothing otherwise.
+   */
+  remove(gameId: string): Promise<CancelledGameTrailer | void>;
 }
 
 /** Where a game's playtest screenshots and trailer files are kept, by name (`playtests/<file>`, `trailer/<file>`). */

@@ -10,7 +10,7 @@ export const CLOUD_P1_FEATURES = {
   localAgents: false,
   modelProviders: false,
   gameStudio: false,
-  workflows: false,
+  workflows: true,
   openAds: true,
   designStudio: false,
   asr: false,

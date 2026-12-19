@@ -1,3 +1,4 @@
+import { gameKeyframe } from '../gameHostBoundary/chrome';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 type EntryGrid = {
@@ -49,7 +50,7 @@ export function GameStudioEntry() {
           key={index}
           style={{ animationDelay: `${delay}ms` }}
           onAnimationEnd={index === lastTile ? (event) => {
-            if (event.animationName === 'om-sa-game-entry-tile') setGrid(null);
+            if (event.animationName === gameKeyframe('om-sa-game-entry-tile')) setGrid(null);
           } : undefined}
         />
       ))}

@@ -38,7 +38,7 @@ export class RouteErrorBoundary extends Component<{ children: ReactNode }, { mes
 
 function RouteError({ message, retry }: { message: string; retry: () => void }) {
   const { t } = useI18n();
-  // Same Discord community link as the sidebar link.
+  // Same locale-routed community (Feishu for zh-CN, Discord otherwise) as the sidebar link.
   const { href, platform } = useCommunityLink();
   const community = (
     <a className="om-button" data-route-error-community href={href} target="_blank" rel="noopener noreferrer">

@@ -1808,7 +1808,6 @@
   "Use the gateway address shown on your Cloud API key page.": "Cloud API anahtarı sayfanızda gösterilen ağ geçidi adresini kullanın.",
   "Save settings": "Ayarları kaydet",
   "Fit timeline to content": "Zaman çizelgesini içeriğe sığdır",
-  "Resize track controls": "Parça kontrollerinin genişliğini değiştir",
   "Track {number}": "Parça {number}",
   "Lock track": "Parçayı kilitle",
   "Unlock track": "Parçanın kilidini aç",

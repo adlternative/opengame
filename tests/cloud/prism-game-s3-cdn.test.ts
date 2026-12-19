@@ -116,6 +116,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     const internalOrigin = 'https://prism-internal.example.test';
     const appOrigin = 'https://apps.example.test';
     const previewOrigin = 'https://preview.example.test';
+    const shellOrigin = 'https://shell.example.test';
 
     const store = new InMemoryPrismObjectStore();
     const pubIndex = new Map<string, string>();
@@ -344,6 +345,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
       NODE_ENV: 'test',
       APP_PUBLIC_ORIGIN: appOrigin,
       PREVIEW_PUBLIC_ORIGIN: previewOrigin,
+      GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS: shellOrigin,
       AUTH_MODE: 'oidc',
       PAT_AUTH_ENABLED: 'true',
       OIDC_ISSUER: 'https://idp.example.test',
@@ -448,7 +450,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     assert.equal(coverDownloads.length, 1, 'second cover hit serves from memory LRU');
 
     // 6. Isolated preview play: redirects to tokenless canonical /.publication/<pin>/ URL with CDN caching on static assets!
-    const previewUrlRes = await app.request(`${appOrigin}/motion-api/games/sort-stack/preview-url?templatePublicationId=${pubAId}`);
+    const previewUrlRes = await app.request(`${appOrigin}/motion-api/games/sort-stack/preview-url?kind=template&warm=1&templatePublicationId=${pubAId}`);
     assert.equal(previewUrlRes.status, 200);
     const previewMeta = await previewUrlRes.json() as { url: string; isolated: boolean; revision: string };
     assert.equal(previewMeta.isolated, true);
@@ -463,6 +465,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
 
     const entryRes = await app.request(`${previewOrigin}${canonicalPath}`);
     assert.equal(entryRes.status, 200);
+    assert.ok(entryRes.headers.get('content-security-policy')?.endsWith(`frame-ancestors ${appOrigin} ${shellOrigin}`));
     assert.match(await entryRes.text(), /sort-stack PubA/);
     assert.equal(entryRes.headers.get('cache-control'), 'no-store, no-transform');
     assert.equal(entryRes.headers.get('cdn-cache-control'), 'no-store');
@@ -472,6 +475,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     // Non-HTML subresources are globally CDN-cacheable (public + immutable, NO edge no-store!)
     const jsRes = await app.request(`${previewOrigin}/motion-api/games/sort-stack/play/.publication/${pubAId}/game.js`);
     assert.equal(jsRes.status, 200);
+    assert.equal(jsRes.headers.get('content-security-policy'), `frame-ancestors ${appOrigin};`);
     assert.equal(await jsRes.text(), 'console.log("sort-stack A");');
     assert.equal(jsRes.headers.get('cache-control'), 'public, max-age=86400, s-maxage=604800, immutable');
     assert.equal(jsRes.headers.get('cdn-cache-control'), null);
@@ -482,7 +486,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     assert.equal(svgRes.status, 200);
     assert.equal(svgRes.headers.get('cache-control'), 'private, max-age=300');
     assert.equal(svgRes.headers.get('cdn-cache-control'), 'no-store');
-    assert.ok(svgRes.headers.get('content-security-policy'));
+    assert.ok(svgRes.headers.get('content-security-policy')?.endsWith(`frame-ancestors ${appOrigin}`));
 
     // Security fail-closed: unpinned preview origin path without token is STILL 401!
     const unpinnedIsolated = await app.request(`${previewOrigin}/motion-api/games/sort-stack/play/index.html`);

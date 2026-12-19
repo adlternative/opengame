@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
+import { deflateSync } from 'node:zlib';
 import { designProjectsFor } from '../design-projects.ts';
 import { ScenarioRuns, type ScenarioHost } from '../gateway/scenario-runs.ts';
 import { gatewayFor } from '../gateway/service.ts';
-import { execute, pluginRoot } from '../hyperframes.ts';
-import { verificationBinaries } from '../scripts/verify-export.ts';
+import { pluginRoot } from '../hyperframes.ts';
 import type { Service } from '../server.ts';
 import { draftSocialPosts } from '../shared/scenario-content.ts';
 import { SCENARIO_LIMITS } from '../shared/scenario-runs.ts';
@@ -15,15 +15,58 @@ import { studioScenes } from '../shared/studio-catalog.ts';
 import { fixture } from './fixtures.ts';
 import { transport } from './http.ts';
 
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const tag = Buffer.from(type, 'ascii');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([tag, data])), 0);
+  return Buffer.concat([len, tag, data, crc]);
+}
+
 async function makePng(dir: string, name = 'product.png', color = 'orange'): Promise<string> {
+  const palette: Record<string, [number, number, number]> = {
+    orange: [235, 130, 40],
+    crimson: [200, 35, 65],
+    navy: [28, 45, 95],
+  };
+  const [r, g, b] = palette[color] ?? palette.orange;
+  const width = 48;
+  const height = 36;
+  const rowSize = 1 + width * 3;
+  const raw = Buffer.alloc(rowSize * height);
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * rowSize;
+    raw[rowStart] = 0;
+    for (let x = 0; x < width; x++) {
+      const p = rowStart + 1 + x * 3;
+      raw[p] = r;
+      raw[p + 1] = g;
+      raw[p + 2] = b;
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
   const file = path.join(dir, name);
-  const result = await execute(
-    verificationBinaries().ffmpeg,
-    ['-v', 'error', '-f', 'lavfi', '-i', `color=c=${color}:s=48x36`, '-frames:v', '1', '-y', file],
-    dir,
-    20_000,
-  );
-  assert.equal(result.code, 0, result.stderr);
+  await writeFile(file, png);
   return file;
 }
 
@@ -121,7 +164,7 @@ test('scenario runs end-to-end: catalog, CRUD, conflicts, pool, iterations, gene
     const run1 = created1.body.run;
     assert.equal(run1.revision, 1);
     assert.equal(run1.scenarioId, 'black-friday');
-    assert.match(run1.steps['product-images'].draft.prompt, /^拍摄一张商业产品图/);
+    assert.match(run1.steps['product-images'].draft.prompt, /^使用已提供的商品事实和所选视觉方向制作商品图/);
     assert.equal(run1.steps['product-images'].draft.promptLocale, 'zh-CN');
 
     const createdReplay = await callScenario(api, {
@@ -173,7 +216,8 @@ test('scenario runs end-to-end: catalog, CRUD, conflicts, pool, iterations, gene
     let currentRun = updatedBrief.body.run;
     assert.equal(currentRun.revision, 2);
     assert.match(String(currentRun.steps['product-images'].draft.prompt), /产品名称：Holiday Tote/);
-    assert.match(String(currentRun.steps['sales-film'].draft.prompt), /\$79/);
+    assert.match(String(currentRun.steps['sales-film'].draft.prompt), /产品名称：Holiday Tote/);
+    assert.match(String(currentRun.steps['sales-film'].draft.prompt), /核心创意：Limited-run canvas tote/);
 
     // 4. add_pool with real uploaded asset pins version, dedupes ref, rejects unknown asset
     const pngPath = await makePng(store.directory, 'tote.png', 'crimson');
@@ -647,3 +691,66 @@ test('scenario runs end-to-end: catalog, CRUD, conflicts, pool, iterations, gene
 
     await gateway.close();
   }, false));
+
+test('add_iteration with type=brief writes outputs.values back into run.brief, seeds downstream prompts, and persists across reload', () =>
+  fixture(async store => {
+    const api = transport(store, { runtimeRoot: pluginRoot } as Service);
+    const created = await callScenario(api, {
+      command: 'create',
+      requestId: 'req-brief-wb-create',
+      scenarioId: 'black-friday',
+      title: 'Brief Writeback Verification',
+      locale: 'zh-CN',
+    });
+    assert.equal(created.status, 200);
+    const run = created.body.run;
+
+    // 1. Stray top-level scenario.text is rejected by schema validation
+    const badText = await callScenario(api, {
+      command: 'add_iteration',
+      runId: run.id,
+      expectedRevision: run.revision,
+      requestId: 'req-brief-bad-text',
+      stepId: 'brief',
+      iteration: { source: 'agent' },
+      text: 'stray top-level text',
+    });
+    assert.equal(badText.status, 400);
+    assert.match(badText.body.error, /INVALID_ARGUMENT: unknown arguments\.scenario\.text/);
+
+    // 2. Valid type=brief outputs.values persists to run.brief, marks brief done, and seeds downstream prompts
+    const added = await callScenario(api, {
+      command: 'add_iteration',
+      runId: run.id,
+      expectedRevision: run.revision,
+      requestId: 'req-brief-wb-iter',
+      stepId: 'brief',
+      iteration: {
+        source: 'agent',
+        outputs: [{
+          type: 'brief',
+          values: {
+            productName: 'Bioderma Atoderm Stick Levres 4g Duo',
+            idea: 'Gentle daily moisturizing lip balm 2-pack',
+            productDescription: 'Pocket-sized stick balm for dry lips',
+          },
+        }],
+      },
+    });
+    assert.equal(added.status, 200);
+    const updated = added.body.run;
+    assert.equal(updated.brief.productName, 'Bioderma Atoderm Stick Levres 4g Duo');
+    assert.equal(updated.brief.idea, 'Gentle daily moisturizing lip balm 2-pack');
+    assert.equal(updated.brief.productDescription, 'Pocket-sized stick balm for dry lips');
+    assert.equal(updated.steps.brief.status, 'done');
+    assert.equal(updated.steps.brief.iterations.at(-1).outputs[0].type, 'brief');
+    assert.match(String(updated.steps['product-images'].draft.prompt), /Bioderma Atoderm Stick Levres 4g Duo/);
+
+    // 3. Reload from a fresh ScenarioRuns instance to verify disk persistence
+    const reloaded = (await new ScenarioRuns(store.directory, store).get(run.id)).run;
+    assert.equal(reloaded.brief.productName, 'Bioderma Atoderm Stick Levres 4g Duo');
+    assert.equal(reloaded.brief.idea, 'Gentle daily moisturizing lip balm 2-pack');
+    assert.equal(reloaded.brief.productDescription, 'Pocket-sized stick balm for dry lips');
+    assert.equal(reloaded.steps.brief.status, 'done');
+    assert.equal(reloaded.steps.brief.activeIterationId, added.body.iteration.id);
+  }));

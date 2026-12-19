@@ -47,7 +47,11 @@ async function openCloudPlansHandoff(attribution: PlansAttribution): Promise<Upg
   }
   const page = window.open(url, '_blank');
   if (!page) throw new Error('Popup blocked');
-  page.opener = null;
+  try {
+    page.opener = null;
+  } catch {
+    // Cross-origin / COOP windows can disallow mutating opener even though the tab opened.
+  }
   return 'sign_in';
 }
 
@@ -77,6 +81,10 @@ async function openPricingFallback(pricingHref: string) {
   window.location.assign(pricingHref);
 }
 
+export function notifyUpgradePlansOpened(detail: UpgradePlansOpenedDetail) {
+  window.dispatchEvent(new CustomEvent<UpgradePlansOpenedDetail>(UPGRADE_PLANS_OPENED_EVENT, { detail }));
+}
+
 function announceAccount() {
   notifyProvidersChanged();
   window.dispatchEvent(new Event('motion:account-changed'));
@@ -100,9 +108,7 @@ async function openPlansAfterSignIn(run: number, attribution: PlansAttribution, 
       await openPlansDialogWith(attribution).catch(() => openPricingFallback(pricingHref)).catch(() => {});
       // The return from the sign-in page already spent the entry's checkout-return refresh. Arm it again only now
       // that the page is open, so a return to Studio before then cannot spend it a second time.
-      window.dispatchEvent(new CustomEvent<UpgradePlansOpenedDetail>(UPGRADE_PLANS_OPENED_EVENT, {
-        detail: { hookId: attribution.hookId, entryId: attribution.entryId, studioId: attribution.studioId },
-      }));
+      notifyUpgradePlansOpened({ hookId: attribution.hookId, entryId: attribution.entryId, studioId: attribution.studioId });
       return;
     }
     // Cancelled or failed: the header and Settings › Account show why. Nothing opens behind the visitor's back now,

@@ -46,8 +46,13 @@ import type { VirtualFileRecord } from '../../src/studio/virtual-project-store.t
 import { processBakeCatalogFilmstripsJob } from '../../src/workers/catalog-filmstrip-bake.ts';
 import {
   bakeVirtualCompositionsWithChromium,
+  buildFilmstripBrowserLaunchArgs,
   computeFilmstripSpriteDimensions,
+  configureFilmstripPageIsolation,
+  isAllowedFilmstripRequest,
+  launchFilmstripBrowser,
   type CapturedFilmstripSprite,
+  type LaunchFilmstripBrowserOptions,
 } from '../../src/workers/filmstrip-renderer.ts';
 
 const WID = '11111111-1111-4111-8111-111111111111';
@@ -1178,5 +1183,117 @@ describe('Prism catalog filmstrip auto-bake', () => {
     assert.deepEqual(renderedPasses[1], ['compositions/s1.html', 'compositions/s2.html']);
     assert.equal(storage.objects.size, 3);
     assert.equal(await bakeState.getState(1, payload.templateBakeHash), 'baked');
+  });
+
+  it('enforces Chromium sandbox, network isolation args, and request allowlisting for filmstrip rendering', async () => {
+    const allowedOrigin = 'http://127.0.0.1:43123';
+    const args = buildFilmstripBrowserLaunchArgs(allowedOrigin);
+    assert.equal(args.includes('--no-sandbox'), false, 'must never disable Chromium sandbox');
+    assert.equal(args.includes('--disable-setuid-sandbox'), false, 'must never disable setuid sandbox');
+    assert.ok(args.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'));
+    assert.ok(args.includes('--disable-background-networking'));
+    assert.ok(args.includes('--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'));
+    assert.ok(args.includes('--proxy-server=http://127.0.0.1:43123'));
+    assert.ok(args.includes('--proxy-bypass-list=<-loopback>;127.0.0.1:43123'));
+
+    // Request allowlist blocks cloud metadata, other loopback ports, external origins, and unsafe schemes.
+    assert.equal(isAllowedFilmstripRequest({ url: 'about:blank', allowedOrigin, resourceType: 'document' }), true);
+    assert.equal(isAllowedFilmstripRequest({ url: `${allowedOrigin}/preview`, allowedOrigin, resourceType: 'document' }), true);
+    assert.equal(isAllowedFilmstripRequest({ url: 'data:image/png;base64,AA==', allowedOrigin, resourceType: 'image' }), true);
+    assert.equal(isAllowedFilmstripRequest({ url: `blob:${allowedOrigin}/abc`, allowedOrigin, resourceType: 'media' }), true);
+    for (const blocked of [
+      { url: 'http://169.254.169.254/latest/meta-data/', resourceType: 'fetch' },
+      { url: 'http://127.0.0.1:6379/', resourceType: 'xhr' },
+      { url: 'https://evil.example/exfil', resourceType: 'image' },
+      { url: 'ws://127.0.0.1:8080/ws', resourceType: 'websocket' },
+      { url: 'file:///etc/passwd', resourceType: 'document' },
+      { url: 'data:text/html,<script>alert(1)</script>', resourceType: 'document' },
+    ]) {
+      assert.equal(
+        isAllowedFilmstripRequest({ url: blocked.url, allowedOrigin, resourceType: blocked.resourceType }),
+        false,
+        `expected ${blocked.url} to be blocked`,
+      );
+    }
+
+    // Page isolation installs SW bypass + request interception once and updates allowedOrigin on reuse.
+    let bypassCalls = 0;
+    let interceptCalls = 0;
+    const listeners: Array<(req: unknown) => void> = [];
+    const fakePage = {
+      setBypassServiceWorker: async (enabled: boolean) => {
+        assert.equal(enabled, true);
+        bypassCalls += 1;
+      },
+      setRequestInterception: async (enabled: boolean) => {
+        assert.equal(enabled, true);
+        interceptCalls += 1;
+      },
+      on: (event: string, fn: (req: unknown) => void) => {
+        if (event === 'request') listeners.push(fn);
+      },
+      isClosed: () => false,
+    } as unknown as Parameters<typeof configureFilmstripPageIsolation>[0];
+    await configureFilmstripPageIsolation(fakePage, allowedOrigin);
+    await configureFilmstripPageIsolation(fakePage, 'http://127.0.0.1:43124');
+    assert.equal(bypassCalls, 1);
+    assert.equal(interceptCalls, 1);
+    assert.equal(listeners.length, 1);
+
+    const actions: string[] = [];
+    const dispatch = (url: string, resourceType: string) =>
+      listeners[0]!({
+        url: () => url,
+        resourceType: () => resourceType,
+        isInterceptResolutionHandled: () => false,
+        continue: async () => { actions.push(`continue:${url}`); },
+        abort: async (code?: string) => { actions.push(`abort:${code}:${url}`); },
+      });
+    dispatch('http://127.0.0.1:43124/preview', 'document');
+    dispatch('http://169.254.169.254/latest/meta-data/', 'fetch');
+    // Cancelled/superseded request rejections must be absorbed without crashing the worker.
+    listeners[0]!({
+      url: () => 'http://127.0.0.1:43124/slow.png',
+      resourceType: () => 'image',
+      isInterceptResolutionHandled: () => false,
+      continue: () => Promise.reject(new Error('Request is already handled')),
+      abort: () => Promise.reject(new Error('Request is already handled')),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(actions, [
+      'continue:http://127.0.0.1:43124/preview',
+      'abort:blockedbyclient:http://169.254.169.254/latest/meta-data/',
+    ]);
+
+    // Sandbox verification failure must fail closed and clean up the ephemeral profile directory.
+    const tmpBase = await mkdtemp(path.join(os.tmpdir(), 'om-test-filmstrip-sandbox-'));
+    try {
+      let createdUserDataDir = '';
+      await assert.rejects(
+        () =>
+          launchFilmstripBrowser({
+            executablePath: '/fake/chromium',
+            tmpBaseDir: tmpBase,
+            allowedOrigin,
+            platform: 'linux',
+            launchFn: (async (opts: Record<string, unknown>) => {
+              createdUserDataDir = String(opts.userDataDir ?? '');
+              assert.equal(opts.pipe, true);
+              const passedArgs = opts.args as string[];
+              assert.equal(passedArgs.includes('--no-sandbox'), false);
+              assert.ok(passedArgs.includes('--proxy-server=http://127.0.0.1:43123'));
+              return { close: async () => {} };
+            }) as unknown as LaunchFilmstripBrowserOptions['launchFn'],
+            verifySandbox: async () => {
+              throw new Error('Could not verify active Chromium PID and network namespaces and Seccomp-BPF sandboxing.');
+            },
+          }),
+        /Seccomp-BPF sandboxing/,
+      );
+      assert.ok(createdUserDataDir.startsWith(tmpBase));
+      await assert.rejects(() => access(path.dirname(createdUserDataDir)));
+    } finally {
+      await rm(tmpBase, { recursive: true, force: true });
+    }
   });
 });

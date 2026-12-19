@@ -23,9 +23,10 @@ Service images built from this repository default to `APP_PRODUCT=opengame`. The
 
 - Docker Engine + Docker Compose v2+.
 - A builder with network access to the internal SDK registry. Export `OPENGAME_NPM_REGISTRY` with the credential-free HTTPS URL supplied by the cloud maintainer. Compose passes it to BuildKit for dependency installation. For GitHub Actions, set the repository variable of the same name under **Settings → Secrets and variables → Actions → Variables**.
+- The Pilot and Shelf SDKs (`@powerformer-internal/*`) are optional dependencies: a public source checkout installs, builds and runs in local mode without them, and npm skips them when the private registry is unreachable. `scripts/cloud-npm-ci.sh` and `scripts/warp-npm-ci.mjs` fail if either SDK is missing after installation, and a cloud process that configures Pilot or Shelf (or any production cloud process) refuses to start without them.
 - **Memory recommendation (Colima / Docker Desktop):** Allocate at least **8 GiB RAM** to your Linux VM for smooth 1080p Chromium + FFmpeg exports (e.g., `colima start --cpu 4 --memory 8`). On smaller 3.8 GiB Colima dev VMs, the default Compose limits (`RENDER_SHM_SIZE=512m`, `RENDER_MEM_LIMIT=2g`) remain bootable; raise them to `RENDER_SHM_SIZE=1g` and `RENDER_MEM_LIMIT=4g` on `>= 8 GiB` hosts.
 
-Full CI for same-repository PRs targeting `cloud/main` automatically reads the Pilot and Shelf SDK archives. Configure the `opengame-ci-npm` environment with the `refs/pull/*/merge` branch policy and no required reviewers. Set `OPENGAME_WARP_NPM_BASE_URL` to the gateway rule URL and `OPENGAME_WARP_NPM_TOKEN` to its rule token. The rule permits only GET requests from GitHub Actions for those two SDKs. CI uses `deployment: false` and verifies the archives against the versions and integrity hashes in the lockfile. Rotate the environment secret before its Warp token expires.
+Full CI for same-repository PRs targeting `cloud/main` automatically reads the Pilot and Shelf SDK archives. Configure the `opengame-ci-npm` environment with the `refs/pull/*/merge` branch policy and no required reviewers. Set `OPENGAME_WARP_NPM_BASE_URL` to the gateway rule URL and `OPENGAME_WARP_NPM_TOKEN` to its rule token. The rule permits only GET requests from GitHub Actions for those two SDKs. CI uses `deployment: false` and verifies the archives against the versions and integrity hashes in the lockfile. The source update publisher (`.github/workflows/publish-source-update.yml`) uses the same environment and Warp rule on `main` and for its same-repository PR dry runs, so the environment also needs the `main` branch policy. Rotate the environment secret before its Warp token expires.
 
 ### Start the Local Stack
 
@@ -120,6 +121,8 @@ All runtime variables are validated strictly by [`src/infra/config.ts`](../src/i
 | `SENTRY_TRACES_SAMPLE_RATE` | `0.1` | Browser performance tracing sample rate in `[0, 1]` (`0` disables performance traces while keeping error capture). |
 | `APP_TRACERT_SPM_A` | *(empty)* | Optional Tracert site identifier injected into Studio `index.html` at runtime by `api`. Leave empty to keep browser Tracert reporting disabled (zero SDK download, zero requests for self-hosted deployments). |
 | `APP_TRACERT_ENDPOINT` | *(empty)* | Optional Tracert collector endpoint override (HTTPS URL or same-origin reverse-proxy path such as `/t/events`). Omit to use the SDK default collector when `APP_TRACERT_SPM_A` is set. |
+| `GAME_RUNTIME_TRACERT_SPM_A` | *(empty)* | Optional Tracert site for player-runtime events from published games (`opengame-sdk`, relayed through `/t/events` on the share host). Production uses `5`. It must differ from the creator site (`APP_TRACERT_SPM_A`, built-in `3`); startup fails otherwise so player and creator events never share a site. Leave empty to disable game runtime analytics. |
+| `PUBLIC_CLARITY_PROJECT_ID` | *(empty)* | Optional Microsoft Clarity project ID (6–32 ASCII alphanumeric characters, or `off` to disable) injected into Studio `index.html` at runtime by `api` and loaded **only** on Cloud Explore routes (Plan A: deferred after `load` + idle, `ad_Storage: 'denied'`, immediately calls `clarity('stop')` on leaving Explore into Studio/Settings). Leave empty to keep Clarity completely disabled and Studio CSP unchanged (strict opt-in for self-hosted and non-production deployments). |
 | `RENDER_SHM_SIZE` / `RENDER_MEM_LIMIT` | `512m` / `2g` | Chromium `/dev/shm` and container memory limit on `worker-render`. Raise to `1g`–`2g` / `4g` on `>= 8 GiB` hosts. |
 
 ### Web Sentry SourceMaps & Observability Guide
@@ -194,6 +197,7 @@ While an API instance waits for its first validated Prism publication, lists tha
 - **Pod Security `restricted`:** All pods run non-root (`runAsUser: 1000`), drop `ALL` Linux capabilities, enforce `seccompProfile: RuntimeDefault`, disable `automountServiceAccountToken`, and mount `readOnlyRootFilesystem: true` with bounded `emptyDir` scratch mounts (`/tmp`, plus memory-backed `/dev/shm` on `worker-render`).
 - **Least-Privilege Secret Projection:** `worker-render` NEVER receives `OPENDESIGN_*`, `OIDC_*`, `SESSION_SECRET`, or `DEV_PAT` environment variables, and strips all remaining infrastructure credentials (`DATABASE_URL`, `REDIS_URL`, `S3_*`) before spawning Chromium/FFmpeg.
 - **Strict Default-Deny `NetworkPolicy` & Internal-Only Prometheus Metrics:** `deploy/k8s/networkpolicy.yaml` denies all ingress and egress by default across `openmotion`. `api` serves `/metrics` on port `4173` only to direct internal/loopback scrapes without proxy forwarding headers (or authenticated via optional `METRICS_AUTH_TOKEN`), rejecting public Ingress requests with `403`. `worker-media` and `worker-render` expose read-only `/metrics` and `/healthz` on port `9090` (via `WORKER_METRICS_PORT` and headless Services in `deploy/k8s/worker-metrics-services.yaml`), with NetworkPolicy ingress strictly limited to the `refly-observability` namespace on port `9090`. `worker-render` egress remains limited **only** to cluster DNS and PostgreSQL, Redis, and S3 endpoints — blocking all public internet egress, cloud metadata (`169.254.169.254/32`), and the Kubernetes API server.
+  - *BullMQ queue metrics:* workers export queue depth (`opengame_bullmq_queue_jobs`), oldest waiting age (`opengame_bullmq_oldest_waiting_seconds`), execution duration (`opengame_bullmq_job_duration_seconds`) and queue wait (`opengame_bullmq_job_wait_seconds`, labelled only by `queue`). Queue wait measures each job's first claim, from enqueue plus any requested delay; retries and cooperative yields are excluded. Compute P95 with `histogram_quantile(0.95, sum by (queue, le) (rate(opengame_bullmq_job_wait_seconds_bucket[5m])))`, and read it with the oldest-waiting gauge because unclaimed backlog is not in the histogram yet.
 
 ### Game Studio catalog
 
@@ -220,3 +224,38 @@ Configure `SHELF_BASE_URL` and either `SHELF_SERVICE_TOKEN_FILE` or `SHELF_SERVI
 The pinned Shelf HTTP client (`@powerformer-internal/shelf-sdk@0.1.0-test.4`) sends small files inline. For a file of at least 1 MiB, or a batch totaling at least 4 MiB, it uploads missing content-addressed blobs and sends their hashes in the create request. The integration service accepts up to 2,000 files, 64 MiB per file, and 256 MiB per project. The OpenGame ZIP export limit is 64 MiB. Pilot must accept the Shelf project binding on session creation and return the same binding on session lookup.
 
 For upgrades from the original cloud first-send implementation, check for existing games whose `game.json` only records a `shelfProjectId`. Such a record lacks the workspace creation receipt used to authorize Shelf access. Verify the workspace-to-project mapping against Shelf's durable create records before migrating these games. A missing receipt causes a binding conflict. Local games with no Shelf binding and games with intact workspace receipts can be opened directly.
+
+## Studio feedback delivery
+
+Apply the additive database migration before rolling out the API. Both Studio
+clients use `POST /motion-api/user-feedback`. A successful response means that
+PostgreSQL accepted the submission. A retry of the same payload with the same
+request UUID returns the original receipt. Changing the payload requires a new
+UUID. The existing rating endpoint is independent.
+
+Configure the media worker through the environment's secret store. Set
+`FEISHU_APP_ID`, `FEISHU_APP_SECRET`, `FEISHU_FEEDBACK_APP_TOKEN` and
+`FEISHU_FEEDBACK_TABLE_ID` together. Grant the application permission to create
+records in the intended table. Verify this as the application since personal
+access does not establish worker access. Keep test and production destinations
+separate. Without these settings the API still accepts feedback. Enabling
+delivery also drains the existing backlog, so check the destination and the
+pending records' environment before enabling it.
+
+The worker claims one due row at a time with a two-minute lease. It passes the
+feedback UUID as the Bitable create token and stores the returned record ID.
+It never edits follow-up status or notes after creation. Check delivery health
+without logging user content or contact details.
+
+```sql
+SELECT sync_status, count(*), min(created_at) AS oldest
+FROM user_feedback
+WHERE sync_status <> 'synced'
+GROUP BY sync_status;
+```
+
+After five attempts, inspect the worker's error code and feedback ID. For
+`unknown`, reconcile the destination before retrying because a previous create
+may have succeeded. For `failed`, correct the configuration or field mapping
+before replaying a verified missing record. To pause delivery, remove the four
+settings and roll the media workers. Keep the table during a rollback.

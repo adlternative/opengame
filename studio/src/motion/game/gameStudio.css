@@ -40,7 +40,7 @@
 .om-game-input-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--motion-space-6); }
 .om-game-chip { display: inline-flex; align-items: center; gap: var(--motion-space-6); height: 30px; padding: 0 var(--motion-space-10); border: 0; border-radius: var(--motion-radius-full); background: transparent; color: var(--motion-muted); font: inherit; font-size: var(--motion-text-sm); cursor: pointer; }
 button.om-game-chip:hover, .om-game-chip[aria-expanded="true"] { background: var(--motion-hover); color: var(--motion-text); }
-.om-game-chip[data-active="true"] { background: var(--motion-inset); color: var(--motion-text); }
+.om-game-chip[data-active="true"] { background: light-dark(var(--motion-inset), var(--motion-chrome-active)); color: var(--motion-text); }
 .om-game-chip button { display: inline-grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--motion-muted); cursor: pointer; }
 .om-game-chip-art { width: 20px; height: 20px; overflow: hidden; border-radius: var(--motion-radius-full); background: var(--motion-panel); }
 .om-game-chip-art img { width: 100%; height: 100%; object-fit: cover; }

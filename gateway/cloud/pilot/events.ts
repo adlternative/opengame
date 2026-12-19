@@ -9,6 +9,7 @@
 import type { SettledEvent, StreamUpdate, ToolProgress } from '@powerformer-internal/pilot-sdk';
 import type { AgentRunEvent } from '../../../shared/agent-runtimes.ts';
 import { isMountableProjectId, projectMountPath, SANDBOX_PROJECTS_DIR } from '../../../shared/agent-projects.ts';
+import { CONCURRENCY_GATE_ERROR_CODES } from '../../../shared/monetization-gate.ts';
 import type { SuperAgentFileOperation, SuperAgentLiveMediaModality } from '../../../shared/super-agent.ts';
 import { outputsRelativePath } from '../shelf/outputs.ts';
 
@@ -33,6 +34,8 @@ export type PilotMediaJobUpdate = {
   callId?: string;
   state: PilotMediaJobState;
   stage?: string;
+  queueReason?: 'concurrency_limit' | 'server_busy';
+  concurrencyLimit?: number;
   progress?: number;
   modality: SuperAgentLiveMediaModality;
   capabilityId?: string;
@@ -127,7 +130,8 @@ function generatedMediaLocation(
   outputsFileUrl: PilotOutputsFileUrl | undefined,
 ): { path: string; previewUrl?: string } | undefined {
   if (isSafeMediaAssetPath(savedPath)) {
-    const previewUrl = pilotGameAssetPlayUrl(gameId, savedPath);
+    const previewUrl = pilotGameAssetPlayUrl(gameId, savedPath)
+      ?? (!gameId && outputsFileUrl ? outputsFileUrl(savedPath) : undefined);
     return { path: savedPath, ...(previewUrl ? { previewUrl } : {}) };
   }
   const path = outputsFileUrl ? outputsRelativePath(savedPath) : undefined;
@@ -207,6 +211,7 @@ function normalizePilotMediaStage(
   if (
     raw === 'queued'
     || raw === 'queued_busy'
+    || raw === 'queued_concurrency'
     || raw === 'submitting'
     || raw === 'uploading'
     || raw === 'generating'
@@ -263,7 +268,7 @@ function jobRecordToUpdate(
     assetPath ?? targetFilename,
   );
   const rawKind = nonEmptyString(rec.kind) ?? nonEmptyString(args?.kind);
-  const stage = normalizePilotMediaStage(state, rec.stage ?? rec.phase, modality, {
+  const baseStage = normalizePilotMediaStage(state, rec.stage ?? rec.phase, modality, {
     capabilityId,
     kind: rawKind,
   });
@@ -285,6 +290,27 @@ function jobRecordToUpdate(
   const error = nonEmptyString(rec.error);
   const errorCategory = nonEmptyString(rec.errorCategory) ?? nonEmptyString(rec.category);
   const errorCode = nonEmptyString(rec.errorCode) ?? nonEmptyString(rec.code);
+  const rawQueueReason = nonEmptyString(rec.queueReason);
+  const queueReason: PilotMediaJobUpdate['queueReason'] =
+    rawQueueReason === 'concurrency_limit' || rawQueueReason === 'server_busy'
+      ? rawQueueReason
+      : state === 'queued' && (
+          baseStage === 'queued_concurrency'
+          || (errorCode !== undefined && CONCURRENCY_GATE_ERROR_CODES.has(errorCode.toLowerCase()))
+        )
+        ? 'concurrency_limit'
+        : state === 'queued' && baseStage === 'queued_busy'
+          ? 'server_busy'
+          : undefined;
+  const stage: PilotMediaJobUpdate['stage'] =
+    state === 'queued' && queueReason === 'concurrency_limit'
+      ? 'queued_concurrency'
+      : baseStage;
+  const rawConcurrencyLimit = finiteNumber(rec.concurrencyLimit ?? rec.limitCount);
+  const concurrencyLimit =
+    rawConcurrencyLimit !== undefined && rawConcurrencyLimit >= 1
+      ? Math.floor(rawConcurrencyLimit)
+      : undefined;
   const createdAt = finiteNumber(rec.createdAt);
   const updatedAt = finiteNumber(rec.updatedAt);
 
@@ -298,6 +324,8 @@ function jobRecordToUpdate(
     ...(fallback?.callId ? { callId: fallback.callId } : {}),
     state,
     stage,
+    ...(queueReason ? { queueReason } : {}),
+    ...(concurrencyLimit !== undefined ? { concurrencyLimit } : {}),
     ...(progress !== undefined ? { progress } : {}),
     modality,
     ...(capabilityId ? { capabilityId } : {}),

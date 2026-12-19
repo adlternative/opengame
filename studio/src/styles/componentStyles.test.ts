@@ -31,7 +31,7 @@ function rulesFor(css: string, className: string): { selector: string; body: str
 /** The body of `@container motion-player (max-width: <width>px)`, so its fallbacks read together. */
 function containerBlock(css: string, width: number): string {
   const start = css.indexOf(`@container motion-player (max-width: ${width}px)`);
-  expect(start, `components.css: missing the ${width}px control-row breakpoint`).toBeGreaterThan(-1);
+  expect(start, `playerControls.css: missing the ${width}px control-row breakpoint`).toBeGreaterThan(-1);
   return css.slice(start, css.indexOf("\n}", start));
 }
 
@@ -51,10 +51,18 @@ describe("studio component styles", () => {
 
     expect(css).toMatch(/^\s*\.timeline-clip__label \{/m);
     expect(css).not.toContain("#root");
+    expect(css).toContain(".motion-player-control-row");
+  });
+
+  it("loads the shared transport layout in each lazy player without relying on the embedder", () => {
+    for (const entry of ["player/components/PlayerControls", "components/nle/MediaPreviewPlayer"]) {
+      const source = readFileSync(path.join(STYLES_DIR, "..", entry + ".tsx"), "utf8");
+      expect(source).toContain('import "../../styles/playerControls.css"');
+    }
   });
 
   it("keeps the control row's responsive tracks in the shared recipe", () => {
-    const components = readFileSync(path.join(STYLES_DIR, "components.css"), "utf8");
+    const components = readFileSync(path.join(STYLES_DIR, "playerControls.css"), "utf8");
     const preview = readFileSync(
       path.join(STYLES_DIR, "../components/nle/audioPreview.css"),
       "utf8",

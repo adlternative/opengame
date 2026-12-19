@@ -42,7 +42,6 @@ export function useDomEditPreviewSync({
   gsapCacheVersion,
 }: UseDomEditPreviewSyncParams): void {
   // Sync selection from preview document on load / refresh
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     if (!previewIframe) return;
 

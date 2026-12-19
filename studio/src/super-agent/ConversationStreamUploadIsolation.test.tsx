@@ -1076,10 +1076,12 @@ describe('ConversationStream upload session isolation (OPEND-6427)', () => {
     });
     await flush();
 
-    // The successful file stays attached; the failed file is reported instead of discarding the batch.
+    // The successful file stays attached; the failed file is reported in the status list & toast instead of being attached.
     expect(latestAttachments.map(item => item.title)).toEqual(['first.png']);
-    expect(container!.textContent).toContain('first.png');
-    expect(container!.textContent).not.toContain('second.png');
+    const inlineMentions = [...container!.querySelectorAll('.om-sa-inline-mention')].map(el => el.textContent?.trim());
+    expect(inlineMentions).toEqual(['first.png']);
+    const failedStatusRows = [...container!.querySelectorAll('.om-sa-upload-status-item[data-status="failed"]')];
+    expect(failedStatusRows.map(el => el.textContent)).toEqual([expect.stringContaining('second.png')]);
     expect(onNotify).toHaveBeenCalledTimes(1);
     expect(onNotify).toHaveBeenCalledWith(expect.stringContaining('second.png'), 'error');
     expect(container!.querySelector<HTMLButtonElement>('[data-mention-trigger="plus"]')!.disabled).toBe(false);

@@ -5,6 +5,9 @@ import { motionApi, type ProjectCatalog } from './useWorkspace';
 import { confirmedRoute, validWorkspaceProject, type OpenedPreview, type WorkspaceRoute } from './workspaceRouting';
 
 function checkCatalogProject(catalog: ProjectCatalog, projectId: string) {
+  if (!Array.isArray(catalog?.projects)) {
+    throw new Error('Workspace returned an invalid project catalog');
+  }
   if (!catalog.projects.some(project => project.id === projectId && !project.trashedAt)) {
     throw new Error('项目不存在，请从左侧列表选择一个项目。');
   }

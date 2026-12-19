@@ -233,14 +233,14 @@ export async function codexCircuitRejectionFields(
 }
 
 export type BusyQueueGuidance = {
-  queueReason: 'server_busy';
+  queueReason: 'concurrency_limit' | 'server_busy';
   retryAfterSeconds?: number;
   hint: string;
 };
 
-/** Additive Agent/MCP guidance when a job is waiting in the bounded server-busy auto-requeue window. */
+/** Additive Agent/MCP guidance when a job is waiting in the bounded auto-requeue window. */
 export function busyQueueGuidanceForJob(
-  job: Pick<GenerationJob, 'state' | 'phase' | 'nextAttemptAt'>,
+  job: Pick<GenerationJob, 'state' | 'phase' | 'nextAttemptAt' | 'queueReason'>,
   now = Date.now(),
   effectiveNextAttemptAt?: number,
 ): Partial<BusyQueueGuidance> {
@@ -255,10 +255,15 @@ export function busyQueueGuidanceForJob(
   const waitGuidance = retryAfterSeconds !== undefined && retryAfterSeconds > 0
     ? `Next automatic retry is scheduled in about ${retryAfterSeconds}s.`
     : 'The next automatic retry is due shortly.';
+  const queueReason: 'concurrency_limit' | 'server_busy' =
+    job.queueReason === 'concurrency_limit' ? 'concurrency_limit' : 'server_busy';
   return {
-    queueReason: 'server_busy',
+    queueReason,
     ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
-    hint: `The media service is temporarily busy and the gateway is automatically retrying this job in a bounded queue. ${waitGuidance} Wait and poll status again instead of cancelling or submitting a duplicate request.`,
+    hint:
+      queueReason === 'concurrency_limit'
+        ? `Current plan concurrency slots are full; this job is queued automatically without charge and will start as an in-flight slot opens. ${waitGuidance} Wait and poll status again instead of cancelling or submitting a duplicate request.`
+        : `The media service is temporarily busy and the gateway is automatically retrying this job in a bounded queue. ${waitGuidance} Wait and poll status again instead of cancelling or submitting a duplicate request.`,
   };
 }
 

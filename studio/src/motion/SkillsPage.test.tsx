@@ -11,7 +11,6 @@ import { findTechniqueStudio } from '../../../shared/studio-catalog';
 import { isWorkspaceSettingsPage } from '../../../shared/workspace-url';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ locale: 'en', t: (text: string, values?: { count: number }) => text.replace('{count}', String(values?.count)) }) }));
 // Keep integration discovery offline; the page uses its built-in guide fallback.

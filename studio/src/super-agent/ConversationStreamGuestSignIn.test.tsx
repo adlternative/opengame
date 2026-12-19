@@ -5,6 +5,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
+import * as availability from '../gameHostBoundary/availability';
 import { I18nProvider } from '../i18n/I18n';
 import type { AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
@@ -66,7 +68,7 @@ const template = (id: string, title: string): GameCard => ({
 function render(
   promptText?: string,
   gameTemplate?: GameCard,
-  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' },
+  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | null },
 ) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
@@ -77,7 +79,7 @@ function render(
           key={overrides?.key ?? id}
           active
           chat={null}
-          requestedMode={overrides?.mode ?? 'game'}
+          requestedMode={overrides?.mode === undefined ? 'game' : overrides.mode}
           requestedDesignModule={null}
           loading={false}
           loadFailed={false}
@@ -146,6 +148,51 @@ it('lets a cloud guest press send to sign in, keeping the prompt for the return 
   expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({ text: 'Make a game like Turbo Kart', example: false });
 });
 
+it('restores the racing example on Create after sign-in without opening Game Studio or sending', async () => {
+  render(undefined, undefined, { mode: null });
+  await flush();
+  const card = container!.querySelector<HTMLButtonElement>('.om-sa-home .om-sa-prompt-starter-card')!;
+  await act(async () => { card.click(); });
+  await flush();
+  const text = container!.querySelector('.om-sa-composer-editor')?.textContent;
+  expect(text).toContain('3D drift racer');
+  await act(async () => { sendButton()!.click(); });
+  await flush();
+  expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({
+    modeId: null, gameTemplate: { id: 'apex-drift-3d' }, text,
+  });
+  cloudState.guest = false;
+  const { onSend } = render(undefined, undefined, { mode: null });
+  await flush();
+  expect(container!.querySelector('.om-sa-home')).toBeTruthy();
+  expect(container!.querySelector('.om-sa-game-remix-chip')?.textContent).toBe('Apex Drift 3D game');
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(text);
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['Product launch film', 'default-featured-launch-film', 'Aesthetics'],
+  ['Interactive brand site', 'default-featured-ai-site', 'Velar'],
+])('restores %s on Create after sign-in without starting a task', async (label, starterId, name) => {
+  render(undefined, undefined, { mode: null });
+  await flush();
+  const card = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-home .om-sa-prompt-starter-card')]
+    .find(item => item.textContent?.includes(label))!;
+  await act(async () => { card.click(); });
+  await flush();
+  await act(async () => { sendButton()!.click(); });
+  await flush();
+  expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({
+    modeId: null, projectStarterId: starterId, gameTemplate: null,
+  });
+  cloudState.guest = false;
+  const { onSend } = render(undefined, undefined, { mode: null });
+  await flush();
+  expect(container!.querySelector('.om-sa-home .om-sa-template-chip')?.textContent).toBe(label);
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toContain(name);
+  expect(onSend).not.toHaveBeenCalled();
+});
+
 it('keeps the picked template and its replaceable example prompt across the sign-in', async () => {
   render(undefined, template('turbo-kart', 'Turbo Kart'));
   await flush();
@@ -178,6 +225,37 @@ it('puts the saved prompt back once and forgets it', async () => {
   await flush();
   expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
   expect(container!.textContent).toContain('Make a game like Turbo Kart');
+});
+
+it('keeps a live standalone prompt when embedded login completes in place', async () => {
+  render('Live prompt', undefined, { key: 1 });
+  await flush();
+  writeStorage('session', DRAFT_KEY, JSON.stringify({ text: 'Redirect backup' }));
+  cloudState.guest = false;
+  const { onSend } = render(undefined, undefined, { key: 1 });
+  await flush();
+  expect(readStorage('session', DRAFT_KEY)).toBeNull();
+  expect(container!.textContent).toContain('Live prompt');
+  expect(container!.textContent).not.toContain('Redirect backup');
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+it('keeps a newer prompt when the shell recovers a redirect draft after mount', async () => {
+  const ready = vi.spyOn(availability, 'useGameDraftReady').mockReturnValue(false);
+  try {
+    render('New prompt while reconnecting', undefined, { key: 1 });
+    await flush();
+    writeStorage('session', DRAFT_KEY, JSON.stringify({ text: 'Older redirect prompt' }));
+    ready.mockReturnValue(true);
+    const { onSend } = render(undefined, undefined, { key: 1 });
+    await flush();
+    expect(readStorage('session', DRAFT_KEY)).toBeNull();
+    expect(container!.textContent).toContain('New prompt while reconnecting');
+    expect(container!.textContent).not.toContain('Older redirect prompt');
+    expect(onSend).not.toHaveBeenCalled();
+  } finally {
+    ready.mockRestore();
+  }
 });
 
 it('keeps the plain disabled send for a signed-in visitor without a runnable Agent', async () => {

@@ -1845,7 +1845,16 @@ describe('Diskless Studio HTTP Routes (ETag, HEAD direct, 302 headers, DOM & GSA
     // Product routes: /motion-api/projects, /motion-api/sessions, /motion-api/project-archives
     const listProjects = await env.projectsApp.request('/motion-api/projects');
     assert.equal(listProjects.status, 200);
+    assert.equal(listProjects.headers.get('cache-control'), 'private, no-store');
+    assert.equal(listProjects.headers.get('vary'), 'Cookie, Authorization');
+    assert.equal(listProjects.headers.get('etag'), null);
     assert.equal(((await listProjects.json()) as { projects: unknown[] }).projects.length, 1);
+
+    const conditionalListProjects = await env.projectsApp.request('/motion-api/projects', {
+      headers: { 'If-None-Match': '*' },
+    });
+    assert.equal(conditionalListProjects.status, 200);
+    assert.equal(((await conditionalListProjects.json()) as { projects: unknown[] }).projects.length, 1);
 
     const createSess = await env.sessionsApp.request('/motion-api/sessions', {
       method: 'POST',

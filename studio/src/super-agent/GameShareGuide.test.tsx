@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { I18nProvider } from '../i18n/I18n';
 
 const reportGameClick = vi.fn();
@@ -14,6 +15,7 @@ const {
   SHARE_GUIDE_RECENT_MS,
   SHARE_GUIDE_ROTATE_MS,
   hasSeenShareGuide,
+  markShareGuideSeen,
   resetShareGuideMemoryForTests,
   shouldOfferShareGuide,
 } = await import('./GameShareGuide');
@@ -31,6 +33,18 @@ function mount(node: React.ReactNode) {
     unmount: () => act(() => root.unmount()),
   };
 }
+
+it('retires an in-memory share guide marker on account change', () => {
+  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'first' });
+  const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota'); });
+  try {
+    markShareGuideSeen('old-game');
+    expect(hasSeenShareGuide('old-game')).toBe(true);
+  } finally { blocked.mockRestore(); }
+  setPrivateSwrIdentity({ userId: 'second', workspaceId: 'second' });
+  expect(hasSeenShareGuide('old-game')).toBe(false);
+  setPrivateSwrIdentity(null);
+});
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const base = {

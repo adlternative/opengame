@@ -1808,7 +1808,6 @@
   "Use the gateway address shown on your Cloud API key page.": "Cloud の API キーページに表示されるゲートウェイアドレスを入力してください。",
   "Save settings": "設定を保存",
   "Fit timeline to content": "タイムラインをコンテンツに合わせる",
-  "Resize track controls": "トラック操作欄の幅を変更",
   "Track {number}": "トラック {number}",
   "Lock track": "トラックをロック",
   "Unlock track": "トラックのロックを解除",

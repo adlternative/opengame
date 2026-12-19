@@ -1,3 +1,4 @@
+import { scenarioDeliveryIssues, type ScenarioDeliveryIssue } from '../shared/scenario-delivery.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,7 +14,9 @@ import { localizedScenarioDraftTitle, localizedScenarioMediaLabel } from '../sha
 import { findOutputIteration, SCENARIO_LIMITS, type ScenarioBundleReceipt, type ScenarioRun, type SocialPost } from '../shared/scenario-runs.ts';
 import { findScenarioStep, type ScenarioDefinition } from '../shared/scenarios.ts';
 import { sessionPath } from '../shared/workspace-url.ts';
+import { signScenarioBundleDownload } from './scenario-bundle-auth.ts';
 import type { ScenarioHost } from './scenario-runs.ts';
+import type { ScenarioRecordStore } from '../src/contracts/scenario-store.ts';
 
 export type ScenarioBundleOptions = {
   requestId: string;
@@ -68,6 +71,7 @@ export async function buildScenarioBundle(
   run: ScenarioRun,
   scenario: ScenarioDefinition,
   options: ScenarioBundleOptions,
+  records?: ScenarioRecordStore,
 ): Promise<ScenarioBundleReceipt> {
   if (typeof options.requestId !== 'string' || !/^[\w-]{1,100}$/.test(options.requestId)) {
     throw new BundleBuildError('INVALID_ARGUMENT', 'Stable requestId is required for export');
@@ -117,10 +121,13 @@ export async function buildScenarioBundle(
   const root = path.join(path.resolve(dataDirectory), 'scenarios');
   const bundlesDir = path.join(root, 'bundles');
   const requestsDir = path.join(root, 'requests');
-  await mkdir(bundlesDir, { recursive: true, mode: 0o700 });
-  await mkdir(requestsDir, { recursive: true, mode: 0o700 });
+  if (!records) {
+    await mkdir(bundlesDir, { recursive: true, mode: 0o700 });
+    await mkdir(requestsDir, { recursive: true, mode: 0o700 });
+  }
 
-  const receiptPath = path.join(requestsDir, `${sha256(`bundle:${run.id}:${options.requestId}`)}.json`);
+  const receiptScope = `bundle:${run.id}`;
+  const receiptPath = path.join(requestsDir, `${sha256(`${receiptScope}:${options.requestId}`)}.json`);
   const inputHash = sha256(JSON.stringify({
     runId: run.id,
     revision: run.revision,
@@ -132,15 +139,40 @@ export async function buildScenarioBundle(
     includeMotionSource,
   }));
 
-  return withProcessLock(`${receiptPath}.lock`, async () => {
-    const existing = await jsonFile<BundleReceiptFile | null>(receiptPath, null);
+  const runUnderLock = <T>(work: () => Promise<T>): Promise<T> =>
+    records ? records.withLock(work) : withProcessLock(`${receiptPath}.lock`, work);
+
+  return runUnderLock(async () => {
+    const existing = records
+      ? ((await records.readReceipt(receiptScope, options.requestId)) as BundleReceiptFile | null)
+      : await jsonFile<BundleReceiptFile | null>(receiptPath, null);
     if (existing) {
       if (existing.inputHash !== inputHash) {
         throw new BundleBuildError('INVALID_ARGUMENT', 'requestId already used with different export arguments');
       }
-      const existingStat = await stat(existing.result.archivePath).catch(() => null);
-      if (existingStat?.isFile()) {
-        return existing.result;
+      if (records) {
+        if (await records.bundles.hasBundle(existing.result.bundleId)) {
+          const refreshed = host.signBundleDownload
+            ? host.signBundleDownload({ bundleId: existing.result.bundleId, runId: run.id })
+            : signScenarioBundleDownload({ bundleId: existing.result.bundleId, runId: run.id });
+          return {
+            ...existing.result,
+            runId: existing.result.runId ?? run.id,
+            signedDownloadUrl: refreshed.signedDownloadUrl,
+            downloadExpiresAt: refreshed.expiresAt,
+          };
+        }
+      } else {
+        const existingStat = await stat(existing.result.archivePath).catch(() => null);
+        if (existingStat?.isFile()) {
+          const refreshed = signScenarioBundleDownload({ bundleId: existing.result.bundleId, runId: run.id });
+          return {
+            ...existing.result,
+            runId: existing.result.runId ?? run.id,
+            signedDownloadUrl: refreshed.signedDownloadUrl,
+            downloadExpiresAt: refreshed.expiresAt,
+          };
+        }
       }
     }
 
@@ -182,6 +214,7 @@ export async function buildScenarioBundle(
 
     const stepOutputs: Record<string, string[]> = Object.fromEntries(selectedSteps.map(id => [id, []]));
     const poolExportPaths = new Map<string, string>();
+    const packagingIssues: ScenarioDeliveryIssue[] = [];
     const recordStepOutput = (stepId: string, rel: string) => {
       if (stepOutputs[stepId] && !stepOutputs[stepId].includes(rel)) {
         stepOutputs[stepId].push(rel);
@@ -192,10 +225,30 @@ export async function buildScenarioBundle(
       item: ScenarioRun['pool'][number],
     ): Promise<string | null> => {
       if (item.ref.type !== 'asset') return null;
-      const resolved = await host.resolveAsset({ assetId: item.ref.assetId, versionId: item.ref.versionId });
-      const data = await readFile(resolved.filename);
+      let data: Buffer;
+      let resolvedName: string;
+      try {
+        if (host.readAssetBytes) {
+          const loaded = await host.readAssetBytes({ assetId: item.ref.assetId, versionId: item.ref.versionId });
+          data = loaded.data;
+          resolvedName = loaded.filename;
+        } else {
+          const resolved = await host.resolveAsset({ assetId: item.ref.assetId, versionId: item.ref.versionId });
+          data = await readFile(resolved.filename);
+          resolvedName = resolved.filename;
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'Asset file unavailable';
+        packagingIssues.push({
+          stepId: item.stepId ?? `pool:${item.id}`,
+          title: localizedScenarioMediaLabel(item, run, scenario, locale),
+          state: 'missing',
+          message: `Artifact file unreadable during ZIP packaging: ${reason}`,
+        });
+        return null;
+      }
       const folder = item.kind === 'image' ? 'images' : item.kind === 'video' ? 'video' : 'audio';
-      const ext = path.extname(resolved.filename).toLowerCase() || '.bin';
+      const ext = path.extname(resolvedName).toLowerCase() || '.bin';
       const label = localizedScenarioMediaLabel(item, run, scenario, locale);
       const storedRel = addEntry(`media/${folder}/${mediaFilename(label, ext)}`, data);
       poolExportPaths.set(item.id, storedRel);
@@ -208,6 +261,9 @@ export async function buildScenarioBundle(
       folderSlug: string,
       onPath?: (rel: string) => void,
     ): Promise<{ paths: string[]; entryRel: string }> => {
+      if (!host.design) {
+        throw new BundleBuildError('INVALID_ARGUMENT', 'Design Studio is not enabled on this server');
+      }
       const projectDetail = await host.design.get(projectId, host.origin());
       const zipExport = await host.design.exportProject(projectId, { format: 'zip', versionId });
       const unpacked = readProjectZip(zipExport.data);
@@ -250,7 +306,9 @@ export async function buildScenarioBundle(
           requestId: archiveReqId,
           projectIds: [projectId],
         });
-        const archiveBytes = await readFile(archive.archivePath);
+        const archiveBytes = host.readMotionArchiveBytes
+          ? await host.readMotionArchiveBytes(archive)
+          : await readFile(archive.archivePath);
         const zipRel = addEntry(`motion/${fileSlug}.openmotion.zip`, archiveBytes);
         onPath?.(zipRel);
       }
@@ -353,18 +411,28 @@ export async function buildScenarioBundle(
         const activeIter = sourceStepState?.iterations.find(it => it.id === sourceStepState.activeIterationId);
         const versionId = activeIter?.design?.projectId === projectId ? activeIter.design.versionId : undefined;
 
-        const { paths: addedPaths, entryRel } = await addDesignProjectFiles(
-          projectId,
-          versionId,
-          stepDef.id,
-          rel => recordStepOutput(stepDef.id, rel),
-        );
+        try {
+          const { paths: addedPaths, entryRel } = await addDesignProjectFiles(
+            projectId,
+            versionId,
+            stepDef.id,
+            rel => recordStepOutput(stepDef.id, rel),
+          );
 
-        exportedDesignProjects.set(projectId, { targetStepId: stepDef.id, paths: addedPaths, entryRel });
-        for (const poolItem of run.pool) {
-          if (poolItem.ref.type === 'design' && poolItem.ref.projectId === projectId) {
-            poolExportPaths.set(poolItem.id, entryRel);
+          exportedDesignProjects.set(projectId, { targetStepId: stepDef.id, paths: addedPaths, entryRel });
+          for (const poolItem of run.pool) {
+            if (poolItem.ref.type === 'design' && poolItem.ref.projectId === projectId) {
+              poolExportPaths.set(poolItem.id, entryRel);
+            }
           }
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : 'Design project unavailable';
+          packagingIssues.push({
+            stepId: stepDef.id,
+            title: stepDef.title,
+            state: 'missing',
+            message: `Design project unreadable during ZIP packaging: ${reason}`,
+          });
         }
       }
 
@@ -427,16 +495,26 @@ export async function buildScenarioBundle(
         const projectId = stepState?.links.motionProjectId;
         if (!projectId) continue;
         const sessionId = stepState.links.motionSessionId ?? null;
-        const metaRel = await addMotionProjectFiles(
-          projectId,
-          sessionId,
-          stepDef.id,
-          rel => recordStepOutput(stepDef.id, rel),
-        );
-        for (const poolItem of run.pool) {
-          if (poolItem.ref.type === 'motion' && poolItem.ref.projectId === projectId) {
-            poolExportPaths.set(poolItem.id, metaRel);
+        try {
+          const metaRel = await addMotionProjectFiles(
+            projectId,
+            sessionId,
+            stepDef.id,
+            rel => recordStepOutput(stepDef.id, rel),
+          );
+          for (const poolItem of run.pool) {
+            if (poolItem.ref.type === 'motion' && poolItem.ref.projectId === projectId) {
+              poolExportPaths.set(poolItem.id, metaRel);
+            }
           }
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : 'Motion project unavailable';
+          packagingIssues.push({
+            stepId: stepDef.id,
+            title: stepDef.title,
+            state: 'missing',
+            message: `Motion project unreadable during ZIP packaging: ${reason}`,
+          });
         }
       }
 
@@ -447,7 +525,18 @@ export async function buildScenarioBundle(
       manifestPool = run.pool.filter(item => !filtered || poolExportPaths.has(item.id));
     }
 
+    const includedCount = entries.filter(entry => !entry.name.endsWith('/README.md')).length;
+    const deliveryIssues = scenarioDeliveryIssues(run, scenario, hasStepFilter ? selectedSteps : undefined);
+    const issues: ScenarioDeliveryIssue[] = [...deliveryIssues, ...packagingIssues];
+    const partial = hasPoolFilter || filtered || issues.length > 0;
+    if (partial) addEntry('DELIVERY-STATUS.md', Buffer.from([
+      '# Partial export',
+      'This archive is a selection or an incomplete workflow. It is not a complete delivered kit.',
+      ...issues.map(issue => `- ${issue.title}: ${issue.state}${issue.message ? ` — ${issue.message}` : ''}`),
+      'Only available saved materials are included. Review failed, pending and missing outputs before publishing.',
+    ].join('\n\n'), 'utf8'));
     const manifest = {
+      delivery: { partial, includedCount, missingCount: issues.length, issues },
       schema: 'openmotion.scenario-bundle/1',
       scenario: { id: scenario.id, title: scenario.title, category: scenario.category },
       run: { id: run.id, title: run.title, revision: run.revision },
@@ -491,9 +580,40 @@ export async function buildScenarioBundle(
 
     const bundleId = randomUUID();
     const filename = `${rootDir}.zip`;
-    const archivePath = path.join(bundlesDir, `${bundleId}.zip`);
     const digest = sha256(bytes);
 
+    if (records) {
+      const signed = host.signBundleDownload
+        ? host.signBundleDownload({ bundleId, runId: run.id })
+        : signScenarioBundleDownload({ bundleId, runId: run.id });
+      const result: ScenarioBundleReceipt = {
+        runId: run.id,
+        bundleId,
+        filename,
+        bytes: bytes.length,
+        sha256: digest,
+        archivePath: '',
+        downloadUrl: `/motion-api/scenarios/bundles/${bundleId}/file`,
+        signedDownloadUrl: signed.signedDownloadUrl,
+        downloadExpiresAt: signed.expiresAt,
+        includedCount,
+        missingCount: issues.length,
+        entries: entries.length,
+        partial,
+        issues,
+      };
+      await records.bundles.saveBundle({
+        bundleId,
+        runId: run.id,
+        filename,
+        bytes,
+        receipt: result as unknown as Record<string, unknown>,
+      });
+      await records.writeReceipt(receiptScope, options.requestId, { inputHash, result });
+      return result;
+    }
+
+    const archivePath = path.join(bundlesDir, `${bundleId}.zip`);
     await writeFile(archivePath, bytes, { flag: 'wx', mode: 0o600 });
     await atomicJson(path.join(bundlesDir, `${bundleId}.json`), {
       filename,
@@ -504,14 +624,22 @@ export async function buildScenarioBundle(
       requestId: options.requestId,
     });
 
+    const signed = signScenarioBundleDownload({ bundleId, runId: run.id });
     const result: ScenarioBundleReceipt = {
+      runId: run.id,
       bundleId,
       filename,
       bytes: bytes.length,
       sha256: digest,
       archivePath,
       downloadUrl: `/motion-api/scenarios/bundles/${bundleId}/file`,
+      signedDownloadUrl: signed.signedDownloadUrl,
+      downloadExpiresAt: signed.expiresAt,
+      includedCount,
+      missingCount: issues.length,
       entries: entries.length,
+      partial,
+      issues,
     };
     await atomicJson(receiptPath, { inputHash, result });
     return result;

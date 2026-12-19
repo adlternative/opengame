@@ -88,7 +88,18 @@ test('Workspace archive and scenario bundle downloads stay inside the current st
   await writeFile(path.join(bundleDir, `${bundleId}.zip`), zip);
   const readA = transport(storeA);
   const readB = transport(storeB);
-  for (const route of [archive.downloadUrl, `/motion-api/scenarios/bundles/${bundleId}/file`]) {
+  const apiPrefix = archive.downloadUrl.split('/').slice(0, 2).join('/');
+  const bundleFilePath = `${apiPrefix}/scenarios/bundles/${bundleId}/file`;
+  const unsignedBundle = await readB(bundleFilePath);
+  assert.equal(unsignedBundle.status, 403);
+  const signedLinkRes = await readB(bundleFilePath.replace(/\/file$/, '/download-link'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(signedLinkRes.status, 200);
+  const { signedDownloadUrl } = await signedLinkRes.json();
+  for (const route of [archive.downloadUrl, signedDownloadUrl]) {
     for (const pathname of [route, route.replace('/motion-api/', '/design-api/')]) {
       const owned = await readB(pathname);
       assert.equal(owned.status, 200);

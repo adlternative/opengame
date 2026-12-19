@@ -20,6 +20,9 @@ const choices = [
 ];
 
 async function mount(props: {
+  compact?: boolean;
+  noRunnableAgent?: boolean;
+  open?: boolean;
   offline?: boolean;
   mediaToolsExpected?: boolean;
   runtimesLoading?: boolean;
@@ -27,17 +30,19 @@ async function mount(props: {
   selection?: { runtimeId?: string; engine: string; model: string; reasoning: string };
   onChangeSelection?: (next: unknown) => void;
   models?: LocalAgent['models'];
-}) {
+}, reuse = false) {
   const available = props.models ? [{ ...choices[0], agent: { ...choices[0].agent, models: props.models } }] : choices;
-  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  if (!reuse) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
   await act(async () => root.render(
     <I18nProvider initialLocale="en">
       <AgentModelPicker
-        open
+        open={props.open ?? true}
         onOpenChange={() => {}}
         selection={(props.selection ?? { engine: 'pi', model: 'default', reasoning: 'default' }) as never}
         activeAgent={props.selection ? undefined : available[0].agent}
         activeRuntime={undefined}
+        compact={props.compact}
+        noRunnableAgent={props.noRunnableAgent}
         runtimeOnline={!props.offline}
         runtimesLoading={props.runtimesLoading}
         onRefreshRuntimes={props.onRefreshRuntimes}
@@ -52,6 +57,19 @@ async function mount(props: {
     </I18nProvider>,
   ));
 }
+
+it('reflects Agent availability in the compact trigger and keeps the connection action visible', async () => {
+  await mount({ compact: true, open: false });
+  const trigger = document.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!;
+  expect(trigger.querySelector('.om-sa-status-dot[data-ready]')).toBeTruthy();
+  expect(trigger.getAttribute('aria-label')).toContain('Pi');
+  await mount({ compact: true, open: false, offline: true }, true);
+  expect(trigger.querySelector('.om-sa-status-dot[data-ready]')).toBeNull();
+  expect(trigger.getAttribute('aria-label')).toContain('Unavailable');
+  await mount({ compact: true, open: false, noRunnableAgent: true }, true);
+  expect(trigger.hasAttribute('data-compact')).toBe(false);
+  expect(trigger.textContent).toBe('Connect Agent');
+});
 
 it('names the engine the switch button actually offers for Agents without media tools', async () => {
   const onChangeSelection = vi.fn();
@@ -104,6 +122,33 @@ it('shows a loading state in cloud mode instead of unavailable or antigravity wh
   expect(document.querySelector('.om-sa-model-loading')).toBeTruthy();
 });
 
+it('uses model artwork in the composer and the cloud list regardless of the routing provider', async () => {
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  const families = [
+    ['anthropic/claude-sonnet-5', 'claude'],
+    ['zhipu/glm-5.4', 'glm'],
+    ['openai/hy4', 'hunyuan'],
+    ['openai/mimo-v2.6-pro', 'mimo'],
+    ['openai/muse-spark-1.2', 'muse'],
+    ['openai/step-5', 'stepfun'],
+    ['openai/gpt-5.3-codex', 'codex'],
+    ['deepseek/deepseek-v4.1-flash-1214', 'deepseek'],
+  ];
+  await mount({
+    compact: true,
+    mediaToolsExpected: false,
+    selection: { engine: 'pi', model: families[0][0], reasoning: 'default' },
+    models: families.map(([id]) => ({ id, label: id, source: 'alias' })),
+  });
+  expect(document.querySelector('.om-sa-model-trigger .om-provider-avatar')?.getAttribute('data-provider')).toBe('claude');
+  const rows = [...document.querySelectorAll('.om-sa-model-list [role=option]')];
+  for (const [id, brand] of families) {
+    const row = rows.find(option => option.textContent === id);
+    expect(row?.querySelector('.om-provider-avatar')?.getAttribute('data-provider')).toBe(brand);
+  }
+});
+
 it('pins bookmarked cloud models once, searches the full list, and removes empty group labels', async () => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCachedCloudDisklessMode(true);
@@ -143,7 +188,7 @@ it('renders the model picker popover with the opaque floating-surface override c
   expect(popup?.classList.contains('hf-od-floating-surface')).toBe(true);
   const superAgentCss = readFileSync(path.resolve(__dirname, 'superAgent.css'), 'utf8');
   expect(superAgentCss).toMatch(
-    /:root\[data-motion-ui\]\s+\.hf-od-floating-surface\.om-sa-model-popover[\s\S]*?background:\s*var\(--motion-raised\)[\s\S]*?backdrop-filter:\s*none/,
+    /:root\[data-motion-ui\]\s+\.hf-od-floating-surface\.om-sa-model-popover[\s\S]*?background:\s*var\(--motion-floating-surface\)[\s\S]*?backdrop-filter:\s*none/,
   );
 });
 

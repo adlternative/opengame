@@ -150,7 +150,7 @@ export function EditPopover({ rangeStart, rangeEnd, anchorX, anchorY, onClose, i
 
   return createPortal(
     <div ref={popoverRef} style={style}>
-      <div className="w-80 max-w-[calc(100vw-24px)] bg-neutral-900 border border-neutral-700/60 rounded-xl shadow-2xl shadow-black/40 overflow-hidden">
+      <div className="motion-floating-panel w-80 max-w-[calc(100vw-24px)] bg-neutral-900 border border-neutral-700/60 rounded-xl shadow-2xl shadow-black/40 overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-2.5 border-b border-neutral-800/60">
           <div className="flex items-center gap-2">

@@ -249,7 +249,6 @@ const SameOriginPlayer = forwardRef<HTMLIFrameElement, PlayerProps>(
     const [compositionOverlayDeferred, setCompositionOverlayDeferred] = useState(true);
     const [previewError, setPreviewError] = useState<string | null>(null);
 
-    // eslint-disable-next-line no-restricted-syntax
     useEffect(() => {
       if (!compositionLoading) {
         setCompositionOverlayDeferred(true);
@@ -502,7 +501,6 @@ const SameOriginPlayer = forwardRef<HTMLIFrameElement, PlayerProps>(
     });
 
     // Surface a "Continue anyway" escape hatch once the asset wait drags on.
-    // eslint-disable-next-line no-restricted-syntax
     useEffect(() => {
       if (!assetsLoading) {
         setAssetWaitLong(false);

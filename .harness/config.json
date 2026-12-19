@@ -1,0 +1,43 @@
+{
+  "size": {
+    "ignore": ["**/vendor/**", "library/**", "templates/**", "template-library/**"]
+  },
+  "clones": {
+    "ignore": [
+      "**/node_modules/**",
+      "**/dist/**",
+      "**/build/**",
+      "**/coverage/**",
+      "**/vendor/**",
+      "**/*.d.ts",
+      "**/*.min.js",
+      "**/*.test.*",
+      "**/*.spec.*",
+      "**/__tests__/**",
+      "**/test/**",
+      "**/tests/**",
+      "**/__fixtures__/**",
+      "**/fixtures/**",
+      "**/__mocks__/**",
+      "**/generated/**",
+      "**/__generated__/**",
+      "**/*.generated.*",
+      "**/.github/**",
+      "**/template-library/**",
+      "**/templates/**"
+    ]
+  },
+  "verify": {
+    "base": "origin/pilot/mfe",
+    "clones": true,
+    "unused": true,
+    "extra": [
+      {
+        "id": "generated-config",
+        "run": "od-harness init --check",
+        "when": [".agents/**", ".claude/**", ".codex/**", ".gitattributes", "package.json", ".harness/config.json"],
+        "quick": true
+      }
+    ]
+  }
+}

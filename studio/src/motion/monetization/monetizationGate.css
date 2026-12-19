@@ -135,7 +135,7 @@
 }
 
 .om-mg-close:hover {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -385,7 +385,7 @@
 }
 
 .om-mg-secondary:hover {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 

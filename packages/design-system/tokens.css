@@ -4,7 +4,7 @@
   --motion-font-sans: "Albert Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --motion-font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
   --motion-font-display: "Albert Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --motion-creation-home-title-size: clamp(34px, 3.8cqi, 44px);
+  --motion-creation-home-title-size: clamp(32px, 3.5cqi, 40px);
   --motion-creation-home-accent: #81fc58;
   --motion-creation-home-accent-ink: #1c2b15;
   --motion-creation-home-border: linear-gradient(35deg, #a8cbb66b, #62776c44 50%, #8da89a55);
@@ -135,6 +135,30 @@
   --motion-radius-full: 999px;
   --motion-control-sm: 28px;
   --motion-control: 32px;
+  --motion-radius-auth: 12px;
+  --motion-leading-auth: 1.6;
+  --motion-leading-auth-title: 1.15;
+  --motion-auth-tile-shadow: 0 1px 10px rgba(0,0,0,.52);
+  --motion-auth-collage-title-shadow: 0 1px 14px rgba(245,245,245,.92);
+  --motion-auth-collage-subtitle-shadow: 0 1px 10px rgba(245,245,245,.9);
+  --motion-auth-caption-shadow: 0 2px 18px rgba(0,0,0,.42);
+  --motion-auth-subtitle-shadow: 0 1px 10px rgba(0,0,0,.45);
+  --motion-auth-showcase-delay: 700ms;
+  --motion-auth-showcase-fade: var(--motion-auth-showcase-delay) cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-auth-showcase-zoom: 4600ms ease-out;
+  --motion-auth-showcase-scrim: linear-gradient(to top, rgba(8,10,8,.88), rgba(8,10,8,.48), rgba(8,10,8,.1) 44%, transparent 64%), radial-gradient(60% 40% at 92% 96%, rgba(8,10,8,.68), transparent 74%);
+  --motion-auth-showcase-shade: rgba(0,0,0,.1);
+  --motion-auth-showcase-accent: #56e348;
+  --motion-auth-showcase-muted: rgba(222,228,220,.78);
+  --motion-auth-showcase-track: rgba(255,255,255,.28);
+  --motion-auth-collage-paper: #f5f5f5;
+  --motion-auth-collage-ink: #151714;
+  --motion-auth-collage-muted: #4f544e;
+  --motion-auth-collage-accent: #1ca817;
+  --motion-auth-collage-track: rgba(20,24,20,.2);
+  --motion-auth-collage-scrim: linear-gradient(to top, rgba(245,245,245,.95), rgba(245,245,245,.72) 10%, transparent 21%);
+  --motion-auth-collage-shadow: 0 12px 28px rgba(15,20,15,.11);
+  --motion-auth-tile-scrim: linear-gradient(to top, rgba(10,10,10,.74), rgba(10,10,10,.4) 46%, rgba(10,10,10,.08) 78%, transparent);
   --motion-auth-control: 48px;
   --motion-auth-control-compact: 44px;
   --motion-icon: 16px;
@@ -228,6 +252,10 @@
 }
 :where([data-motion-ui]) {
   color-scheme: light;
+  --motion-auth-ink: #202020;
+  --motion-auth-guidance: #164b24;
+  --motion-auth-guidance-bg: linear-gradient(100deg, rgba(113, 245, 138, 0.25), rgba(212, 252, 219, 0.25));
+  --motion-auth-error: #f04142;
   --motion-brand: #00ff08;
   --motion-bg: #ffffff;
   --motion-inset: #ededed;
@@ -344,6 +372,7 @@
   --motion-chrome-icon: #757575;
   --motion-chrome-hover: #ebebeb;
   --motion-chrome-active: #e1e1e1;
+  --motion-border-faint: var(--motion-neutral-n2);
   --motion-border-subtle: #eaeaea;
   --motion-nav-hover: #f7f7f7;
   --motion-creative-image: #287849;
@@ -385,6 +414,10 @@
 }
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) {
   color-scheme: dark;
+  --motion-auth-ink: #f2f4f0;
+  --motion-auth-guidance: #9ba89d;
+  --motion-auth-guidance-bg: #111813;
+  --motion-auth-error: var(--motion-danger);
   --motion-brand: #00ff08;
   --motion-bg: #191a1b;
   --motion-inset: #111213;
@@ -429,11 +462,11 @@
   --motion-mcp-matrix-pulse: var(--motion-brand);
   --motion-mcp-matrix-glow: #75ff77;
   --motion-raised: #292b2c;
-  --motion-hover: #36383a;
+  --motion-hover: #353535;
   --motion-border: #484b4d;
   --motion-border-strong: #737878;
   --motion-text: #e6e8e4;
-  --motion-asset-version-selected-bg: var(--motion-neutral-n10);
+  --motion-asset-version-selected-bg: var(--motion-chrome-active);
   --motion-asset-version-selected-border: var(--motion-neutral-n8);
   --motion-asset-filmstrip-selected-border: var(--motion-neutral-n0);
   --motion-muted: #c0c4bd;
@@ -499,22 +532,23 @@
   --motion-workspace: #141516;
   --motion-brand-surface: #ffffff;
   --motion-chrome-icon: #b7bcb5;
-  --motion-chrome-hover: #2b2d2e;
-  --motion-chrome-active: #353535;
+  --motion-chrome-hover: var(--motion-hover);
+  --motion-chrome-active: #242424;
+  --motion-border-faint: #282828;
   --motion-border-subtle: #343638;
-  --motion-nav-hover: #2f3132;
+  --motion-nav-hover: #353535;
   --motion-creative-image: #84edb2;
   --motion-creative-video: #c7afff;
   --motion-creative-audio: #ffcb86;
   --motion-creative-agent: #80e3ee;
   --motion-button-ink: var(--motion-neutral-n3);
   --motion-button-ink-strong: var(--motion-neutral-n1);
-  --motion-button-tab-selected: var(--motion-neutral-n9);
-  --motion-editor-menu-bg: var(--motion-neutral-n10);
+  --motion-button-tab-selected: var(--motion-chrome-active);
+  --motion-editor-menu-bg: var(--motion-dark-card-bg);
   --motion-editor-menu-ink: var(--motion-neutral-n3);
   --motion-editor-menu-border: var(--motion-neutral-n8);
   --motion-editor-menu-muted: var(--motion-neutral-n5);
-  --motion-editor-menu-hover: var(--motion-neutral-n9);
+  --motion-editor-menu-hover: var(--motion-hover);
   --motion-editor-card: var(--motion-dark-card-bg);
   --motion-badge-new-bg: #243310;
   --motion-badge-new-fg: #d6ff4d;
@@ -543,6 +577,10 @@
 @media (prefers-color-scheme: dark) {
   :where([data-motion-ui]:not([data-theme]):not([data-motion-studio])) {
     color-scheme: dark;
+    --motion-auth-ink: #f2f4f0;
+    --motion-auth-guidance: #9ba89d;
+    --motion-auth-guidance-bg: #111813;
+    --motion-auth-error: var(--motion-danger);
     --motion-brand: #00ff08;
     --motion-bg: #191a1b;
     --motion-inset: #111213;
@@ -587,11 +625,11 @@
     --motion-mcp-matrix-pulse: var(--motion-brand);
     --motion-mcp-matrix-glow: #75ff77;
     --motion-raised: #292b2c;
-    --motion-hover: #36383a;
+    --motion-hover: #353535;
     --motion-border: #484b4d;
     --motion-border-strong: #737878;
     --motion-text: #e6e8e4;
-    --motion-asset-version-selected-bg: var(--motion-neutral-n10);
+    --motion-asset-version-selected-bg: var(--motion-chrome-active);
     --motion-asset-version-selected-border: var(--motion-neutral-n8);
     --motion-asset-filmstrip-selected-border: var(--motion-neutral-n0);
     --motion-muted: #c0c4bd;
@@ -657,22 +695,23 @@
     --motion-workspace: #141516;
     --motion-brand-surface: #ffffff;
     --motion-chrome-icon: #b7bcb5;
-    --motion-chrome-hover: #2b2d2e;
-    --motion-chrome-active: #353535;
+    --motion-chrome-hover: var(--motion-hover);
+    --motion-chrome-active: #242424;
+    --motion-border-faint: #282828;
     --motion-border-subtle: #343638;
-    --motion-nav-hover: #2f3132;
+    --motion-nav-hover: #353535;
     --motion-creative-image: #84edb2;
     --motion-creative-video: #c7afff;
     --motion-creative-audio: #ffcb86;
     --motion-creative-agent: #80e3ee;
     --motion-button-ink: var(--motion-neutral-n3);
     --motion-button-ink-strong: var(--motion-neutral-n1);
-    --motion-button-tab-selected: var(--motion-neutral-n9);
-    --motion-editor-menu-bg: var(--motion-neutral-n10);
+    --motion-button-tab-selected: var(--motion-chrome-active);
+    --motion-editor-menu-bg: var(--motion-dark-card-bg);
     --motion-editor-menu-ink: var(--motion-neutral-n3);
     --motion-editor-menu-border: var(--motion-neutral-n8);
     --motion-editor-menu-muted: var(--motion-neutral-n5);
-    --motion-editor-menu-hover: var(--motion-neutral-n9);
+    --motion-editor-menu-hover: var(--motion-hover);
     --motion-editor-card: var(--motion-dark-card-bg);
     --motion-badge-new-bg: #243310;
     --motion-badge-new-fg: #d6ff4d;

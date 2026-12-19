@@ -1,14 +1,18 @@
 // @vitest-environment happy-dom
+import { gameShellTarget } from '../utils/gameShell';
+import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { StrictMode, act, useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { RouterProvider, useLocation, useMatches, useNavigate } from 'react-router';
+import { Link, RouterProvider, useLocation, useMatches, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   StudioRouterProvider,
   createAppRouter,
   type AppRouteHandle,
 } from './createAppRouter';
+import { RESERVED_BACKEND_PREFIXES } from '../../../shared/spa-routes';
 import { resolveLegacyQueryRedirect } from './LegacyQueryRedirect';
+import { initialLandingPage } from './initialExplore';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
@@ -59,6 +63,17 @@ describe('createAppRouter semantic route handles', () => {
     ['/audio', 'studio', false, true],
     ['/audio/sfx', 'studio', false, true],
     ['/studios/game', 'game', false, true],
+    ['/studios/game/text-to-video', 'studio', false, true],
+    ['/studios/game/image-to-video', 'studio', false, true],
+    ['/game/app', 'game', false, true],
+    ['/studios/game/app/explore', 'explore', true, true],
+    ['/studios/game/explore', 'explore', true, true],
+    ['/game/app/editor/book-1', 'editor', true, false],
+    ['/studios/game/editor/book-1', 'editor', true, false],
+    ['/game/play/lantern', 'game', false, true],
+    ['/studios/game/play/lantern', 'game', false, true],
+    ['/game/app/unknown', 'not-found', false, true],
+    ['/Game/app', 'not-found', false, true],
     ['/studios/3d', 'skills', false, true],
     ['/studios/3d/text-to-video', 'studio', false, true],
     ['/scenarios', 'scenarios', false, true],
@@ -582,12 +597,17 @@ describe('LegacyQueryRedirect', () => {
       '/studios/3d?skill=three-js&community=3d-motion',
     );
     expect(resolveLegacyQueryRedirect('/', '?page=3d&scene=text-to-video')).toBe('/studios/3d/text-to-video');
+    expect(resolveLegacyQueryRedirect('/', '?page=game&scene=text-to-video')).toBe('/studios/game/text-to-video');
+    expect(resolveLegacyQueryRedirect('/', '?page=game&scene=image-to-video')).toBe('/studios/game/image-to-video');
     expect(resolveLegacyQueryRedirect('/', '?page=game&game=done')).toBe('/studios/game?game=done');
     expect(resolveLegacyQueryRedirect('/', '?page=shorts')).toBe('/studios/shorts');
 
     // Phase 4c — core surfaces and legacy root/editor entrypoints
-    expect(resolveLegacyQueryRedirect('/', '')).toBe('/explore');
-    expect(resolveLegacyQueryRedirect('/', '?embed=1')).toBe('/explore?embed=1');
+    expect(resolveLegacyQueryRedirect('/', '')).toBe('/agent');
+    expect(resolveLegacyQueryRedirect('/', '?embed=1')).toBe('/agent?embed=1');
+    expect(resolveLegacyQueryRedirect('/', '?utm_source=campaign')).toBe('/agent?utm_source=campaign');
+    expect(resolveLegacyQueryRedirect('/', '?template=product-promo')).toBe('/explore?template=product-promo');
+    expect(resolveLegacyQueryRedirect('/', '?community=product-films')).toBe('/explore?community=product-films');
     expect(resolveLegacyQueryRedirect('/', '?page=explore&community=product-films&medium=image')).toBe(
       '/explore?community=product-films&medium=image',
     );
@@ -620,6 +640,33 @@ describe('LegacyQueryRedirect', () => {
     expect(resolveLegacyQueryRedirect('/mcp-setup', '?host=claude')).toBeNull();
   });
 
+  it('preloads Create for a fresh visit and respects explicit destinations', () => {
+    const root = { pathname: '/', search: '', hash: '' };
+    expect(initialLandingPage(root)).toBe('agent');
+    expect(initialLandingPage({ ...root, pathname: '/explore' })).toBe('explore');
+    expect(initialLandingPage({ ...root, search: '?page=explore' })).toBe('explore');
+    expect(initialLandingPage({ ...root, hash: '#project/p1' })).toBeNull();
+    expect(initialLandingPage({ ...root, search: '?templates=1' })).toBeNull();
+  });
+
+  it('replaces the bookmark and returns to the previous entry on Back', async () => {
+    let current = '';
+    function Probe() {
+      current = useLocation().pathname;
+      return null;
+    }
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/settings']}>
+        <Probe />
+      </StudioRouterProvider>,
+    ));
+    await act(() => navigateWorkspaceHistory('/studios/game/app/editor/pinned'));
+    expect(current).toBe('/editor/pinned');
+    expect(workspaceHistoryIndex()).toBe(1);
+    await act(async () => { expect(restoreWorkspaceSource({ href: '/settings', index: 0 })).toBe(true); });
+    expect(current).toBe('/settings');
+  });
+
   it('replaces a legacy query URL in place on mount without growing the history stack', async () => {
     let observed = '';
     function Probe() {
@@ -644,6 +691,16 @@ describe('LegacyQueryRedirect', () => {
   });
 
   it.each([
+    ['/game/app/', '/studios/game'],
+    ['/studios/game/app?embed=1#preview', '/studios/game?embed=1#preview'],
+    ['/game/app/explore/?lang=ja&tag=one&tag=two#list', '/explore?lang=ja&tag=one&tag=two#list'],
+    ['/studios/game/explore', '/explore'],
+    ['/studios/game/app/editor/my%20game/?embed=1#project/my%20game', '/editor/my%20game?embed=1#project/my%20game'],
+    ['/game/app/editor/p1', '/editor/p1'],
+    ['/game/play/lantern?mobile=1&lang=de#start', '/studios/game?mobile=1&lang=de&game=lantern#start'],
+    ['/studios/game/play/lantern/?mobile=1&lang=de#start', '/studios/game?mobile=1&lang=de&game=lantern#start'],
+    ['/game/app?game=&id=old&id=other', '/studios/game?game=old'],
+    ['/?page=game&id=X&tab=a&tab=b&next=%2F#play', '/studios/game?tab=a&tab=b&next=%2F&game=X#play'],
     ['/game?id=game-123', '/studios/game?game=game-123'],
     ['/studios/game?id=game-123', '/studios/game?game=game-123'],
     ['/?page=game&id=game-123', '/studios/game?game=game-123'],
@@ -690,5 +747,219 @@ describe('LegacyQueryRedirect', () => {
     expect(isWorkspaceSettingsPage('?page=create&scene=upscale-4k', '', liveCatalog)).toBe(true);
     expect(resolveLegacyQueryRedirect('/', '?page=create&scene=upscale-4k', '', liveCatalog)).toBe('/create/upscale-4k');
     expect(readWorkspacePage('', '', '/create/upscale-4k', liveCatalog).studio?.scene.id).toBe('upscale-4k');
+  });
+});
+
+describe('Motion lane navigation', () => {
+  beforeEach(installMotionLane);
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('waits for saves and keeps the old page mounted if navigation fails', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', Object.assign(new URL('https://game-ogsd.example.test/explore'), { assign }));
+    const save = vi.fn().mockRejectedValueOnce(new Error('Not saved')).mockResolvedValue(undefined);
+    const error = vi.fn();
+    function Harness() {
+      useWorkspaceBlocker({ enabled: true, actingRef: useRef(false), waitForSaves: save, onBlockedError: error });
+      return <span>{useLocation().pathname}</span>;
+    }
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/explore']}><Harness /></StudioRouterProvider>,
+    ));
+    await act(async () => navigateWorkspaceHistory('/agent?mode=motion'));
+    expect(error).toHaveBeenCalledWith('Not saved');
+    expect(assign).not.toHaveBeenCalled();
+    await act(async () => navigateWorkspaceHistory('/motion'));
+    expect(assign).toHaveBeenCalledWith('/motion?returnTo=%2Fexplore');
+    expect(container.textContent).toBe('/explore');
+  });
+
+  it('does not refresh a Motion page repeatedly if the gateway returns the Game shell', async () => {
+    const replace = vi.fn();
+    const path = '/motion?returnTo=%2Fexplore';
+    vi.stubGlobal('location', Object.assign(new URL(path, 'https://game-ogsd.example.test'), { replace }));
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={[path]}>Workspace</StudioRouterProvider>,
+    ));
+    expect(replace).not.toHaveBeenCalled();
+    expect(container.textContent).toBe('');
+  });
+
+  it('replaces the legacy bookmark before mounting the workspace', async () => {
+    const replace = vi.fn();
+    const href = 'https://game-ogsd.example.test/?page=motion&returnTo=%2Fassets#demo';
+    vi.stubGlobal('location', Object.assign(new URL(href), { replace }));
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/?page=motion&returnTo=%2Fassets#demo']}>Workspace</StudioRouterProvider>,
+    ));
+    expect(replace).toHaveBeenCalledWith('/motion?returnTo=%2Fassets#demo');
+    expect(container.textContent).toBe('');
+  });
+});
+
+describe('Game shell navigation', () => {
+  const mcp = '/studios/game?game=project-a&utm_source=local_agent&utm_medium=mcp&utm_campaign=codex&utm_content=game_studio';
+  const assign = vi.fn();
+  const replace = vi.fn();
+  let meta: HTMLMetaElement;
+
+  beforeEach(() => {
+    meta = document.createElement('meta');
+    meta.name = 'openmotion-runtime';
+    meta.dataset.gameShell = '1';
+    document.head.append(meta);
+    vi.stubGlobal('location', Object.assign(new URL('/settings', location.origin), { assign, replace }));
+  });
+
+  afterEach(() => {
+    meta.remove();
+    vi.unstubAllGlobals();
+    assign.mockClear();
+    replace.mockClear();
+  });
+
+  function Workspace({ save, error = vi.fn() }: { save: () => Promise<void>; error?: (message: string | null) => void }) {
+    useWorkspaceBlocker({ enabled: false, actingRef: useRef(false), waitForSaves: save, onBlockedError: error });
+    return <Link to={mcp}>{useLocation().pathname}</Link>;
+  }
+
+  it.each([
+    ['/studios/game', '/studios/game', null],
+    ['/studios/game/', '/studios/game/', '/studios/game'],
+    ['/studios/game/explore', '/studios/game/explore', '/explore'],
+    ['/studios/game/editor/my%20game/', '/studios/game/editor/my%20game/', '/editor/my%20game'],
+    ['/studios/game/play/one', '/studios/game/play/one', '/studios/game?game=one'],
+    ['/studios/game/app', '/studios/game', '/studios/game'],
+    ['/studios/game/app/explore', '/studios/game/explore', '/explore'],
+    ['/studios/game/app/editor/p1', '/studios/game/editor/p1', '/editor/p1'],
+    ['/studios/game/text-to-video', null, null],
+    ['/studios/game/image-to-video', null, null],
+    ['/studios/game/app/play/one', null, null],
+    ['/studios/game/editor', null, null],
+    ['/studios/game/play', null, null],
+    ['/studios/game/shorts', null, null],
+    ['/studios/game/future/one', null, null],
+    ['/studios/game/editor/a%2Fb', null, null],
+    ['/studios/game/play/bad%FF', null, null],
+    ['/studios/game/editor/a%20', null, '/editor/a%20'],
+    ['/studios/game/editor/%20a', null, '/editor/%20a'],
+    ['/studios/game/editor/a%20/', null, '/editor/a%20'],
+    ['/studios/game/app/editor/%20a', null, '/editor/%20a'],
+    ['/studios/game/play/a%20/', null, '/studios/game?game=a+'],
+    ['/studios/game/play/%61', null, '/studios/game?game=a'],
+    ['/studios/game/app/editor/a.b', null, '/editor/a.b'],
+  ])('respects document ownership with the switch on and off for %s', (path, mounted, standalone) => {
+    const url = new URL(path, location.origin);
+    expect(gameShellTarget(url)).toBe(mounted);
+    meta.removeAttribute('data-game-shell');
+    expect(gameShellTarget(url)).toBeNull();
+    expect(resolveLegacyQueryRedirect(path, '')).toBe(standalone);
+  });
+
+  it.each(['text-to-video', 'image-to-video'])('renders %s on direct load and legacy navigation', async scene => {
+    const path = '/studios/game/' + scene;
+    vi.stubGlobal('location', Object.assign(new URL(path, location.origin), { assign, replace }));
+    const save = vi.fn();
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={[path]}><Workspace save={save} /></StudioRouterProvider>,
+    ));
+    expect(container.textContent).toBe(path);
+    await act(async () => navigateWorkspaceHistory('/settings'));
+    await act(async () => navigateWorkspaceHistory('/?page=game&scene=' + scene));
+    expect(container.textContent).toBe(path);
+    expect(save).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('keeps MCP links inside the SPA by default', async () => {
+    meta.removeAttribute('data-game-shell');
+    const save = vi.fn();
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/settings']}><Workspace save={save} /></StudioRouterProvider>,
+    ));
+    await act(async () => container.querySelector('a')!.click());
+    expect(container.textContent).toBe('/studios/game');
+    expect(save).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('flushes saves before leaving via a Link and keeps the source entry available for Back', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error('Save failed')).mockResolvedValue(undefined);
+    const error = vi.fn();
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={['/settings']}><Workspace save={save} error={error} /></StudioRouterProvider>,
+    ));
+    await act(async () => container.querySelector('a')!.click());
+    expect(error).toHaveBeenCalledWith('Save failed');
+    expect(assign).not.toHaveBeenCalled();
+    await act(async () => container.querySelector('a')!.click());
+    expect(assign).toHaveBeenCalledExactlyOnceWith(mcp);
+    expect(replace).not.toHaveBeenCalled();
+    expect(container.textContent).toBe('/settings');
+    expect(workspaceHistoryIndex()).toBe(0);
+    await act(async () => navigateWorkspaceHistory('/studios/game/play/one?lang=de#start', true));
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/studios/game/play/one?lang=de#start');
+  });
+
+  it.each([
+    ['/?page=game&id=old&tag=1&tag=2&next=%2F#play', '/studios/game?tag=1&tag=2&next=%2F&game=old#play'],
+    ['/game?id=old', '/studios/game?game=old'],
+    ['/game/app/explore?tag=1&tag=2', '/studios/game/explore?tag=1&tag=2'],
+    ['/game/app/editor/my%20game?project=a#start', '/studios/game/editor/my%20game?project=a#start'],
+    ['/game/play/one?lang=ja#start', '/studios/game/play/one?lang=ja#start'],
+    ['/studios/game/app/editor/pinned', '/studios/game/editor/pinned'],
+  ])('replaces the legacy bookmark %s without mounting the original workspace', async (source, target) => {
+    const url = new URL(source, location.origin);
+    expect(resolveLegacyQueryRedirect(url.pathname, url.search, url.hash)).toBe(target);
+    await act(async () => root.render(
+      <StudioRouterProvider memory initialEntries={[source]}>Workspace</StudioRouterProvider>,
+    ));
+    expect(container.textContent).toBe('');
+    expect(replace).toHaveBeenCalledExactlyOnceWith(target);
+    expect(workspaceHistoryIndex()).toBe(0);
+  });
+
+  it('hands off mounted editors after navigate and returns to the prior page in one Back', async () => {
+    const router = createAppRouter(<span>Workspace</span>, { memory: true, initialEntries: ['/settings'] });
+    await act(async () => root.render(<RouterProvider router={router} />));
+    const target = '/studios/game/editor/%E6%B8%B8%E6%88%8F?tag=1&tag=2#part';
+    await act(async () => router.navigate(target));
+    expect(replace).toHaveBeenCalledExactlyOnceWith(target);
+    expect(container.textContent).toBe('');
+    await act(async () => router.navigate(-1));
+    expect(router.state.location.pathname).toBe('/settings');
+    expect(container.textContent).toBe('Workspace');
+    router.dispose();
+  });
+
+  it('replays a blocked Back to a Game entry in place without losing Forward', async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const router = createAppRouter(<Workspace save={save} />, { memory: true, initialEntries: [mcp, '/settings'] });
+    await act(async () => root.render(<RouterProvider router={router} />));
+    await act(async () => router.navigate(-1));
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledExactlyOnceWith(mcp);
+    expect(assign).not.toHaveBeenCalled();
+    await act(async () => router.navigate(1));
+    expect(container.textContent).toBe('/settings');
+    router.dispose();
+  });
+
+  it('does not reload a misrouted initial document or mount the original Game UI', async () => {
+    vi.stubGlobal('location', Object.assign(new URL(mcp, location.origin), { assign, replace }));
+    await act(async () => root.render(<StudioRouterProvider memory initialEntries={[mcp]}>Workspace</StudioRouterProvider>));
+    expect(container.textContent).toBe('');
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('leaves adjacent routes alone and honors document navigation before the bridge mounts', async () => {
+    for (const path of ['/studios/games', '/game/preview/p1', ...RESERVED_BACKEND_PREFIXES.map(prefix => prefix + '/games'), '/auth', '/?page=settings']) {
+      await navigateWorkspaceHistory(path);
+    }
+    expect(assign).not.toHaveBeenCalled();
+    await navigateWorkspaceHistory(mcp);
+    expect(assign).toHaveBeenCalledExactlyOnceWith(mcp);
   });
 });

@@ -14,6 +14,9 @@ metadata:
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-buffering: "off"
     # Covers MCP_MAX_BODY_BYTES (10 MiB) + overhead; binary media uploads go directly to S3 via Presigned PUT.
+    # Before TRAILER_RECORDING_MODE=scoped, block /internal/trailer-recording/ here.
+    # Use a security-approved private HTTPS listener with >= 256 MiB for submit.
+    # See deploy/README.md for the required worker egress and rollout steps.
     nginx.ingress.kubernetes.io/proxy-body-size: "16m"
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
     # Cookie-less Preview Subdomain Isolation (c5):

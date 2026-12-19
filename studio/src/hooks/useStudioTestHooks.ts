@@ -54,7 +54,6 @@ export function useStudioTestHooks({
   buildDomSelectionFromTarget,
   applyDomSelection,
 }: StudioTestHookDeps): void {
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     if (!STUDIO_TEST_HOOKS_ENABLED || typeof window === "undefined") return;
     const api: StudioTestApi = {

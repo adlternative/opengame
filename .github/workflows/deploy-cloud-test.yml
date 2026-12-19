@@ -43,6 +43,7 @@ jobs:
   checks:
     if: github.repository == 'nexu-io/openmotion' && github.ref == 'refs/heads/main'
     permissions:
+      actions: read
       contents: read
     uses: ./.github/workflows/ci.yml
 

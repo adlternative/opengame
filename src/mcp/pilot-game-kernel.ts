@@ -105,6 +105,15 @@ const gameScopedTools = [
 
 const gameToolsByName = new Map(gameScopedTools.map(tool => [tool.name, tool]));
 
+// Like game get, design get accepts no fields from other studios or actions.
+export const pilotDesignReadSchema = buildScopedKernelTool(
+  'opendesign_project_read',
+  'Read the mount of a design project in this conversation.',
+  [],
+  { action: ['get'] },
+  { studios: ['design'], projectIdRequired: true },
+).inputSchema;
+
 /**
  * The 4 multimodal generation/discovery/job tools owned by Pilot's built-in session runtime.
  * Session MCP MUST NEVER expose these tool names so Pilot's built-ins take the raw names with zero `mcp__app__*` collision.
@@ -138,10 +147,10 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_read',
-    'Read workspace projects without mutating state. Game: action=list lists mounted conversation games, action=get reads a mounted game and file inventory, action=versions returns current Shelf revision info. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions.',
+    'Read workspace projects without mutating state. Game: action=list lists mounted conversation games, action=get reads a mounted game and file inventory, action=versions returns current Shelf revision info. Design: action=get only, with projectId, returns the conversation mount and access. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions.',
     ['sessionId', 'trashed', 'cursor', 'limit', 'exportJobId', 'workId', 'expectedRevision'],
     { action: ['get', 'list', 'versions'] },
-    { studios: ['game', 'motion'], projectIdRequired: false },
+    { studios: ['game', 'design', 'motion'], projectIdRequired: false },
   ),
   buildScopedKernelTool(
     'opendesign_file_read',

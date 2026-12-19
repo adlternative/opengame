@@ -1,3 +1,4 @@
+import { TurnTiming } from '../gateway/super-agent-timing.ts';
 import { classifyRenderFailure } from '../shared/render-failure.ts';
 import test from 'node:test';
 import { legacyToolName } from '../shared/public-names.mjs';
@@ -2194,6 +2195,7 @@ test('OpenDesign Tracking v2 — DesignProjects Gate 1 (verify + delivery) and P
     const chat = await conversations.create({});
     chat.runtimeId = PILOT_RUNTIME_ID;
     const activeMedia = {
+      timing: new TurnTiming(),
       stage: 'turn',
       runtimeId: PILOT_RUNTIME_ID,
       writes: Promise.resolve(),

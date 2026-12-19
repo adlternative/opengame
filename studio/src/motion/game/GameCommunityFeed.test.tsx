@@ -179,6 +179,36 @@ it('shows titles in the reader\'s language', () => {
   expect(document.querySelector('[data-community-item="newest"] .om-game-community-open')!.textContent).toBe('Title newest');
 });
 
+it('uses source initials without probing site favicons and recovers from a broken author image', async () => {
+  const source = make('author', { sourceName: 'GamesIndustry.biz', sourceAvatar: '', gamePlatform: 'steam' });
+  const render = async (item: CommunityFeedItem) => {
+    await act(async () => { root.render(<GameCommunityFeed items={[item]} onCreate={() => {}} />); });
+  };
+  const avatar = () => container.querySelector('[data-community-item="author"] .om-game-community-avatar')!;
+  await render(source);
+  expect(container.querySelector('img[src*="favicon.ico"], img[src=""]')).toBeNull();
+  expect(avatar().textContent).toBe('G');
+  await render({ ...source, sourceAvatar: 'https://example.com/author.jpg' });
+  act(() => avatar().querySelector('img')!.dispatchEvent(new Event('error')));
+  expect(avatar().textContent).toBe('G');
+  await render({ ...source, sourceAvatar: 'https://example.com/updated.jpg' });
+  expect(avatar().querySelector('img')?.getAttribute('src')).toBe('https://example.com/updated.jpg');
+});
+
+it('keeps a visible fallback for missing and failed hot topic images', async () => {
+  click(button('Hot topics'));
+  const thumb = () => container.querySelector('.om-game-community-topic-thumb')!;
+  act(() => thumb().querySelector('img')!.dispatchEvent(new Event('error')));
+  expect(thumb().querySelector('img')).toBeNull();
+  expect(thumb().querySelector('svg')).toBeTruthy();
+  await act(async () => { root.render(<GameCommunityFeed items={[make('other', { topicId: 'steam-rules' })]} onCreate={() => {}} />); });
+  expect(thumb().querySelector('svg')).toBeTruthy();
+  await act(async () => { root.render(<GameCommunityFeed items={items} onCreate={() => {}} />); });
+  act(() => thumb().querySelector('img')!.dispatchEvent(new Event('load')));
+  expect(thumb().querySelector('svg')).toBeNull();
+  expect(thumb().querySelector('img')?.getAttribute('src')).toBe('https://example.com/one.jpg');
+});
+
 it('picks a hot topic to narrow the feed and clears it from the chip', () => {
   click(button('Hot topics'));
   const topic = document.querySelector('.om-game-community-topic')!;

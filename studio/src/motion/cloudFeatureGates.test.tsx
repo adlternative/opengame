@@ -174,7 +174,9 @@ describe('Cloud Phase 1 feature gates', () => {
     try {
       await mountApp('/explore');
       await act(() => vi.dynamicImportSettled());
-      expect([...container.querySelectorAll<HTMLElement>('.om-home-model-tile')].map(tile => tile.dataset.model)).toEqual([available.modelId]);
+      expect([...container.querySelectorAll<HTMLElement>('.om-home-model-tile')].map(tile => tile.dataset.model)).toEqual([
+        'magi-2', 'doubao-seedance-2-5-260628', 'gpt-image-2.6-sunburst', 'doubao-seedance-2-5-flash-261115', available.modelId, preview.modelId,
+      ]);
       const claim = container.querySelector<HTMLAnchorElement>('.om-home-grid-campaign-cta')!;
       const url = new URL(claim.href);
       expect(url.origin + url.pathname).toBe('https://open-design.ai/pricing/');
@@ -279,8 +281,8 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(container.querySelector('[data-slide-action="workflow"]')).toBeNull();
 
     const footer = container.querySelector('.om-capability-index')!;
-    expect(footer.textContent).not.toContain('Workflows');
-    expect(footer.textContent).toContain('OpenAds');
+    expect(footer.textContent).toContain('Workflows');
+    expect(footer.textContent).toContain('Ad Studio');
     expect(footer.textContent).not.toContain('Design Studio');
     expect(footer.textContent).not.toContain('Game Studio');
     expect(footer.textContent).not.toContain('Brand Kit');
@@ -299,9 +301,13 @@ describe('Cloud Phase 1 feature gates', () => {
     const searchTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Search workspace"]')!;
     await act(async () => searchTrigger.click());
     await act(() => vi.dynamicImportSettled());
-    const searchPanel = document.querySelector('.om-workspace-search')!;
-    expect(searchPanel.querySelector('input[type="search"]')).not.toBeNull();
+    const input = container.querySelector<HTMLInputElement>('.om-app-sidebar-head input[type="search"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Studio');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     await act(() => vi.dynamicImportSettled());
+    const searchPanel = document.querySelector('.om-sidebar-search-results')!;
     const studios = searchPanel.querySelector('[aria-label="Studios"]')!;
     expect(studios.querySelector('button[aria-label="Motion Studio"]')).not.toBeNull();
     expect(searchPanel.textContent).not.toContain('Design Studio');
@@ -325,7 +331,7 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(nav.textContent).not.toContain('Default Agent & models');
     expect(nav.textContent).toContain('Default models');
     expect(nav.querySelector('[aria-current="page"]')?.textContent).toContain('Default models');
-    expect(container.querySelector('[aria-label="Model gateway"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Model settings"]')).toBeNull();
     expect(container.querySelector('.om-settings-main h1')?.textContent).toBe('Default models');
     expect(calledUrls().some(u => u.includes('/agents'))).toBe(false);
 
@@ -334,13 +340,13 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(emptyGuide).not.toBeNull();
     const emptyGuideButtons = [...emptyGuide!.querySelectorAll('button')].map(btn => btn.textContent?.trim());
     expect(emptyGuideButtons).toContain('Check account & plan');
-    expect(emptyGuideButtons).not.toContain('Model gateway');
+    expect(emptyGuideButtons).not.toContain('Model settings');
 
     // ModelSwitcher popover inside Default models also omits the Model gateway footer button.
     const chooseBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Select model"]')!;
     await act(async () => chooseBtn.click());
     const popoverButtons = [...document.querySelectorAll('.om-model-picker button')].map(btn => btn.textContent?.trim());
-    expect(popoverButtons).not.toContain('Model gateway');
+    expect(popoverButtons).not.toContain('Model settings');
 
     // Account settings page hides Model providers / BYOK copy & buttons in Cloud P1 (OPEND-6658).
     const accountNavBtn = [...nav.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent?.trim() === 'Account')!;
@@ -349,7 +355,7 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(location.pathname).toBe('/settings/account');
     const accountMain = container.querySelector('.om-settings-main')!;
     const accountButtons = [...accountMain.querySelectorAll('button')].map(btn => btn.textContent?.trim());
-    expect(accountButtons).not.toContain('Model gateway');
+    expect(accountButtons).not.toContain('Model settings');
     expect(accountButtons).not.toContain('Model providers');
     expect(accountMain.textContent).not.toContain('Your models, your choice');
     expect(accountMain.textContent).not.toContain('API keys');
@@ -392,8 +398,6 @@ describe('Cloud Phase 1 feature gates', () => {
 
   it.each([
     '/design/deck',
-    '/scenarios',
-    '/scenarios/black-friday',
     '/studios/game',
     '/brand-kit',
   ])('redirects direct cloud navigation from %s to /explore without hitting deferred endpoints', async blockedPath => {
@@ -404,12 +408,17 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(history.length).toBe(historyLengthBefore);
     const urls = calledUrls();
     expect(urls.some(u => u.includes('/design/'))).toBe(false);
-    expect(urls.some(u => u.includes('/scenarios'))).toBe(false);
     expect(urls.some(u => u.includes('/games'))).toBe(false);
     expect(urls.some(u => u.includes('/brand-kits'))).toBe(false);
   });
 
-  it('filters deferred Design Studio, Workflows, and Review Comments examples on /mcp-setup', async () => {
+  it('opens /scenarios and /scenarios/black-friday directly on Cloud when workflows are enabled', async () => {
+    await mountApp('/scenarios/black-friday');
+    await act(() => vi.dynamicImportSettled());
+    expect(location.pathname).toBe('/scenarios/black-friday');
+  });
+
+  it('filters deferred Design Studio and Review Comments examples on /mcp-setup while keeping Workflows enabled', async () => {
     await mountApp('/mcp-setup');
 
     const scenarioIds = [...container.querySelectorAll('[data-mcp-scenario]')].map(el => el.getAttribute('data-mcp-scenario'));
@@ -417,14 +426,13 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(scenarioIds).toContain('media');
     expect(scenarioIds).toContain('export');
     expect(scenarioIds.some(id => id?.startsWith('design-'))).toBe(false);
-    expect(scenarioIds.some(id => id?.startsWith('scenario-'))).toBe(false);
+    expect(scenarioIds.some(id => id?.startsWith('scenario-'))).toBe(true);
     expect(scenarioIds).not.toContain('review-comments');
 
     const faqText = container.querySelector('#mcp-faq')?.textContent ?? '';
     expect(faqText).toContain('Can I transcribe recordings and make multilingual platform videos?');
     expect(faqText).not.toContain('How is a Brand Kit different from a Template?');
     expect(faqText).not.toContain('How does Design Studio work in Cloud Phase 1?');
-    expect(faqText).not.toContain('How does my Agent run a workflow and save results to Assets?');
   });
 
   it('hides the Games tab and makes zero /games API calls in AssetsPage', async () => {
@@ -563,7 +571,7 @@ describe('Cloud Phase 1 feature gates', () => {
   });
 
   it('hides Model providers and Manage providers across /explore footer, story cards, /mcp-setup footer, and /models overview when modelProviders is disabled, and restores them when enabled (OPEND-6658)', async () => {
-    // 1. /explore footer Workspace column & expandable MediaModelChoices dropdown (OPEND-6658 GAP-1.3)
+    // 1. /explore unified SiteFooter Workspace column (OPEND-6658 GAP-1.3)
     await mountApp('/explore');
     await act(() => vi.dynamicImportSettled());
     const gatedFooter = container.querySelector('.om-capability-index')!;
@@ -572,25 +580,17 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(gatedFooterButtons).toContain('Workspace assets');
     expect(gatedFooterButtons).not.toContain('Model providers');
 
-    const imageModelsToggle = gatedFooter.querySelector<HTMLButtonElement>('button[aria-label="Image · Models"]')!;
-    await act(async () => imageModelsToggle.click());
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    const gatedModelsPanel = gatedFooter.querySelector('#om-explore-models')!;
-    expect(gatedModelsPanel).not.toBeNull();
-    expect(gatedModelsPanel.textContent).not.toContain('Manage providers');
-    expect(gatedModelsPanel.textContent).not.toContain('Connect a provider');
-
     // 2. /explore?medium=video ModelCollection empty fallback hides Manage providers
     await mountApp('/explore?medium=video', 1);
     await act(() => vi.dynamicImportSettled());
     expect(container.querySelector('.om-model-feature')?.textContent).not.toContain('Manage providers');
 
-    // 3. /mcp-setup site footer hides Manage providers
+    // 3. /mcp-setup unified SiteFooter hides Model providers
     await mountApp('/mcp-setup', 2);
     await act(() => vi.dynamicImportSettled());
-    const gatedMcpFooter = container.querySelector('.om-mcp-site-footer')!;
+    const gatedMcpFooter = container.querySelector('.om-capability-index')!;
     expect(gatedMcpFooter).not.toBeNull();
-    expect(gatedMcpFooter.textContent).not.toContain('Manage providers');
+    expect(gatedMcpFooter.textContent).not.toContain('Model providers');
 
     // 4. /models/:id ModelOverview hides Manage providers (unavailable) and Model providers (available)
     await mountApp('/models/opendesign:seedream-5.5', 3);
@@ -633,10 +633,6 @@ describe('Cloud Phase 1 feature gates', () => {
     const enabledFooter = container.querySelector('.om-capability-index')!;
     const enabledFooterButtons = [...enabledFooter.querySelectorAll('button')].map(btn => btn.textContent?.trim());
     expect(enabledFooterButtons).toContain('Model providers');
-    const enabledImageToggle = enabledFooter.querySelector<HTMLButtonElement>('button[aria-label="Image · Models"]')!;
-    await act(async () => enabledImageToggle.click());
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(enabledFooter.querySelector('#om-explore-models')?.textContent).toContain('Manage providers');
 
     await mountApp('/explore?medium=video', 6);
     await act(() => vi.dynamicImportSettled());
@@ -644,7 +640,7 @@ describe('Cloud Phase 1 feature gates', () => {
 
     await mountApp('/mcp-setup', 7);
     await act(() => vi.dynamicImportSettled());
-    expect(container.querySelector('.om-mcp-site-footer')?.textContent).toContain('Manage providers');
+    expect(container.querySelector('.om-capability-index')?.textContent).toContain('Model providers');
 
     await mountApp('/models/opendesign:seedream-5.5', 8);
     await act(() => vi.dynamicImportSettled());
@@ -704,5 +700,32 @@ describe('Cloud Phase 1 feature gates', () => {
     expect(enabledMenuText).toContain('Manage providers');
     expect(container.querySelector('.motion-generator')?.textContent).toContain('Model settings');
     expect(container.querySelector('.motion-generator')?.textContent).toContain('Connect a provider to generate this media');
+  });
+
+  it('skips GET /motion-api/brand-kits in Design Studio BrandKitPicker when brandKit feature is disabled in Cloud P1 (OPEND-6836)', async () => {
+    const { BrandKitPicker } = await import('../design/BrandKitPicker');
+    setCloudFeatureOverridesForTest({ brandKit: false });
+    const urls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      urls.push(url);
+      if (url.endsWith('/motion-api/brand-kits/catalog')) {
+        return Response.json({
+          schemaVersion: 1,
+          entries: [{ id: 'acme', name: 'Acme', category: 'Tech', description: 'Official brand', tags: [] }],
+        });
+      }
+      return new Response(JSON.stringify({ error: 'deferred' }), { status: 501 });
+    });
+
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <BrandKitPicker selected={null} onSelect={vi.fn()} />
+      </I18nProvider>,
+    ));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+    expect(urls.some(u => /\/motion-api\/brand-kits(?:$|\?)/.test(u))).toBe(false);
+    expect(urls.some(u => u.endsWith('/motion-api/brand-kits/catalog'))).toBe(true);
   });
 });

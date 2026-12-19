@@ -23,7 +23,7 @@ import {
 import {
   handlePilotAssetRead,
   handlePilotAssetWrite,
-  handlePilotGameProjectReadExtra,
+  handlePilotProjectReadExtra,
   handlePilotPresent,
   handlePilotPublishCloudWeb,
 } from './pilot-kernel-extras.ts';
@@ -98,6 +98,11 @@ import {
 export interface McpToolCallMeta {
   readonly clientName?: string;
 }
+
+export type CloudAssetIndexCall = { revisions: PilotShelfRevisions; checkJobId?: string } & (
+  | { gameId: string; paths?: readonly string[]; outputPath?: never }
+  | { outputPath: string; gameId?: never; paths?: never }
+);
 
 export interface McpDomainPorts {
   publishApprovals?: PublishApprovals;
@@ -208,10 +213,10 @@ export interface McpDomainPorts {
         revisions: PilotShelfRevisions;
       },
     ): Promise<Record<string, unknown>>;
-    /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
+    /** Indexes mounted game assets or a single conversation output in the workspace library. */
     indexGameAssets?(
       claims: PilotTurnClaims,
-      call: { gameId: string; paths?: readonly string[]; revisions: PilotShelfRevisions },
+      call: CloudAssetIndexCall,
     ): Promise<Record<string, unknown>>;
   };
 }
@@ -683,11 +688,11 @@ export class McpToolDispatcher {
 
         if (
           name === 'opendesign_project_read'
-          && argsObj.studio === 'game'
-          && (argsObj.action === 'list' || argsObj.action === 'versions')
+          && (argsObj.studio === 'design'
+            || (argsObj.studio === 'game' && (argsObj.action === 'list' || argsObj.action === 'versions')))
         ) {
           accepted = true;
-          const { result: rawResult, workId } = await handlePilotGameProjectReadExtra(
+          const { result: rawResult, workId } = await handlePilotProjectReadExtra(
             ctx,
             this.ports,
             argsObj,
@@ -986,10 +991,6 @@ export class McpToolDispatcher {
           requireToolScopes(ctx.auth, ['media:generate']);
           throw featureDeferredP2('transcript.submit');
         }
-      }
-      if (isAssetsUseTool && argsObj.action === 'scenario') {
-        requireToolScopes(ctx.auth, ['assets:read']);
-        throw featureDeferredP2('scenario_workflows');
       }
 
       // Legacy host sourcePath check for openmotion_import_assets BEFORE strict cloud schema validation
@@ -1614,14 +1615,27 @@ export class McpToolDispatcher {
       }
     }
 
-    // P2 explicit gating for Workflows / Scenario runs in Cloud P1.
     if (action === 'scenario') {
-      requireToolScopes(auth, ['assets:read']);
-      throw featureDeferredP2('scenario_workflows');
-    }
-
-    // P2 explicit gating for cloud ASR transcription when OPENDESIGN_ASR_URL is unset.
-    if (action === 'transcript') {
+      const scenario = (args.scenario ?? {}) as Record<string, unknown>;
+      const command = String(scenario.command ?? '');
+      if (['catalog', 'list', 'get'].includes(command)) {
+        requireToolScopes(auth, ['assets:read']);
+      } else if (command === 'sync') {
+        requireToolScopes(auth, ['assets:read', 'assets:write']);
+      } else if (['generate', 'cancel'].includes(command)) {
+        requireToolScopes(auth, ['assets:write', 'media:generate']);
+      } else if (['link_design', 'link_motion'].includes(command)) {
+        requireToolScopes(auth, ['assets:write', 'projects:read']);
+      } else if (command === 'add_pool') {
+        requireToolScopes(auth, ['assets:read', 'assets:write', 'projects:read']);
+      } else if (['create_page', 'embed_image', 'create_motion'].includes(command)) {
+        requireToolScopes(auth, ['assets:read', 'assets:write', 'projects:write']);
+      } else if (command === 'export') {
+        requireToolScopes(auth, ['assets:read', 'assets:write', 'projects:read']);
+      } else {
+        requireToolScopes(auth, ['assets:write']);
+      }
+    } else if (action === 'transcript') {
       const transcript = (args.transcript ?? {}) as Record<string, unknown>;
       const command = String(transcript.command ?? '');
       if (command === 'submit' && !this.config.OPENDESIGN_ASR_URL) {

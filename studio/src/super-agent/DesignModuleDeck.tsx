@@ -5,29 +5,24 @@ import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
 
 export type DesignDeckModuleId = 'image' | DesignScenarioId;
 
-interface DesignDeckItem {
-  id: DesignDeckModuleId;
-  label: string;
-}
-
-export const DESIGN_DECK_SCENARIO_ORDER: readonly DesignScenarioId[] = [
+const DESIGN_DECK_ORDER: readonly DesignDeckModuleId[] = [
+  'prototype',
+  'image',
   'mobile-app',
   'deck',
   'web-clone',
   'live-artifact',
-  'prototype',
   'document',
   'poster',
   'webgl',
 ];
 
-const DECK_ITEMS: readonly DesignDeckItem[] = [
-  { id: 'image', label: 'Image design' },
-  ...DESIGN_DECK_SCENARIO_ORDER.map(id => {
-    const scenario = designScenarios.find(sc => sc.id === id)!;
-    return { id: scenario.id as DesignDeckModuleId, label: scenario.label };
-  }),
-];
+export const DESIGN_DECK_ITEMS = DESIGN_DECK_ORDER.map(id => {
+  if (id === 'image') {
+    return { id, label: 'Image design', hint: 'Posters, illustrations, product visuals & edits' } as const;
+  }
+  return designScenarios.find(scenario => scenario.id === id)!;
+});
 
 const DECK_INK_SOFT = 'color-mix(in srgb, var(--motion-strong) 34%, transparent)';
 const DECK_INK_FAINT = 'color-mix(in srgb, var(--motion-strong) 18%, transparent)';
@@ -183,7 +178,7 @@ export function DesignModuleDeck({
       role="group"
       aria-label={t('Design module')}
     >
-      {DECK_ITEMS.map((item, index) => {
+      {DESIGN_DECK_ITEMS.map((item, index) => {
         const selected = item.id === 'image' ? !isHtml : (isHtml && activeScenario === item.id);
         return (
           <Button

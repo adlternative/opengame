@@ -34,6 +34,11 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
 const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => (node.getAttribute('aria-label') || node.textContent?.trim()) === name)!;
 const click = (name: string) => act(async () => button(name).click());
+async function chooseReviewAction(name: string) {
+  await click('Comments');
+  const action = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === name)!;
+  await act(async () => action.click());
+}
 const render = () => act(async () => root.render(<I18nProvider initialLocale="en"><ReviewPlayerControls projectId={state.projectId} disabled={false} /><div data-review-overlay ref={useReviewPresentationStore.getState().setPlayerHost} /><ReviewCommentsPanel />{state.listMounted && <ReviewCommentsListSlot />}</I18nProvider>));
 async function type(text: string) {
   if (!useReviewPresentationStore.getState().composerOpen) await act(async () => {
@@ -70,6 +75,14 @@ beforeEach(async () => {
 });
 afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; vi.restoreAllMocks(); vi.useRealTimers(); });
 
+it('groups the three comment modes and list under one playback button', async () => {
+  expect(document.querySelectorAll('[data-review-player] button')).toHaveLength(1);
+  await click('Comments');
+  expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual([
+    'Comment here', 'Draw a comment', 'Comment on the whole video', 'Review list',
+  ]);
+});
+
 it('does not poll an idle player but refreshes on returning to the tab and while the review list is visible', async () => {
   expect(state.request).toHaveBeenCalledTimes(1);
   state.visible = false; await render();
@@ -91,7 +104,7 @@ it('does not poll an idle player but refreshes on returning to the tab and while
 
 it('polls an active player draft with the sidebar closed and stops after cancellation', async () => {
   state.visible = false; await render(); vi.useFakeTimers(); state.request.mockClear();
-  await click('Comment here');
+  await chooseReviewAction('Comment here');
   expect(useReviewPresentationStore.getState().drafting).toBe(true);
   state.request.mockClear();
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
@@ -115,7 +128,7 @@ it('skips background scans and refreshes when the document becomes visible', asy
 
 it('creates a comment in the player while the sidebar is unmounted', async () => {
   state.listMounted = false; await render();
-  await click('Comment here'); await type('Keep watching and note this moment');
+  await chooseReviewAction('Comment here'); await type('Keep watching and note this moment');
   expect(document.querySelector('[data-review-overlay] textarea')?.getAttribute('aria-label')).toBe('Comment');
   expect(document.querySelector('section[aria-label="Comments"]')).toBeNull();
   await click('Save comment');
@@ -134,8 +147,8 @@ it('keeps the empty list simple and shows only recovery when loading fails', asy
 });
 
 it('copies all pending comments without entering selection mode', async () => {
-  await click('Comment here'); await type('First change'); await click('Save comment');
-  await click('Comment here'); await type('Second change'); await click('Save comment');
+  await chooseReviewAction('Comment here'); await type('First change'); await click('Save comment');
+  await chooseReviewAction('Comment here'); await type('Second change'); await click('Save comment');
   state.comments[0].status = 'resolved';
   await act(async () => document.dispatchEvent(new Event('visibilitychange')));
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
@@ -146,7 +159,7 @@ it('copies all pending comments without entering selection mode', async () => {
 });
 
 it.each(['index.html', 'compositions/scene.html'])('keeps playback and composition unchanged when opening a whole-video comment from %s', async composition => {
-  await act(async () => useReviewPresentationStore.getState().request('project', 'project'));
+  await chooseReviewAction('Comment on the whole video');
   await type('Keep the overall pacing calm'); await click('Save comment');
   state.composition = composition; await render();
   await act(async () => usePlayerStore.setState({ currentTime: 4, isPlaying: true, requestedSeekTime: null, playbackRequest: null }));
@@ -158,7 +171,7 @@ it.each(['index.html', 'compositions/scene.html'])('keeps playback and compositi
 
 it.each([0, 2])('still pauses and seeks to a frame comment at %s seconds', async time => {
   await act(async () => usePlayerStore.setState({ currentTime: time }));
-  await click('Comment here'); await type('Review this exact frame'); await click('Save comment');
+  await chooseReviewAction('Comment here'); await type('Review this exact frame'); await click('Save comment');
   await act(async () => usePlayerStore.setState({ currentTime: 4, isPlaying: true, requestedSeekTime: null, playbackRequest: null }));
   await click(`00:0${time}.000`);
   expect(usePlayerStore.getState()).toMatchObject({ requestedSeekTime: time, playbackRequest: { playing: false } });
@@ -171,7 +184,7 @@ it('waits for pending edits then freezes the current frame and live element cont
   state.selection.current = makeSelection('Heading', el); await render();
   let finish!: () => void;
   state.save.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-  await click('Comment here');
+  await chooseReviewAction('Comment here');
   expect(document.querySelector('textarea')).toBeNull();
   el.textContent = 'After save'; usePlayerStore.setState({ currentTime: 2 });
   await act(async () => finish());
@@ -185,7 +198,7 @@ it('waits for pending edits then freezes the current frame and live element cont
 });
 
 it('keeps draft text and explicitly recaptures after a source revision conflict', async () => {
-  await click('Comment here'); await type('Retain this note');
+  await chooseReviewAction('Comment here'); await type('Retain this note');
   state.createError = 'VERSION_CONFLICT: changed';
   await click('Save comment');
   expect(state.comments).toHaveLength(0);
@@ -199,7 +212,7 @@ it('keeps draft text and explicitly recaptures after a source revision conflict'
 
 it('does not capture when a pending native edit fails', async () => {
   state.save.mockRejectedValue(new Error('Save failed'));
-  await click('Comment here');
+  await chooseReviewAction('Comment here');
   expect(document.querySelector('textarea')).toBeNull();
   expect(state.toast).toHaveBeenCalledWith('Save failed', 'error');
   expect(state.request.mock.calls.filter(([input]) => input.operation === 'create')).toHaveLength(0);
@@ -212,7 +225,7 @@ function readyPreview() {
 }
 
 it('saves annotation geometry against its frozen time even after the playhead moves', async () => {
-  readyPreview(); await click('Draw a comment');
+  readyPreview(); await chooseReviewAction('Draw a comment');
   expect(document.querySelector('textarea')).toBeNull();
   await act(async () => useReviewMarkupStore.getState().add({ kind: 'rectangle', points: [{ x: 0.2, y: 0.3 }, { x: 0.6, y: 0.7 }] }));
   await type('Align inside this area');
@@ -223,7 +236,7 @@ it('saves annotation geometry against its frozen time even after the playhead mo
 });
 
 it('recapturing a changed source clears old ink while preserving the written feedback', async () => {
-  readyPreview(); await click('Draw a comment');
+  readyPreview(); await chooseReviewAction('Draw a comment');
   await act(async () => useReviewMarkupStore.getState().add({ kind: 'arrow', points: [{ x: 0.2, y: 0.3 }, { x: 0.6, y: 0.7 }] }));
   await type('Keep this text'); state.createError = 'VERSION_CONFLICT: changed';
   await click('Save comment');
@@ -235,7 +248,7 @@ it('recapturing a changed source clears old ink while preserving the written fee
 });
 
 it('hides a draft on source refresh and requires explicit recapture', async () => {
-  readyPreview(); await click('Draw a comment'); await type('Keep my review');
+  readyPreview(); await chooseReviewAction('Draw a comment'); await type('Keep my review');
   await act(async () => useReviewMarkupStore.getState().add({ kind: 'rectangle', points: [{ x: 0.1, y: 0.2 }, { x: 0.7, y: 0.8 }] }));
   state.revision = 'd'.repeat(64);
   await act(async () => document.dispatchEvent(new Event('visibilitychange')));
@@ -246,7 +259,7 @@ it('hides a draft on source refresh and requires explicit recapture', async () =
 });
 
 it('refreshes source identity before displaying a saved annotation', async () => {
-  readyPreview(); await click('Draw a comment'); await type('Old layout');
+  readyPreview(); await chooseReviewAction('Draw a comment'); await type('Old layout');
   await act(async () => useReviewMarkupStore.getState().add({ kind: 'arrow', points: [{ x: 0.2, y: 0.3 }, { x: 0.6, y: 0.7 }] }));
   await click('Save comment');
   state.revision = 'e'.repeat(64);
@@ -256,7 +269,7 @@ it('refreshes source identity before displaying a saved annotation', async () =>
 });
 
 it('copies selected IDs with the latest comment text and revision', async () => {
-  await click('Comment here'); await type('Original review'); await click('Save comment'); await click('Choose comments'); await click('Select all shown');
+  await chooseReviewAction('Comment here'); await type('Original review'); await click('Save comment'); await click('Choose comments'); await click('Select all shown');
   state.comments[0].text = 'Updated by Agent'; state.comments[0].revision = 2;
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   await click('Copy for Agent (1)');
@@ -266,7 +279,7 @@ it('copies selected IDs with the latest comment text and revision', async () => 
 });
 
 it('cancels an unfinished clipboard handoff when the project changes', async () => {
-  await click('Comment here'); await type('Old project'); await click('Save comment'); await click('Choose comments'); await click('Select all shown');
+  await chooseReviewAction('Comment here'); await type('Old project'); await click('Save comment'); await click('Choose comments'); await click('Select all shown');
   let finish!: () => void;
   state.save.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
@@ -277,7 +290,7 @@ it('cancels an unfinished clipboard handoff when the project changes', async () 
 });
 
 it('refreshes concurrent comment changes without overwriting them', async () => {
-  await click('Comment here'); await type('Initial'); await click('Save comment');
+  await chooseReviewAction('Comment here'); await type('Initial'); await click('Save comment');
   state.comments[0].text = 'Concurrent change'; state.comments[0].revision = 2;
   state.updateError = 'COMMENT_CONFLICT: changed';
   await click('Mark complete');
@@ -288,13 +301,13 @@ it('refreshes concurrent comment changes without overwriting them', async () => 
 
 it('activates tools without opening a composer until the canvas gesture finishes', async () => {
   readyPreview();
-  await click('Comment here');
+  await chooseReviewAction('Comment here');
   expect(document.querySelector('textarea')).toBeNull();
   expect(useReviewPresentationStore.getState().mode).toBe('comment');
   await act(async () => useReviewPresentationStore.getState().place({ x: 0.2, y: 0.3 }, null));
   expect(document.querySelector('textarea[aria-label="Comment"]')).not.toBeNull();
   await click('Cancel');
-  await click('Draw a comment');
+  await chooseReviewAction('Draw a comment');
   expect(document.querySelector('textarea')).toBeNull();
   expect(useReviewMarkupStore.getState().draft?.tool).toBe('pen');
   await act(async () => {
@@ -310,9 +323,9 @@ it('activates tools without opening a composer until the canvas gesture finishes
 
 it('keeps written feedback when switching a whole-video draft to the drawing tool', async () => {
   readyPreview();
-  await act(async () => useReviewPresentationStore.getState().request('project', 'project'));
+  await chooseReviewAction('Comment on the whole video');
   await type('Keep this overall feedback');
-  await click('Draw a comment');
+  await chooseReviewAction('Draw a comment');
   expect(useReviewMarkupStore.getState().draft?.anchor).toMatchObject({ scope: 'frame', time: 1 });
   expect(document.querySelector('textarea')).toBeNull();
   await act(async () => useReviewPresentationStore.getState().compose({ x: 0.5, y: 0.5 }));

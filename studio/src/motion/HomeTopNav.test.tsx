@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, type Locale } from '../i18n/I18n';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import * as platformHost from '../utils/platformHost';
 import { HomeTopNav } from './HomeTopNav';
 import * as trackingV2 from './trackingV2';
@@ -96,6 +97,7 @@ describe('HomeTopNav external product links', () => {
       container.remove();
       container = null;
     }
+    setCloudFeatureOverridesForTest(null);
     vi.restoreAllMocks();
   });
 
@@ -168,5 +170,12 @@ describe('HomeTopNav external product links', () => {
       position: 2,
     }));
     expect(openExternalSpy).toHaveBeenCalledWith('https://happywan4.live/');
+  });
+
+  it.each([true, false])('omits OpenAds from Explore navigation when openAds is %s', openAds => {
+    setCloudFeatureOverridesForTest({ openAds });
+    const nav = renderTopNav().querySelector('.om-home-topnav-links')!;
+    expect(nav.querySelector('[data-studio="motion"]')).not.toBeNull();
+    expect(nav.querySelector('[data-studio="ads"]')).toBeNull();
   });
 });

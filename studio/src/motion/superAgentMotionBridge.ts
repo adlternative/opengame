@@ -8,6 +8,25 @@ import type {
 
 export const SA_MOTION_REQUEST_ATTACH_EVENT = 'om:sa-motion-request-attach';
 
+// The same-origin editor exposes a slot only while its header is mounted.
+export const SA_MOTION_TOOLBAR_EVENT = 'om:sa-motion-toolbar';
+
+export const motionLayoutPresets = [
+  ['fit', 'Fit timeline to content'],
+  ['preview', 'Focus preview'],
+  ['edit', 'Restore default layout'],
+] as const;
+export type MotionLayoutPreset = typeof motionLayoutPresets[number][0];
+
+export interface MotionToolbarHost {
+  slot: HTMLDivElement;
+  layout: {
+    disabled: boolean;
+    selectedPreset: MotionLayoutPreset;
+    selectPreset: (preset: MotionLayoutPreset) => void;
+  };
+}
+
 export type MotionClipSummary = SuperAgentMotionClipSelection;
 
 export interface MotionDomElementSummary {

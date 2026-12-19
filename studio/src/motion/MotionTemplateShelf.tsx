@@ -1,3 +1,4 @@
+import { motionLaneEnabled } from '../utils/motionLane';
 import { Button } from 'open-design-ui/button';
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { GalleryTemplate } from '../../../shared/catalog';
@@ -258,7 +259,7 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
                 },
                 { studio: 'motion', workType: 'motion' },
               );
-              if (guestMode && startGuestSignIn) {
+              if (guestMode && startGuestSignIn && !motionLaneEnabled()) {
                 startGuestSignIn({ action: 'create_project' });
               } else {
                 void workspace.create();

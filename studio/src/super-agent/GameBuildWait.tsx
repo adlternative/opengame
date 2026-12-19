@@ -4,7 +4,8 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useLayoutEffect, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n/I18n';
-import { useBuildWait } from './buildWaitStore';
+import { readBuildWait, useBuildWait } from './buildWaitStore';
+import { gamePortalRoot, gameStageAnchor, notifyGameBuild } from '../gameHostBoundary/chrome';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
@@ -50,7 +51,6 @@ function useNow(enabled: boolean): number {
 }
 
 /** Where the app-wide strip goes: the top of the main stage, right of the sidebar and under any campaign banner. */
-const STRIP_ANCHOR = '.om-app-stage-body';
 const STRIP_GAP = 4;
 
 type StripPlacement = { top: number; left: number; right: number };
@@ -58,7 +58,7 @@ type StripPlacement = { top: number; left: number; right: number };
 function useStripPlacement(): StripPlacement | null {
   const [placement, setPlacement] = useState<StripPlacement | null>(null);
   useLayoutEffect(() => {
-    const anchor = document.querySelector<HTMLElement>(STRIP_ANCHOR);
+    const anchor = gameStageAnchor();
     if (!anchor) return;
     const measure = () => {
       const rect = anchor.getBoundingClientRect();
@@ -81,25 +81,8 @@ function useStripPlacement(): StripPlacement | null {
   return placement;
 }
 
-type NotificationState = 'unavailable' | NotificationPermission;
-
-function readNotificationState(): NotificationState {
-  return typeof Notification === 'undefined' ? 'unavailable' : Notification.permission;
-}
-
-/** Shows a system notification only when the page is hidden and the player already allowed it. */
 export function notifyBuildFinishedInBackground(title: string, body: string): void {
-  if (typeof document === 'undefined' || !document.hidden) return;
-  if (readNotificationState() !== 'granted') return;
-  try {
-    const note = new Notification(title, { body, tag: 'opengame-build-finished' });
-    note.onclick = () => {
-      window.focus();
-      note.close();
-    };
-  } catch {
-    // Some embedded browsers expose Notification but refuse to construct it.
-  }
+  notifyGameBuild(title, body, () => readBuildWait()?.chatId ?? null, 'opengame-build-finished');
 }
 
 /** The game boards' pointing hand, tapping the button so the way out of the wait is obvious at a glance. */
@@ -135,10 +118,10 @@ export function GameBuildWaitStage({
   const showYearEndStrip = campaign && !(account?.state === 'signed-in' && isUltraPlanTier(account.plan));
   const yearEndSource = productCampaignSource('header_pricing');
   const yearEndHandoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
-  const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+  const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const yearEndHref = yearEndHandoff
     ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
-    : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all' });
+    : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'game', modality: 'all', account });
   // Touchpoint 09: the speed-up strip while a game builds. "Play games while you wait" keeps its own game_build_wait click.
   const yearEnd = yearEndFields('ye_09', { account, campaign, targetInterval: 'year' });
   const v2Context = { studio: 'game', workType: 'game' } as const;
@@ -152,7 +135,7 @@ export function GameBuildWaitStage({
     const method = interactionMethod(event);
     event.currentTarget.href = yearEndHandoff
       ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
-      : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', ...(cloudWeb ? { persistAuthContext: true } : {}) });
+      : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'game', modality: 'all', account, ...(cloudWeb ? { persistAuthContext: true } : {}) });
     // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
     if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId: 'game' });
     else onCheckout?.(clickedId);
@@ -302,6 +285,5 @@ export function GameBuildWaitBanner({
       )}
     </div>
   );
-  // The app-wide bar is portalled to the document so no transformed ancestor shifts its fixed position.
-  return typeof document !== 'undefined' ? createPortal(banner, document.body) : banner;
+  return typeof document !== 'undefined' ? createPortal(banner, gamePortalRoot()) : banner;
 }

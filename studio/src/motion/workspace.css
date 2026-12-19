@@ -98,7 +98,7 @@
 .motion-template-filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .motion-template-filters button { display: inline-flex; align-items: center; gap: 6px; font-size: var(--motion-text-sm); height: 32px; padding: 0 12px; border-radius: var(--motion-radius-step-7); color: var(--motion-muted); background: transparent; border: 1px solid transparent; cursor: pointer; }
 .motion-template-filters button:hover { background: var(--motion-hover); }
-.motion-template-filters [aria-pressed="true"] { background: var(--motion-panel); color: var(--motion-accent); border-color: var(--motion-border); }
+.motion-template-filters [aria-pressed="true"] { background: light-dark(var(--motion-panel), var(--motion-chrome-active)); color: var(--motion-accent); border-color: var(--motion-border); }
 .motion-template-search { width: 210px; background: var(--motion-panel); }
 .motion-template-agent { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-bottom: 14px; color: var(--motion-dim); font-size: var(--motion-text-xs); }
 .motion-template-agent select, .motion-template-preview-details select { color: var(--motion-text); background: var(--motion-panel); border: 1px solid var(--motion-border); padding: 5px 8px; border-radius: var(--motion-radius-step-6); }
@@ -224,7 +224,7 @@
 .motion-browser-tabs::-webkit-scrollbar { display: none; }
 .motion-browser-tab { display: flex; align-items: center; width: 196px; min-width: 96px; flex-shrink: 0; border-radius: var(--motion-radius-step-7); color: var(--motion-dim); transition: background-color var(--motion-duration-fast) ease; }
 .motion-browser-tab:hover { background: var(--motion-hover); color: var(--motion-text); }
-.motion-browser-tab[data-active="true"] { color: var(--motion-strong); background: var(--motion-raised); box-shadow: var(--motion-shadow-sm); }
+.motion-browser-tab[data-active="true"] { color: var(--motion-strong); background: light-dark(var(--motion-raised), var(--motion-chrome-active)); box-shadow: var(--motion-shadow-sm); }
 .motion-browser-tab [role="tab"] { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; border: 0; border-radius: inherit; color: inherit; background: transparent; padding: 0 10px; font-size: var(--motion-text-sm); cursor: pointer; }
 .motion-browser-tab [role="tab"] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .motion-browser-tab [role="tab"] svg { flex-shrink: 0; }

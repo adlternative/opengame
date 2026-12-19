@@ -1,3 +1,4 @@
+import { useStudioPortalContainer } from "./PortalContainer";
 import { Check, RemixIcon } from "../../icons/RemixIcons";
 /**
  * Select: Base UI select in Input's box. The trigger keeps `role="combobox"`, which both hotkey selector
@@ -77,6 +78,7 @@ export function Select({
   appearance = "standard",
   "data-preview-state": previewState,
 }: SelectProps) {
+  const defaultPortal = useStudioPortalContainer();
   const [everInteracted, setEverInteracted] = useState(false);
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     if (nextOpen) setEverInteracted(true);
@@ -90,7 +92,8 @@ export function Select({
     <BaseSelect.Root
       value={value}
       disabled={disabled}
-      modal={modal}
+      // A mounted product cannot let Base UI lock the shell document.
+      modal={defaultPortal ? false : modal}
       items={options}
       onOpenChange={handleOpenChange}
       onValueChange={(next, eventDetails) => {
@@ -124,7 +127,7 @@ export function Select({
       </BaseSelect.Trigger>
 
       {everInteracted && (
-        <BaseSelect.Portal>
+        <BaseSelect.Portal container={defaultPortal}>
           <BaseSelect.Positioner sideOffset={4} alignItemWithTrigger={false} className={POPUP_LAYER}>
             <BaseSelect.Popup
               render={appearance === "boxed" ? <MenuPanel /> : undefined}

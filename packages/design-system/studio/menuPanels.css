@@ -64,7 +64,7 @@
 :root[data-motion-ui][data-motion-studio]:not([data-theme="paper"]) .om-media-form-popup [role="option"]:not(
   :disabled, [data-disabled], [aria-disabled="true"]
 ):is(:hover, :focus-visible, [data-highlighted], [aria-selected="true"]) {
-  background-color: var(--motion-neutral-n11);
+  background-color: var(--motion-hover);
 }
 
 .om-media-form-popup .om-picker-provider-row:has(> .om-picker-setup),
@@ -72,7 +72,7 @@
   border-radius: var(--motion-radius-xl);
 
   &:is(:hover, :has(> [aria-selected="true"], > :focus-visible, > [data-highlighted])) {
-    background-color: light-dark(var(--motion-neutral-n3), var(--motion-neutral-n11));
+    background-color: light-dark(var(--motion-neutral-n3), var(--motion-hover));
   }
 }
 

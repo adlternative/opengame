@@ -4,6 +4,8 @@ import {
   createReactRootErrorHandlers,
   initBrowserObservability,
 } from "@openmotion/observability/browser";
+import { consumeBillingReturn } from './motion/billingReturn';
+import { clearUpgradeIntent } from './motion/upgradeIntent';
 import { MotionApp } from "./motion/MotionApp";
 import { ShowThemeToggle } from "./components/ThemeToggle";
 import { trackStudioEvent } from "./utils/studioTelemetry";
@@ -33,6 +35,7 @@ import { setActiveLocale } from './i18n/messages';
 import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub';
 import { ensureLocaleNamespaces, isLocaleLoaded, readLocale } from './i18n/I18n';
 
+consumeBillingReturn(clearUpgradeIntent);
 warmCloudDisklessMode();
 
 initBrowserObservability();

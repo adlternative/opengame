@@ -114,7 +114,9 @@ export function getAmrVerifiedSpeechVoices(modelId: unknown): { value: string; l
 const AMR_IMAGE_REFERENCE_CAPS: Readonly<Record<string, number>> = Object.freeze({
   'gpt-image-2.6-sunburst': 16,
   'gpt-image-2.6-flare': 16,
+  'seedream-5.0': 5,
   'seedream-5.0-flash': 10,
+  'seedream-5.0-pro': 5,
   'seedream-5.5': 10,
 });
 

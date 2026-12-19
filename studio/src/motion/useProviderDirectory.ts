@@ -69,7 +69,7 @@ function normalizeDirectory(
     custom: false,
     credentialSource: 'environment',
     reason: gatewayProvider?.reason ?? (catalog.mode === 'mock'
-      ? 'Local mock model gateway (deterministic fixtures)'
+      ? 'Local mock models (deterministic fixtures)'
       : models.length > 0
         ? 'Unified OpenDesign platform gateway'
         : 'No media models are currently available for this OpenDesign workspace. Upgrade your plan or sync models.'),

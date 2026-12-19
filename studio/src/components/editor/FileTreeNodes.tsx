@@ -52,7 +52,6 @@ export function ContextMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
 
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     restoreFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -213,7 +212,6 @@ export function InlineInput({
     return null;
   };
 
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
@@ -310,7 +308,6 @@ export function DeleteConfirm({
   const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
 
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === "Escape") onCancel();

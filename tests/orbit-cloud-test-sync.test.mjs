@@ -658,7 +658,7 @@ test("release and container image workflows wire CI + 4-image gate, manifests, a
 	);
 	assert.match(
 		ciWorkflow,
-		/concurrency:\n\s+group:\s*motion-\$\{\{\s*github\.workflow\s*\}\}-\$\{\{\s*github\.event\.pull_request\.number \|\| github\.ref\s*\}\}/,
+		/concurrency:\n\s+group:\s*motion-\$\{\{\s*github\.workflow\s*\}\}-\$\{\{\s*github\.event\.pull_request\.number \|\| github\.run_id\s*\}\}/,
 	);
 });
 

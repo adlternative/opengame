@@ -436,7 +436,7 @@ describe('WebPageStep', () => {
 
     const mounted = await mountStep(<WebPageStep {...props} />);
     try {
-      const createBtn = Array.from(mounted.container.querySelectorAll('button')).find(b => b.textContent?.includes('Create page'))!;
+      const createBtn = Array.from(mounted.container.querySelectorAll('button')).find(b => b.textContent?.includes('Create local starter (no AI)'))!;
       await act(async () => {
         createBtn.click();
         await Promise.resolve();

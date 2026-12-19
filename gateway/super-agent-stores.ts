@@ -1,4 +1,4 @@
-import { readFile, readdir, rm } from 'node:fs/promises';
+import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   ChatStore,
@@ -125,6 +125,36 @@ function diskUploadStore(store: WorkspaceStore, root: string): UploadStore {
         delete released.chatId;
         await save(released);
       });
+    },
+    async listByChat(chatId) {
+      const normalizedChatId = chatId.trim().toLowerCase();
+      if (!isSuperAgentId(normalizedChatId)) return [];
+      const uploadDir = path.join(root, 'uploads');
+      const names = await readdir(uploadDir).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return [] as string[];
+        throw error;
+      });
+      const matched: Array<{ upload: StoredUpload; mtimeMs: number }> = [];
+      for (const uploadId of names) {
+        if (!isSuperAgentId(uploadId)) continue;
+        const metaPath = await file(uploadId).catch(() => null);
+        if (!metaPath) continue;
+        const [raw, info] = await Promise.all([
+          readFile(metaPath, 'utf8').catch(() => null),
+          stat(metaPath).catch(() => null),
+        ]);
+        if (!raw) continue;
+        let parsed: StoredUpload;
+        try {
+          parsed = JSON.parse(raw) as StoredUpload;
+        } catch {
+          continue;
+        }
+        if (typeof parsed?.chatId !== 'string' || parsed.chatId.toLowerCase() !== normalizedChatId) continue;
+        matched.push({ upload: parsed, mtimeMs: info?.mtimeMs ?? 0 });
+      }
+      matched.sort((a, b) => b.mtimeMs - a.mtimeMs || a.upload.id.localeCompare(b.upload.id));
+      return matched.slice(0, 200).map(entry => entry.upload);
     },
   };
 }

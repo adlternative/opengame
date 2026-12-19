@@ -34,6 +34,7 @@ export type BatchExecutionHost = {
     batch: ContentBatchJob,
     item: BatchItemRecord,
     signal: AbortSignal,
+    paidRunApproved?: boolean,
   ) => Promise<{ chatId: string; summary?: string; outputs?: BatchItemOutputRef[] }>;
 };
 

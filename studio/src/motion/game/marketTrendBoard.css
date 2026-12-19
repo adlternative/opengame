@@ -144,7 +144,7 @@
 }
 
 .om-trend-board-filter-trigger:hover {
-  background: color-mix(in srgb, var(--motion-text) 12%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 12%, transparent), var(--motion-hover));
 }
 
 .om-trend-board-filter-trigger[data-active] {
@@ -213,7 +213,7 @@
 }
 
 .om-trend-board-filter-option:hover {
-  background: color-mix(in srgb, var(--motion-text) 12%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 12%, transparent), var(--motion-hover));
 }
 
 .om-trend-board-filter-option[aria-pressed='true'] {
@@ -291,7 +291,7 @@
 }
 
 .om-trend-board-sort-pill:hover {
-  background: color-mix(in srgb, var(--motion-text) 12%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 12%, transparent), var(--motion-hover));
 }
 
 .om-trend-board-sort-pill[aria-pressed='true'] {
@@ -567,7 +567,7 @@
 }
 
 .om-trend-board-play:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
 }
 
 .om-trend-board-cta {
@@ -729,7 +729,7 @@
 }
 
 .om-trend-board-related-remix:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
 }
 
 .om-trend-board-skeleton-row {
@@ -799,7 +799,7 @@
 }
 
 .om-trend-board-page-btn:hover:enabled {
-  background: color-mix(in srgb, var(--motion-text) 12%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 12%, transparent), var(--motion-hover));
 }
 
 .om-trend-board-page-btn:disabled {

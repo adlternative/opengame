@@ -88,6 +88,7 @@ export interface AmrOneTapHandoffTicketRequest {
   readonly appUserId: string;
   readonly sessionProof: string;
   readonly targetPath?: string;
+  readonly billingReturnTo?: string;
 }
 
 export interface AmrOneTapHandoffTicketResponse {
@@ -275,11 +276,11 @@ export class AmrIdentityClient {
 
   async lookupIdentity(
     authUserId: string,
-    options: { externalWorkspaceId?: string | null; bypassCache?: boolean } = {},
+    options: { externalWorkspaceId?: string | null; bypassCache?: boolean; strictGame?: boolean } = {},
   ): Promise<AmrIdentityLookupResult> {
     const cacheKey = amrIdentityCacheKey(authUserId, options.externalWorkspaceId);
 
-    if (this.cache && !options.bypassCache) {
+    if (this.cache && !options.bypassCache && !options.strictGame) {
       const cached = await this.cache.get(cacheKey);
       if (cached) {
         try {
@@ -303,6 +304,7 @@ export class AmrIdentityClient {
     try {
       response = await this.fetcher(url.toString(), {
         method: 'GET',
+        ...(options.strictGame && { redirect: 'error' }),
         headers: {
           'x-internal-token': this.internalToken,
           Accept: 'application/json',
@@ -317,7 +319,8 @@ export class AmrIdentityClient {
       );
     }
 
-    if (response.status >= 500 || response.status === 429) {
+    if (response.status >= 500 || response.status === 429 ||
+        (options.strictGame && response.status !== 200 && response.status !== 404)) {
       throw this.unavailable(
         'upstream_http',
         `OpenDesign account identity lookup failed with HTTP ${response.status}.`,
@@ -327,6 +330,10 @@ export class AmrIdentityClient {
 
     const rawBody = (await response.json().catch(() => null)) as Record<string, unknown> | null;
 
+    if (options.strictGame && (!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') ||
+        !rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody))) {
+      throw this.unavailable('invalid_response', 'Invalid Game identity response.', { upstreamStatus: response.status });
+    }
     if (response.status === 404) {
       const errCode = typeof rawBody?.error === 'string' ? rawBody.error : '';
       if (errCode === 'workspace_not_found') {
@@ -334,6 +341,9 @@ export class AmrIdentityClient {
           kind: 'workspace_not_found',
           code: typeof rawBody?.code === 'string' ? rawBody.code : undefined,
         };
+      }
+      if (options.strictGame && errCode !== 'user_not_found') {
+        throw this.unavailable('invalid_response', 'Unknown Game identity response.', { upstreamStatus: response.status });
       }
       return { kind: 'user_not_found' };
     }
@@ -346,6 +356,18 @@ export class AmrIdentityClient {
       );
     }
 
+    if (options.strictGame) {
+      if (rawBody.active === false || rawBody.accessRevokedAt != null ||
+          (typeof rawBody.status === 'string' && rawBody.status && rawBody.status !== 'active')) {
+        return { kind: 'inactive', status: 'inactive' };
+      }
+      const ws = rawBody.workspace as Record<string, unknown> | undefined;
+      if (rawBody.active !== true || rawBody.status !== 'active' ||
+          typeof rawBody.authUserId !== 'string' || typeof rawBody.appUserId !== 'string' ||
+          typeof ws?.role !== 'string' || typeof ws.workspaceMemberId !== 'string' || typeof ws.workspaceId !== 'string') {
+        throw this.unavailable('invalid_response', 'Invalid Game identity response.', {});
+      }
+    }
     if (rawBody.active !== true) {
       return {
         kind: 'inactive',
@@ -374,7 +396,7 @@ export class AmrIdentityClient {
         : undefined,
     };
 
-    if (this.cache) {
+    if (this.cache && !options.strictGame) {
       await this.cache.set(cacheKey, JSON.stringify(data), this.cacheTtlSec);
     }
 
@@ -711,6 +733,7 @@ export class AmrIdentityClient {
         appUserId: input.appUserId,
         sessionProof: input.sessionProof,
         ...(input.targetPath ? { targetPath: input.targetPath } : {}),
+        ...(input.billingReturnTo ? { billingReturnTo: input.billingReturnTo } : {}),
       },
       'one-tap handoff ticket',
     );

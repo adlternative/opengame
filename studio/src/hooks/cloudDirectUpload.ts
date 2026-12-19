@@ -10,10 +10,111 @@ import { studioApiFetch } from "../utils/studioApiFetch";
 /** Files >= 50 MiB automatically switch from single Presigned PUT to resumable S3 Multipart Upload. */
 export const MULTIPART_THRESHOLD_BYTES = 50 * 1024 * 1024;
 export const MULTIPART_DEFAULT_PART_BYTES = 8 * 1024 * 1024;
+export const MULTIPART_STORAGE_PREFIX = "om:multipart:v1:";
 const MULTIPART_PART_CONCURRENCY = 3;
 const MULTIPART_PART_MAX_RETRIES = 3;
 /** Upper bound for waiting on a confirmed upload to be committed by the media worker. */
 export const UPLOAD_COMMIT_MAX_WAIT_MS = 300_000;
+
+export interface SavedMultipartSession {
+  uploadId: string;
+  requestId?: string;
+  targetPath?: string;
+  partSize: number;
+  totalParts: number;
+  expiresAt: string;
+}
+
+export function readSavedMultipartSession(key: string): SavedMultipartSession | null {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedMultipartSession>;
+    if (
+      typeof parsed.uploadId !== "string" ||
+      !parsed.uploadId ||
+      typeof parsed.partSize !== "number" ||
+      !Number.isFinite(parsed.partSize) ||
+      parsed.partSize <= 0 ||
+      typeof parsed.totalParts !== "number" ||
+      !Number.isFinite(parsed.totalParts) ||
+      parsed.totalParts < 1 ||
+      typeof parsed.expiresAt !== "string" ||
+      (parsed.requestId !== undefined && typeof parsed.requestId !== "string") ||
+      (parsed.targetPath !== undefined && typeof parsed.targetPath !== "string")
+    ) {
+      return null;
+    }
+    const expiresAtMs = Date.parse(parsed.expiresAt);
+    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now() + 30_000) {
+      window.localStorage.removeItem(key);
+      return null;
+    }
+    return parsed as SavedMultipartSession;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSavedMultipartSession(key: string, session: SavedMultipartSession): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(key, JSON.stringify(session));
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
+export function clearSavedMultipartSession(key: string): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export type ProbeMultipartResumeResult =
+  | { status: "resumable"; payload: MultipartPartsPayload }
+  | { status: "invalid" }
+  | { status: "unreachable" }
+  | { status: "aborted" };
+
+/**
+ * Probe whether a persisted multipart upload ticket is still active on the server and
+ * fetch its already-uploaded part list + initial batch of presigned part URLs.
+ */
+export async function probeMultipartResumeSession(
+  uploadId: string,
+  signal?: AbortSignal,
+): Promise<ProbeMultipartResumeResult> {
+  if (signal?.aborted) return { status: "aborted" };
+  try {
+    const res = await studioApiFetch(
+      `/motion-api/assets/uploads/${encodeURIComponent(uploadId)}/parts`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+        signal,
+      },
+    );
+    if (res.ok) {
+      const payload = (await res.json().catch(() => ({}))) as MultipartPartsPayload;
+      return { status: "resumable", payload };
+    }
+    if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+      return { status: "invalid" };
+    }
+    return { status: "unreachable" };
+  } catch (error) {
+    if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+      return { status: "aborted" };
+    }
+    return { status: "unreachable" };
+  }
+}
 
 const EXT_TO_MIME: Readonly<Record<string, string>> = {
   mp4: "video/mp4",

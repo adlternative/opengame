@@ -22,7 +22,7 @@ function run(tool, args, cwd) {
 
 function unusedFindings(directory) {
   const { issues } = JSON.parse(run('knip', [
-    '--config', join(configDir, 'knip.json'), '--include', issueTypes.join(','),
+    '--config', join(headDir, 'knip.json'), '--include', issueTypes.join(','),
     '--reporter', 'json', '--no-exit-code', '--no-progress', '--no-config-hints',
   ], directory));
   return issueTypes.flatMap(type => issues.flatMap(row => (row[type] ?? []).map(({ name, line }) => ({

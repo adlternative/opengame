@@ -81,6 +81,7 @@ export function jobStateLabel(state: NonNullable<StepIteration['job']>['state'])
   switch (state) {
     case 'queued': return 'Queued';
     case 'running': return 'Running';
+    case 'cancelling': return 'Cancelling…';
     case 'completed': return 'Completed';
     case 'failed': return 'Failed';
     case 'cancelled': return 'Cancelled';

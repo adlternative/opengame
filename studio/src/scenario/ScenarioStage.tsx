@@ -522,7 +522,7 @@ export function ScenarioStage({
     const stepState = run?.steps[activeStep.id];
     if (!stepState) return false;
     return stepState.iterations.some(
-      iter => iter.job && (iter.job.state === 'queued' || iter.job.state === 'running'),
+      iter => iter.job && (iter.job.state === 'queued' || iter.job.state === 'running' || iter.job.state === 'cancelling'),
     );
   }, [activeStep.id, run?.steps]);
 

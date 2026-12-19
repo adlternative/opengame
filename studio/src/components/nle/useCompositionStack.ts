@@ -114,7 +114,6 @@ export function useCompositionStack({
   );
 
   // Navigate to a composition when activeCompositionPath changes.
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     const master: CompositionLevel = {
       id: "master",

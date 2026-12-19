@@ -77,6 +77,8 @@ export interface JobProgressEvent {
   state: 'queued' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
   stage?: string;
   progress: number;
+  queueReason?: 'concurrency_limit' | 'server_busy';
+  nextAttemptAt?: number;
   errorCode?: string;
   errorMessage?: string;
   remoteTerminal?: boolean;

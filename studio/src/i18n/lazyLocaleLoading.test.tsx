@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EDITOR_I18N_NAMESPACES, LAZY_PAGE_I18N_MANIFEST, resolveInitialI18nNamespaces } from '../router/lazyPages';
 import { ConversationRowContent, TASK_STATUS_LABELS } from '../super-agent/ConversationSidebar';
+import { offlineMessage } from '../motion/modelPreviewSource';
 import { repositorySupportLinks } from '../motion/githubRepository';
 import { gameGenreLabels } from '../../../shared/game-contract';
 import { HOME_COMMUNITY_I18N_NAMESPACES } from '../motion/homeRoutes';
@@ -288,6 +289,27 @@ describe('per-locale lazy i18n loading', () => {
     expect(translate('ja', 'Zoom')).toBe('ズーム');
   });
 
+  it('localizes the shared footer links with only the core namespace loaded', async () => {
+    for (const locale of NON_ENGLISH_LOCALES) {
+      await ensureLocaleNamespaces(locale, ['core']);
+      for (const label of ['MCP · Connect Agent', 'Report an issue']) {
+        expect(translate(locale, label), `${locale}: ${label}`).not.toBe(label);
+      }
+    }
+  });
+
+  it.each(['motion/AssetsPage.tsx', 'super-agent/SuperAgentWorkspace.tsx'] as const)(
+    'translates the runtime offline GLB error on a cold %s route',
+    async page => {
+      const namespaces = LAZY_PAGE_I18N_MANIFEST[page];
+      for (const locale of NON_ENGLISH_LOCALES) {
+        await ensureLocaleNamespaces(locale, ['core', ...namespaces]);
+        expect(isLocaleNamespaceLoaded(locale, 'model-hub')).toBe(false);
+        expect(translate(locale, offlineMessage), locale).not.toBe(offlineMessage);
+      }
+    },
+  );
+
   it('localizes the game asset description and copyable instructions using only the MCP route namespaces', async () => {
     const { mcpScenarios } = await import('../motion/mcpCapabilities');
     const scenario = mcpScenarios.find(item => item.id === 'browse-game-models')!;
@@ -305,7 +327,7 @@ describe('per-locale lazy i18n loading', () => {
     }
   });
 
-  it('localizes creation breadcrumbs with only Agent route namespaces loaded', async () => {
+  it('localizes creation controls and modes with only Agent route namespaces loaded', async () => {
     const agentNamespaces = LAZY_PAGE_I18N_MANIFEST['super-agent/SuperAgentWorkspace.tsx'];
     for (const locale of NON_ENGLISH_LOCALES) {
       await ensureLocaleNamespaces(locale, ['core', ...agentNamespaces]);

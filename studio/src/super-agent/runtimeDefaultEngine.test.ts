@@ -52,6 +52,16 @@ describe('preferredCloudModel', () => {
     expect(preferredCloudModel(runtime, 'pilot', 'vela/b')).toBe('vela/b');
   });
 
+  it('follows the Pilot default even when deepseek-v4.1-flash-1214 is also listed and preserves explicit user choices', () => {
+    const target = 'deepseek-v4.1-flash-1214';
+    for (const id of [target, `deepseek/${target}`]) {
+      const catalog = pilot([{ id: 'vela/flash', default: true }, { id: `${id}-eco` }, { id }]);
+      expect(preferredCloudModel(catalog, 'pilot', null)).toBe('vela/flash');
+      expect(preferredCloudModel(catalog, 'pilot', 'retired')).toBe('vela/flash');
+      expect(preferredCloudModel(catalog, 'pilot', id)).toBe(id);
+    }
+  });
+
   it('uses the Pilot default for a new user or a model that is no longer listed', () => {
     expect(preferredCloudModel(runtime, 'pilot', null)).toBe('vela/flash');
     expect(preferredCloudModel(runtime, 'pilot', undefined)).toBe('vela/flash');

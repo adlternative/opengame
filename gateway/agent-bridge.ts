@@ -1,3 +1,4 @@
+import { normalizeSuperAgentUsage } from './super-agent-usage.ts';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
@@ -22,7 +23,6 @@ import {
   type SuperAgentFileOperation,
   type SuperAgentMessagePhase,
   type SuperAgentPlanEntry,
-  type SuperAgentUsage,
 } from '../shared/super-agent.ts';
 import { adoptAgentProcess, agentInvocation, claudeCliInvocation, withCallerSurfaceEnv } from './agent-discovery.ts';
 import { consumeSseFrames, sanitizeServiceError } from './agent-service-adapter.ts';
@@ -720,17 +720,11 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
                 } else if (method === 'thread/tokenUsage/updated' && (p.tokenUsage?.total || p.tokenUsage?.last)) {
                   const isCumulative = Boolean(p.tokenUsage?.total);
                   const t = p.tokenUsage.total ?? p.tokenUsage.last;
-                  const usage: SuperAgentUsage = {
-                    ...(typeof t.inputTokens === 'number' ? { inputTokens: t.inputTokens } : {}),
-                    ...(typeof t.cachedInputTokens === 'number' ? { cachedInputTokens: t.cachedInputTokens } : {}),
-                    ...(typeof t.outputTokens === 'number' ? { outputTokens: t.outputTokens } : {}),
-                    ...(typeof t.reasoningOutputTokens === 'number'
-                      ? { reasoningOutputTokens: t.reasoningOutputTokens, thoughtTokens: t.reasoningOutputTokens }
-                      : {}),
-                    ...(typeof t.totalTokens === 'number' ? { totalTokens: t.totalTokens } : {}),
-                  };
-                  await sendRunEvent(dispatch.runId, { type: 'usage.update', usage, cumulative: isCumulative });
+                  const usage = normalizeSuperAgentUsage(t);
+                  if (usage) await sendRunEvent(dispatch.runId, { type: 'usage.update', usage, cumulative: isCumulative });
                 } else if (method === 'turn/completed') {
+                  const usage = normalizeSuperAgentUsage(p.turn?.usage);
+                  if (usage) await sendRunEvent(dispatch.runId, { type: 'usage.update', usage });
                   if (p.turn?.error?.message) {
                     await sendRunEvent(dispatch.runId, {
                       type: 'turn.failed',
@@ -818,6 +812,7 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
           },
         };
         await writeFile(mcpConfigPath, JSON.stringify(mcpConfig), { mode: 0o600 });
+        let modelDurationMs: number | undefined;
         const runner = options.claudeRunner ?? bridgeClaudeRunner;
         let streamingMsgId = randomUUID();
         const toolInputs = new Map<string, { name: string; args: Record<string, unknown> }>();
@@ -914,21 +909,9 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
                 });
               }
             } else if (event.type === 'result') {
-              if (event.usage && typeof event.usage === 'object') {
-                const u = event.usage;
-                const inputTokens = typeof u.input_tokens === 'number' ? u.input_tokens : undefined;
-                const outputTokens = typeof u.output_tokens === 'number' ? u.output_tokens : undefined;
-                if (inputTokens !== undefined || outputTokens !== undefined) {
-                  await sendRunEvent(dispatch.runId, {
-                    type: 'usage.update',
-                    usage: {
-                      ...(inputTokens !== undefined ? { inputTokens } : {}),
-                      ...(outputTokens !== undefined ? { outputTokens } : {}),
-                      ...(inputTokens !== undefined && outputTokens !== undefined ? { totalTokens: inputTokens + outputTokens } : {}),
-                    },
-                  });
-                }
-              }
+              modelDurationMs = event.duration_api_ms;
+              const usage = normalizeSuperAgentUsage(event.usage);
+              if (usage) await sendRunEvent(dispatch.runId, { type: 'usage.update', usage });
               if (event.is_error || event.is_api_error_message) {
                 throw new Error(typeof event.result === 'string' ? event.result : 'Claude turn failed');
               }
@@ -936,7 +919,7 @@ export async function startAgentBridge(options: AgentBridgeOptions): Promise<Age
           },
         });
         if (!runController.signal.aborted) {
-          await sendRunEvent(dispatch.runId, { type: 'turn.completed' });
+          await sendRunEvent(dispatch.runId, { type: 'turn.completed', modelDurationMs });
         }
         return;
       }

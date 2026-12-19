@@ -31,9 +31,13 @@ export const isHostedOnlyFile = file => hostedHostContracts.has(file) || isHoste
 
 export async function localPackageManifests(sourcePackage, sourceLock) {
   const pkg = structuredClone(sourcePackage);
-  for (const name of serviceDependencies) delete pkg.dependencies[name];
-  for (const name of ['@types/pg', 'drizzle-kit', '@sentry/react']) delete pkg.devDependencies[name];
-  for (const name of serviceScripts) delete pkg.scripts[name];
+  for (const name of serviceDependencies) {
+    delete pkg.dependencies[name];
+    delete pkg.optionalDependencies?.[name];
+  }
+  if (pkg.optionalDependencies && !Object.keys(pkg.optionalDependencies).length) delete pkg.optionalDependencies;
+  for (const name of ['@types/pg', 'drizzle-kit', '@sentry/react', '@opendesignai/harness', 'oxlint']) delete pkg.devDependencies[name];
+  for (const name of [...serviceScripts, 'lint', 'verify']) delete pkg.scripts[name];
 
   // npm prunes only unreachable entries, preserving dependencies shared by the
   // two runtimes, platform-specific packages, peer placement and integrities.

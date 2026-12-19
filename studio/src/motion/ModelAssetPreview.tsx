@@ -9,7 +9,7 @@ import { InspectorAction } from './gameAssetPreview/InspectorControls';
 import { loadModelPreviewSource, offlineMessage } from './modelPreviewSource';
 import './modelAssetPreview.css';
 
-type Props = { src: string; title: string; animation?: string; active?: boolean };
+type Props = { src: string; title: string; animation?: string; active?: boolean; onSettled?: () => void };
 
 export function ModelAssetPreview({ active = true, ...props }: Props) {
   const root = useRef<HTMLDivElement>(null);
@@ -33,7 +33,7 @@ export function ModelAssetPreview({ active = true, ...props }: Props) {
   return <div ref={root} className="om-game-preview-inspector">{active && visible && <ModelStage key={props.src} {...props} />}</div>;
 }
 
-function ModelStage({ src, title, animation }: Props) {
+function ModelStage({ src, title, animation, onSettled }: Props) {
   const { t, locale, formatNumber } = useI18n();
   const stage = useRef<HTMLDivElement>(null);
   const viewer = useRef<ModelViewerElement | null>(null);
@@ -45,6 +45,7 @@ function ModelStage({ src, title, animation }: Props) {
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [speed, setSpeed] = useState('1');
+  useEffect(() => { if (clips || error) onSettled?.(); }, [clips, error, onSettled]);
   const hint = t('Drag to orbit. Scroll or pinch to zoom.');
   const seconds = useMemo(() => new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), [locale]);
   const clipOptions = useMemo(() => clips?.map(value => ({ value, label: value })) ?? [], [clips]);

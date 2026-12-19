@@ -121,7 +121,7 @@ export function Popover({
             {arrow && (
               <BasePopover.Arrow className={arrowPlace}>
                 <svg width="14" height="8" viewBox="0 0 14 8" aria-hidden="true" className="block">
-                  <path d="M0 8 L7 1 L14 8" className="fill-surface stroke-border-input" />
+                  <path d="M0 8 L7 1 L14 8" className="motion-popover-arrow fill-surface stroke-border-input" />
                 </svg>
               </BasePopover.Arrow>
             )}

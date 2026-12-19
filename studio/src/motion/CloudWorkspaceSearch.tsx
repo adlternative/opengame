@@ -18,6 +18,7 @@ export type WorkspaceSearchProps = {
   onSkill: (id: string) => void; onScene: (scene: StudioDestination) => void; onStudio: (studio: CreativeStudio) => void;
   onAsset: (id: string, version: string) => void; onCommunity: (community: ExploreCommunity) => void;
   onOpenGame?: (gameId: string) => void;
+  onAgentChat?: (chatId: string) => void;
   destination: StudioDestination | null; onLibrary: () => void; onAccount: () => void;
 };
 

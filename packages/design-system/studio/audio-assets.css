@@ -19,7 +19,7 @@
   text-align: left;
   transition: background var(--motion-duration-fast);
 }
-.motion-audio-row:is(:hover, [data-playing="true"]) { background: var(--motion-inset); }
+.motion-audio-row:is(:hover, [data-playing="true"]) { background: light-dark(var(--motion-inset), var(--motion-hover)); }
 .motion-audio-play-button {
   grid-row: 1 / 3;
   display: grid;

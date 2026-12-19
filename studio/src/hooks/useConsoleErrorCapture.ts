@@ -11,7 +11,6 @@ export function useConsoleErrorCapture(previewIframe: HTMLIFrameElement | null) 
   const [consoleErrors, setConsoleErrors] = useState<LintFinding[] | null>(null);
   const consoleErrorsRef = useRef<LintFinding[]>([]);
 
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     const resetErrors = () => {
       consoleErrorsRef.current = [];

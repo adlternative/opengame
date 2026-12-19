@@ -198,6 +198,9 @@ and the Tracert Collector v1 endpoint (`https://tracert-analytics.com/t/events`,
 OpenMotion, `opengame` in OpenGame).
 Filter queries by `properties.product` (or `IN ('openmotion', 'opengame')` for combined
 reports) and exclude them from unrelated shared reports.
+Player-runtime events from published games (`opengame-sdk`) use a separate Tracert
+site (`GAME_RUNTIME_TRACERT_SPM_A`, `5` in production) and never the creator site `3`;
+the API refuses to start when the two sites are configured to the same value.
 An OpenMotion/OpenGame receiver transformation (`startsWith(product, 'open')`, matching
 `openmotion` and `opengame`) preserves coarse GeoIP and removes raw IP and
 precise location after the existing GeoIP transformation; unrelated OpenDesign events are unchanged.

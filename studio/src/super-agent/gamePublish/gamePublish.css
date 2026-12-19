@@ -157,7 +157,7 @@
 .om-gp-primary:hover { background: var(--motion-action-hover); }
 .om-gp-primary:disabled { opacity: 0.45; cursor: not-allowed; }
 .om-gp-secondary { background: color-mix(in srgb, var(--motion-text) 8%, transparent); color: var(--motion-text); }
-.om-gp-secondary:hover { background: color-mix(in srgb, var(--motion-text) 12%, transparent); }
+.om-gp-secondary:hover { background: light-dark(color-mix(in srgb, var(--motion-text) 12%, transparent), var(--motion-hover)); }
 .om-gp-secondary:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .om-gp-text-btn {
@@ -248,7 +248,7 @@
   text-align: left;
 }
 
-.om-gp-tile:hover { background: color-mix(in srgb, var(--motion-text) 10%, var(--motion-inset)); }
+.om-gp-tile:hover { background: light-dark(color-mix(in srgb, var(--motion-text) 10%, var(--motion-inset)), var(--motion-hover)); }
 .om-gp-tile-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .om-gp-tile-text strong { font-weight: var(--motion-weight-medium); }
 .om-gp-tile-text small { color: var(--motion-muted); font-size: var(--motion-text-xs); }
@@ -518,7 +518,7 @@
 }
 
 .om-gp-link-bar .om-gp-compact-link .om-gp-text-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -603,7 +603,7 @@
   gap: var(--motion-space-8);
   padding: var(--motion-space-16);
   border-radius: var(--motion-radius-lg);
-  background: var(--motion-panel);
+  background: light-dark(var(--motion-panel), var(--motion-floating-surface));
   box-shadow: var(--motion-shadow-lg);
 }
 
@@ -642,7 +642,7 @@
 }
 
 .om-gp-text-button:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -995,7 +995,7 @@
 }
 
 .om-gp-stepper-item[data-state='unlocked'] .om-gp-stepper-btn:hover .om-gp-stepper-node {
-  background: color-mix(in srgb, var(--motion-text) 22%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 22%, transparent), var(--motion-hover));
 }
 
 .om-gp-stepper-label {
@@ -1076,7 +1076,7 @@
 }
 
 .om-gp-strip-actions .om-gp-text-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -1162,7 +1162,7 @@
 
 .om-gp-step-card .om-gp-input:hover,
 .om-gp-step-card .om-gp-select-trigger:hover {
-  background: color-mix(in srgb, var(--motion-text) 4%, var(--motion-panel));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 4%, var(--motion-panel)), var(--motion-hover));
 }
 
 .om-gp-pkg-building {
@@ -1396,7 +1396,7 @@
 }
 
 .om-gp-help-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -1738,7 +1738,7 @@
 
 .om-gp-compliance-recheck:hover {
   color: var(--motion-text);
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
 }
 
 .om-gp-compliance-copy {

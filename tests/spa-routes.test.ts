@@ -5,6 +5,7 @@ import {
   RESERVED_BACKEND_PREFIXES,
   SPA_ROUTE_PREFIXES,
   editorProjectIdFromPath,
+  gameBookmarkRedirect,
   isEditorSpaPath,
   isNotFoundSpaPath,
   isReservedBackendPath,
@@ -250,4 +251,31 @@ test('NB3 HTML advertises canonical and reciprocal language alternates without c
   }
   assert.equal(injectLocalizedModelHubSeo(html, '/models/nano-banana-3', origin), html);
   assert.equal(injectLocalizedModelHubSeo(html, '/model-hub/happywan', origin), html);
+});
+
+test('Game bookmarks preserve editor identity and leave service routes and unrelated paths untouched', () => {
+  for (const prefix of ['/game', '/studios/game']) {
+    for (const suffix of ['/app/editor/p1', '/editor/p1/']) {
+      const path = prefix + suffix;
+      assert.equal(isSpaRoutePath(path), true);
+      assert.equal(isEditorSpaPath(path), true);
+      assert.equal(isStandaloneSpaPath(path), false);
+      assert.equal(editorProjectIdFromPath(path), 'p1');
+      assert.equal(gameBookmarkRedirect(path, '?project=stale&embed=1', '#project/p1'), '/editor/p1?embed=1#project/p1');
+    }
+    for (const suffix of ['/app/unknown', '/app//explore', '/app/editor', '/app/editor/a%2Fb', '/play/a%5Cb', '/play/fail.js']) {
+      assert.equal(gameBookmarkRedirect(prefix + suffix, ''), null);
+      assert.equal(isNotFoundSpaPath(prefix + suffix), true);
+    }
+  }
+  assert.equal(isStandaloneSpaPath('/studios/game/text-to-video'), true);
+  assert.equal(isNotFoundSpaPath('/studios/game/shorts'), true);
+  for (const path of ['/game/application', '/game/app-other', '/Game/app', '/studios/gamemaker',
+    '/studios/game/shorts', '/studios/game/arcade/level', '/motion/studios/game',
+    '/share/game/lantern', ...RESERVED_BACKEND_PREFIXES.flatMap(prefix => [
+      prefix + '/gameplay', prefix + '/games/lantern/play/index.html',
+      prefix + '/games/lantern/play/.publication/locked/index.html',
+    ])]) {
+    assert.equal(gameBookmarkRedirect(path, '?id=old'), null, path);
+  }
 });

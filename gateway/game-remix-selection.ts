@@ -1,11 +1,12 @@
 import { compileRemixArtwork, digest, readOptional, validAsset, type RemixFiles } from './game-remix-artwork.ts';
 import { injectGameRemixStateHtml, normalizePersistedRemixState, type GameRemixPreload } from '../shared/game-remix-inject.ts';
 import { partFit, type GameCustomization, type GameRemixAssetOverride, type GameRemixSpec, type GameRemixState } from '../shared/game-contract.ts';
+import { markSafeClientHttpError } from '../shared/game-error.ts';
 
 const validId = /^[a-zA-Z0-9_-]{1,80}$/;
 
 function invalid(message: string): never {
-  throw Object.assign(new Error(message), { status: 400 });
+  throw markSafeClientHttpError(new Error(message), 400);
 }
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;

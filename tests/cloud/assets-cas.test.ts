@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
 import sharp from 'sharp';
+import { buildShelfIndexJobId, QueueService } from '../../src/infra/queues.ts';
 import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
 import type { JobProgressEvent } from '../../src/contracts/events.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
@@ -1419,11 +1420,197 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     await repaired.arrayBuffer();
   });
 
+  it('checks retained index jobs against their original payload and current mount before reading the library', async () => {
+    const original = {
+      workspaceId: WID_A, projectId: 'storage', source: 'game' as const, gameId: 'game-a',
+      path: 'assets/hero.png', size: 10, etag: 'original', revision: 'r1',
+    };
+    const id = buildShelfIndexJobId(WID_A, original.projectId, original.path, original.etag, original.revision);
+    let data = original;
+    const queues = Object.assign(Object.create(QueueService.prototype), {
+      mediaIngest: { getJob: async (key: string) => key === id || key === 'shelfidx__' + '0'.repeat(64) ? {
+        name: 'shelf_index', data, getState: async () => 'completed',
+        returnvalue: { status: 'skipped', reason: 'superseded' },
+      } : undefined },
+    }) as QueueService;
+    const { db } = createScriptedDb({ selectQueue: [[{
+      path: original.path, etag: 'new', createdAt: new Date(), assetId: AID_A, versionId: VID_A,
+    }]] });
+    const service = new AssetLibraryService({ db, storage: new MemoryStorage(), queues });
+    const input = {
+      workspaceId: WID_A, projectId: original.projectId, source: 'game' as const,
+      game: { id: original.gameId, title: 'Renamed' }, revision: 'r2', files: [], checkPath: original.path, checkJobId: id,
+    };
+    assert.deepEqual(await service.indexShelfFiles(input), {
+      queued: 0, receipts: [{ path: original.path, status: 'failed', reason: 'version_unavailable' }],
+    });
+    for (const change of [
+      { workspaceId: WID_B }, { projectId: 'other' }, { checkPath: 'assets/other.png' },
+      { game: { ...input.game, id: 'game-b' } }, { source: 'generated' as const },
+      { checkJobId: 'invalid' }, { checkJobId: 'shelfidx__' + '0'.repeat(64) },
+    ]) {
+      await assert.rejects(service.indexShelfFiles({ ...input, ...change }), /does not match/);
+    }
+    data = { ...original, revision: 'tampered' };
+    await assert.rejects(service.indexShelfFiles(input), /does not match/);
+  });
+
+  it('binds expired receipts to the original Shelf content across rollback, replacement and deletion', async () => {
+    const path = 'assets/hero.png';
+    const jobId = buildShelfIndexJobId(WID_A, 'storage', path, 'a', 'r1');
+    const input = {
+      workspaceId: WID_A, projectId: 'storage', revision: 'r2', files: [], source: 'game' as const,
+      game: { id: 'game-a', title: 'Game' }, checkPath: path, checkJobId: jobId,
+    };
+    const a = { path, etag: 'a', revision: 'r1', assetId: AID_A, versionId: VID_A, createdAt: new Date(1) };
+    const b = { ...a, etag: 'b', revision: 'r2', versionId: JID_A, createdAt: new Date(2) };
+    const run = async (rows: unknown[], revision = 'r2', tombstone?: string, id = jobId) => {
+      const { db } = createScriptedDb({ selectQueue: [rows, tombstone ? [{ etag: tombstone }] : []] });
+      const service = new AssetLibraryService({
+        db, storage: new MemoryStorage(),
+        queues: {
+          shelfIndexPayload: async () => undefined,
+          enqueueMediaIngest: async () => assert.fail('expired checks never enqueue'),
+        },
+      });
+      const result = await service.indexShelfFiles({ ...input, revision, checkJobId: id });
+      assert.equal(result.queued, 0);
+      return result.receipts[0];
+    };
+    const confirmed = { path, status: 'confirmed', assetId: AID_A, versionId: VID_A };
+    const failed = { path, status: 'failed', reason: 'version_unavailable' };
+    const pending = { path, status: 'pending', jobId };
+    assert.deepEqual(await run([a, { ...b, assetId: null }]), confirmed);
+    assert.deepEqual(await run([{ ...a, assetId: null }, b]), failed);
+    assert.deepEqual(await run([b]), pending);
+    assert.deepEqual(await run([b], 'r1', 'a'), failed);
+    assert.deepEqual(await run([], 'r2', 'a'), pending);
+    assert.deepEqual(await run([], 'r1', 'b'), pending);
+    for (const id of [
+      buildShelfIndexJobId(WID_B, 'storage', path, 'a', 'r1'),
+      buildShelfIndexJobId(WID_A, 'other', path, 'a', 'r1'),
+      buildShelfIndexJobId(WID_A, 'storage', 'assets/other.png', 'a', 'r1'),
+      'shelfidx__' + '0'.repeat(64),
+    ]) {
+      assert.deepEqual(await run([a], 'r1', 'a', id), { ...pending, jobId: id });
+    }
+  });
+
+  it('ends a replaced Shelf receipt only when the completed job and the active version prove replacement', async () => {
+    const data = {
+      workspaceId: WID_A, projectId: 'outputs', source: 'generated' as const, path: 'assets/hero.png',
+      size: 10, etag: 'original', revision: 'r1',
+    };
+    const id = buildShelfIndexJobId(WID_A, data.projectId, data.path, data.etag, data.revision);
+    const input = { ...data, revision: 'r2', files: [], checkJobId: id, checkPath: data.path };
+    const old = { path: data.path, etag: data.etag, createdAt: new Date(1), assetId: null, versionId: VID_A, versionAssetId: AID_A };
+    const next = { path: data.path, etag: 'replacement', createdAt: new Date(2), assetId: AID_A, versionId: JID_A };
+    const indexed = { status: 'indexed', assetId: AID_A, versionId: VID_A };
+    const pending = { path: data.path, status: 'pending', jobId: id };
+    const unavailable = { path: data.path, status: 'failed', reason: 'version_unavailable' };
+    const run = async (rows: unknown[], state: string, returnvalue: unknown, deleted?: string) => {
+      const tombstones = deleted ? [{ etag: deleted }] : [];
+      const queues = Object.assign(Object.create(QueueService.prototype), {
+        mediaIngest: { getJob: async (key: string) => {
+          assert.equal(key, id);
+          return { name: 'shelf_index', data, getState: async () => state, returnvalue };
+        } },
+        enqueueMediaIngest: async () => assert.fail('a receipt check must not enqueue'),
+      }) as QueueService;
+      const check = async () => {
+        const { db } = createScriptedDb({ selectQueue: [rows, tombstones] });
+        Object.assign(db, { execute: async () => {} });
+        const service = new AssetLibraryService({ db, storage: new MemoryStorage(), queues });
+        await assert.rejects(service.indexShelfFiles({ ...input, workspaceId: WID_B }), /does not match/);
+        return service.indexShelfFiles(input);
+      };
+      const result = await check();
+      assert.equal(result.queued, 0);
+      assert.deepEqual(await check(), result);
+      return result.receipts[0];
+    };
+    for (const state of ['waiting', 'active', 'delayed']) {
+      assert.deepEqual(await run([old, next], state, indexed), pending);
+    }
+    const restored = { ...old, assetId: AID_A };
+    for (const etag of [next.etag, old.etag]) {
+      assert.deepEqual(await run([restored, { ...next, etag, assetId: null }], 'completed', indexed), {
+        path: data.path, status: 'confirmed', assetId: AID_A, versionId: VID_A,
+      });
+    }
+    for (const result of [indexed, { ...indexed, status: 'skipped', reason: 'unchanged' }]) {
+      assert.deepEqual(await run([], 'completed', result, old.etag), unavailable);
+      assert.deepEqual(await run([next], 'completed', result, old.etag), unavailable);
+      assert.deepEqual(await run([], 'completed', result, next.etag), pending);
+      assert.deepEqual(await run([], 'active', result, old.etag), pending);
+    }
+    assert.deepEqual(await run([], 'completed', indexed), pending);
+    assert.deepEqual(await run([next], 'completed', indexed), pending);
+    assert.deepEqual(await run([{ ...old, versionAssetId: PID_A }, next], 'completed', indexed), pending);
+    assert.deepEqual(await run([old, { ...next, etag: null }], 'completed', indexed), pending);
+    assert.deepEqual(await run([old, { ...next, assetId: null }], 'completed', indexed), pending);
+    assert.deepEqual(await run([old, next], 'completed', { status: 'indexed' }), pending);
+    assert.deepEqual(await run([old, next], 'completed', { ...indexed, assetId: PID_A }), pending);
+    assert.deepEqual(await run([old, next], 'completed', { ...indexed, versionId: PID_A }), pending);
+    assert.deepEqual(await run([old, { ...next, etag: old.etag }], 'completed', indexed), {
+      path: data.path, status: 'confirmed', assetId: AID_A, versionId: next.versionId,
+    });
+    assert.deepEqual(await run([old, next], 'completed', indexed), unavailable);
+    assert.deepEqual(await run([old, next], 'completed', { ...indexed, status: 'skipped', reason: 'unchanged' }), unavailable);
+  });
+
+  it('counts only new files in a batch that includes retained jobs', async () => {
+    const { db } = createScriptedDb({});
+    const files = ['failed', 'stale', 'waiting', 'fresh'].map(name => ({ path: 'assets/' + name + '.png', size: 1, etag: name }));
+    const ids = files.map(file => buildShelfIndexJobId(WID_A, 'storage', file.path, file.etag, 'r1'));
+    const queued: string[] = [];
+    const service = new AssetLibraryService({
+      db, storage: new MemoryStorage(), queues: {
+        shelfIndexState: async id => (['worker_failed', 'version_unavailable', 'pending', undefined] as const)[ids.indexOf(id)],
+        enqueueMediaIngest: async (_, payload) => { queued.push((payload as { path: string }).path); return {} as never; },
+      },
+    });
+    const result = await service.indexShelfFiles({ workspaceId: WID_A, projectId: 'storage', source: 'game', revision: 'r1', files });
+    assert.deepEqual(queued, [files[3].path]);
+    assert.deepEqual(result, { queued: 1, receipts: [
+      { path: files[0].path, status: 'failed', reason: 'worker_failed' },
+      { path: files[1].path, status: 'failed', reason: 'version_unavailable' },
+      { path: files[2].path, status: 'pending', jobId: ids[2] },
+      { path: files[3].path, status: 'pending', jobId: ids[3] },
+    ] });
+  });
+
+  it('checks a retained Shelf job without enqueueing or trusting a missing library row', async () => {
+    const { db } = createScriptedDb({});
+    let locks = 0;
+    Object.assign(db, { execute: async () => { locks++; } });
+    const file = { path: 'assets/test.png', etag: 'e1', size: 10 };
+    const checkJobId = buildShelfIndexJobId(WID_A, 'outputs', file.path, file.etag, 'r1');
+    for (const state of [undefined, 'pending', 'deleted', 'not_media', 'worker_failed'] as const) {
+      const service = new AssetLibraryService({
+        db, storage: new MemoryStorage(),
+        queues: {
+          enqueueMediaIngest: async () => assert.fail('receipt checks must not enqueue'),
+          shelfIndexState: async id => { assert.equal(id, checkJobId); return state; },
+        },
+      });
+      const input = {
+        workspaceId: WID_A, projectId: 'outputs', revision: 'r1', source: 'generated' as const, files: [file], checkJobId,
+      };
+      const expected = !state || state === 'pending'
+        ? { path: file.path, status: 'pending', jobId: checkJobId }
+        : { path: file.path, status: 'failed', reason: state };
+      assert.deepEqual(await service.indexShelfFiles(input), { queued: 0, receipts: [expected] });
+      await assert.rejects(service.indexShelfFiles({ ...input, projectId: 'other' }), /does not match/);
+    }
+    assert.equal(locks, 5, 'one locked lookup per valid generated receipt check');
+  });
+
   it('indexes a game file again when it reverts to content indexed earlier', async () => {
     const known = [
       { path: 'assets/hero.png', etag: 'e1', createdAt: new Date('2026-12-01T00:00:00Z') },
       { path: 'assets/hero.png', etag: 'e2', createdAt: new Date('2026-12-02T00:00:00Z') },
-      { path: 'assets/bg.png', etag: 'b1', createdAt: new Date('2026-12-01T00:00:00Z') },
+      { path: 'assets/bg.png', etag: 'b1', assetId: AID_A, versionId: VID_A, createdAt: new Date('2026-12-01T00:00:00Z') },
     ];
     const { db } = createScriptedDb({ selectQueue: [known] });
     const enqueued: Array<{ path: string; etag: string }> = [];
@@ -1435,7 +1622,10 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       workspaceId: WID_A, projectId: 'game-project', revision: 'r3', source: 'game', game: { id: 'game-1', title: 'Space Run' },
       files: [{ path: 'assets/hero.png', etag: 'e1', size: 10 }, { path: 'assets/bg.png', etag: 'b1', size: 10 }],
     });
-    assert.deepEqual(result, { queued: 1 });
+    assert.deepEqual(result, { queued: 1, receipts: [
+      { path: 'assets/hero.png', status: 'pending', jobId: buildShelfIndexJobId(WID_A, 'game-project', 'assets/hero.png', 'e1', 'r3') },
+      { path: 'assets/bg.png', status: 'confirmed', assetId: AID_A, versionId: VID_A },
+    ] });
     assert.deepEqual(enqueued.map(({ path, etag }) => ({ path, etag })), [{ path: 'assets/hero.png', etag: 'e1' }]);
   });
 

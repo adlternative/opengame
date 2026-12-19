@@ -23,7 +23,10 @@ import { DesignSceneTabs, type DesignTabId } from '../design/scenes/DesignSceneT
 import { SoundSceneTabs } from './SoundSceneTabs';
 import { findSoundTab, isSfxModel, type SoundLiveTabId, type SoundTabId } from './soundTabs';
 import { readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
+import { applyStudioUrlPrefill, clearStudioUrlPrefillParams, readStudioUrlPrefill } from './studioUrlPrefill';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import type { MediaShowcaseHubId } from './mediaHubTargets';
+import type { StudioRouteTab } from './workspacePageRouting';
 
 export type StudioCreation = {
   guestPreview?: boolean;
@@ -31,12 +34,17 @@ export type StudioCreation = {
   catalog: ReturnType<typeof useMediaCatalog>;
   initialDraft?: AssetDraft;
   draftKey?: string;
+  initialTab?: StudioRouteTab | null;
+  communityHub?: MediaShowcaseHubId | null;
+  /** Incremented only when arriving from an Explore model banner card click, signaling a one-shot composer model sync. */
+  communityHubArrival?: number;
+  onSelectStudioTab?: (tab: StudioRouteTab | null, hub?: MediaShowcaseHubId | null, replace?: boolean) => void;
   soundTab?: SoundTabId;
   selectSoundTab?: (tabId: SoundTabId, nextDraft?: AssetDraft, model?: string | null) => void;
   remember: (draft: AssetDraft, options?: { persist?: boolean }) => void;
   useAsFirstFrame?: (reference: AssetDraft['references'][number]) => void;
   reuseInScene?: (sceneId: StudioScene['id'], draft: AssetDraft, model?: string | null) => void;
-  chooseModel: (model: string) => void;
+  chooseModel: (model: string | null, replace?: boolean) => void;
   /** Opens the scene's generation page, optionally with a prompt already filled in. */
   openCreate?: (prompt?: string, tab?: SoundLiveTabId, modelId?: string) => void;
   /** Scene switcher rendered directly above the floating dock in Image Studio. */
@@ -44,19 +52,25 @@ export type StudioCreation = {
   setSceneTabsHost?: (element: HTMLDivElement | null) => void;
 };
 
-export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavigate, onOpenStudio, breadcrumb, onBackToExplore, onExplore, onCollection, onOpenBrandKit, onSelectDesignScene, hasProject, active, drafts, cinemaTemplate: explicitCinemaTemplate, cinemaTemplateId }: {
+export function CreativeWorkspace({ destination, soundTab, studioTab, communityHub, communityHubArrival, onSelectStudioTab, skill, visit, onNavigate, onOpenStudio, breadcrumb, onBackToExplore, onExplore, onCollection, onOpenBrandKit, onSelectDesignScene, hasProject, active, drafts, cinemaTemplate: explicitCinemaTemplate, cinemaTemplateId }: {
   cinemaTemplate?: CinemaTemplate;
   cinemaTemplateId?: string | null;
+  studioTab?: StudioRouteTab | null;
+  communityHub?: MediaShowcaseHubId | null;
+  communityHubArrival?: number;
+  onSelectStudioTab?: (tab: StudioRouteTab | null, hub?: MediaShowcaseHubId | null, replace?: boolean) => void;
   onOpenBrandKit?: () => void;
   onSelectDesignScene?: (scene: DesignTabId) => void;
   soundTab?: SoundTabId | null;
   onOpenStudio: (next: StudioDestination) => void; breadcrumb?: ReactNode; onBackToExplore?: () => void;
-  skill: string | null; onCollection: (studio: TechniqueStudio, replace?: boolean) => void; onExplore: () => void; drafts: RefObject<Map<string, AssetDraft>>; destination: StudioDestination | null; active: boolean; visit: number; onNavigate: (next: StudioDestination, nextSoundTab?: SoundTabId | null) => void; hasProject: boolean;
+  skill: string | null; onCollection: (studio: TechniqueStudio, replace?: boolean) => void; onExplore: () => void; drafts: RefObject<Map<string, AssetDraft>>; destination: StudioDestination | null; active: boolean; visit: number; onNavigate: (next: StudioDestination, nextSoundTab?: SoundTabId | null, replace?: boolean) => void; hasProject: boolean;
 }) {
   const { t, locale } = useI18n();
   const soundEffectsEnabled = useCloudFeatureEnabled('soundEffects');
   const landingTabsRef = useRef<HTMLElement>(null);
   const [sceneTabsHost, setSceneTabsHost] = useState<HTMLDivElement | null>(null);
+  const [urlPrefillEpoch, setUrlPrefillEpoch] = useState(0);
+  const mountedDraftKeyRef = useRef<string | null>(null);
   const comingSoon = studioComingSoon(destination?.studio);
   const guestPreview = Boolean(useOptionalWorkspaceChrome()?.guestMode);
   const liveCatalog = useMediaCatalog(active && Boolean(destination) && !comingSoon && !guestPreview,
@@ -68,21 +82,23 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
     const activeTab = landingTabsRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
     activeTab?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
   }, [landingSceneId]);
-  if (!destination) return null;
-  const { scene, studio } = destination;
-  if (comingSoon && studio.surface === 'techniques') return <div className="om-assets-host om-creative-workspace"><StudioComingSoon studio={studio} onExploreSkills={() => onCollection(studio, true)} /></div>;
-  const isSoundStudio = studio.id === 'sound';
-  const effectiveSoundTab: SoundTabId | null | undefined = !soundEffectsEnabled && soundTab === 'sfx' ? null : soundTab;
-  const activeSoundTab: SoundTabId | undefined = isSoundStudio
-    ? (destination.landing ? (scene.id === 'speech' ? 'speech' : 'music') : (effectiveSoundTab ?? (scene.id === 'speech' ? 'speech' : 'music')))
-    : undefined;
   const cinemaTemplate = explicitCinemaTemplate ?? findCinemaTemplate(cinemaTemplateId ?? undefined);
-  const draftKey = activeSoundTab ? `sound/${activeSoundTab}` : studioDraftKey(destination, skill) + (cinemaTemplate ? '/' + cinemaTemplate.id : '');
-  const persistedDraft = !drafts.current.has(draftKey)
+  const isSoundStudio = destination?.studio.id === 'sound';
+  const effectiveSoundTab: SoundTabId | null | undefined = !soundEffectsEnabled && soundTab === 'sfx' ? null : soundTab;
+  const activeSoundTab: SoundTabId | undefined = destination && isSoundStudio
+    ? (destination.landing ? (destination.scene.id === 'speech' ? 'speech' : 'music') : (effectiveSoundTab ?? (destination.scene.id === 'speech' ? 'speech' : 'music')))
+    : undefined;
+  const draftKey = destination
+    ? (activeSoundTab ? `sound/${activeSoundTab}` : studioDraftKey(destination, skill) + (cinemaTemplate ? '/' + cinemaTemplate.id : ''))
+    : '';
+  const persistedDraft = draftKey && !drafts.current.has(draftKey)
     ? readPersistedStudioDrafts<AssetDraft>()[draftKey]
     : undefined;
-  const storedDraft = drafts.current.get(draftKey) ?? persistedDraft;
-  const initialDraft: AssetDraft | undefined = storedDraft
+  const storedDraft = draftKey ? (drafts.current.get(draftKey) ?? persistedDraft) : undefined;
+  const urlPrefill = active && destination && !destination.home && typeof window !== 'undefined'
+    ? readStudioUrlPrefill(new URLSearchParams(window.location.search), destination.scene.modality)
+    : null;
+  const baseInitialDraft: AssetDraft | undefined = storedDraft
     ? (cinemaTemplate && !storedDraft.preferredModel
       ? { ...storedDraft, preferredModel: cinemaTemplate.model.id }
       : storedDraft)
@@ -93,12 +109,36 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
       shotPreferences: { aspect: cinemaTemplate.aspect, duration: cinemaTemplate.duration },
       references: [],
     });
+  const initialDraft: AssetDraft | undefined = urlPrefill && destination
+    ? applyStudioUrlPrefill(destination.scene.modality, baseInitialDraft, urlPrefill, destination.model)
+    : baseInitialDraft;
+  const prefillDraftRef = useRef<{ key: string; draft: AssetDraft } | null>(null);
+  prefillDraftRef.current = urlPrefill && initialDraft && draftKey ? { key: draftKey, draft: initialDraft } : null;
+  useEffect(() => {
+    if (!active || !destination || destination.home) return;
+    const pending = prefillDraftRef.current;
+    if (pending && clearStudioUrlPrefillParams()) {
+      drafts.current.set(pending.key, pending.draft);
+      savePersistedStudioDraft(pending.key, pending.draft);
+      if (mountedDraftKeyRef.current === pending.key) {
+        setUrlPrefillEpoch(value => value + 1);
+      }
+    }
+    mountedDraftKeyRef.current = draftKey || null;
+  }, [active, destination, draftKey, visit, drafts]);
+  if (!destination) return null;
+  const { scene, studio } = destination;
+  if (comingSoon && studio.surface === 'techniques') return <div className="om-assets-host om-creative-workspace"><StudioComingSoon studio={studio} onExploreSkills={() => onCollection(studio, true)} /></div>;
   const firstFrameScene = studio.scenes.find(id => id === 'image-to-video');
   const useAsFirstFrame = scene.modality === 'image' ? (reference: AssetDraft['references'][number]) => {
     const next = destination.landing || !firstFrameScene ? mediaEditorDestination('image-to-video') : studioDestination(studio, firstFrameScene);
     const key = studioDraftKey(next, skill);
     const previous = drafts.current.get(key);
-    drafts.current.set(key, { ...previous, modality: 'video', prompt: previous?.prompt ?? '', references: [reference] });
+    const firstFrameRef: AssetDraft['references'][number] = {
+      ...reference,
+      reference: { ...reference.reference, role: 'first_frame' },
+    };
+    drafts.current.set(key, { ...previous, modality: 'video', prompt: previous?.prompt ?? '', references: [firstFrameRef] });
     onOpenStudio(next);
   } : undefined;
   const reuseInScene = (sceneId: StudioScene['id'], nextDraft: AssetDraft, model: string | null = null) => {
@@ -196,7 +236,7 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
     {!destination.home && <>
     {breadcrumb}
     <header className="om-studio-bar" data-sound-bar={showSoundBar || undefined} data-image-bar={showImageBar || undefined} data-video-bar={showVideoBar || undefined} data-image-dock-bar={isImageStudio || undefined} data-empty={!showTopStudioBar || undefined}>
-      {!showSoundBar && onBackToExplore && <BackToExploreButton onClick={onBackToExplore} />}
+      {!showSoundBar && !showVideoBar && onBackToExplore && <BackToExploreButton onClick={onBackToExplore} />}
       <h1 className={hideHeading ? 'sr-only' : 'om-subtitle'}>
         {!hideHeading && <span className="om-studio-heading-icon" data-tone={destination.landing ? scene.modality : studioIconTone(studio)}><RemixIcon name={destination.landing ? scene.icon : studio.icon} size={18} /></span>}
         {t(heading)}
@@ -205,22 +245,23 @@ export function CreativeWorkspace({ destination, soundTab, skill, visit, onNavig
         <nav className="om-asset-tabs om-sound-studio-tabs" aria-label={t('Scenes')}>
           <SoundSceneTabs activeTab={activeSoundTab} capabilities={catalog.catalog?.capabilities} onSelectTab={tabId => selectSoundTab(tabId)} />
         </nav>
-      ) : <nav className="om-asset-tabs" aria-label={t('Scenes')}>{scenesForStudio(studio).map(item => <Button variant="plain" className="om-nav-item" key={item.id}
-        aria-current={item.id === scene.id ? 'page' : undefined} onClick={() => {
-        if (item.id === scene.id) return;
+      ) : <nav className="om-asset-tabs" aria-label={t('Scenes')}>{barScenes.map(item => <Button variant="plain" className="om-nav-item" key={item.id}
+        aria-current={isBarSceneActive(item) ? 'page' : undefined} onClick={() => {
+        if (isBarSceneActive(item)) return;
         const next = { studio, scene: item, model: pinned && supportsScene(pinned, item) ? pinned.id : null };
         reportCreativeClick('creative_studio', 'studio_bar', 'scene_tab', destinationTarget(next));
         onNavigate(next);
       }}>{t(item.label)}</Button>)}{studio.id === 'design' && onSelectDesignScene && <DesignSceneTabs activeTab={null} onSelectDesignScene={onSelectDesignScene} />}</nav>}
+      {showVideoBar && onBackToExplore && <BackToExploreButton onClick={onBackToExplore} />}
       {onOpenBrandKit && <div className="om-control-row om-studio-library-link"><WorkspaceResourceActions onBrandKit={onOpenBrandKit} /></div>}
     </header>
     </>}
     <div key={`${studio.id}:${scene.modality}`} className="om-creative-workspace-body om-route-surface">
-    <AssetsPage key={isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`} active={active} hasProject={hasProject} studio={{ destination, catalog, guestPreview, draftKey, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs, setSceneTabsHost: useCreateVideoPanels ? setSceneTabsHost : undefined,
+    <AssetsPage key={(isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`) + (urlPrefillEpoch ? `:prefill-${urlPrefillEpoch}` : '')} active={active} hasProject={hasProject} studio={{ destination, catalog, guestPreview, draftKey, initialTab: studioTab, communityHub, communityHubArrival, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs, setSceneTabsHost: useCreateVideoPanels ? setSceneTabsHost : undefined,
       remember: draft => {
         drafts.current.set(draftKey, draft);
         savePersistedStudioDraft(draftKey, draft);
-      }, chooseModel: model => onNavigate({ ...destination, model }, activeSoundTab === 'music' || activeSoundTab === 'speech' ? null : activeSoundTab), openCreate }} />
+      }, chooseModel: (model, replace) => onNavigate({ ...destination, model }, activeSoundTab === 'music' || activeSoundTab === 'speech' ? null : activeSoundTab, replace), openCreate }} />
     </div>
   </div>;
 }

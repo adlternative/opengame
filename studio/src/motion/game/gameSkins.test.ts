@@ -44,6 +44,24 @@ describe('game remix spec', () => {
     expect(readRemixSpec({ id: 'empty', orientation: 'portrait', remix: { skins: [card.remix.skins[0]], params: [] } })).toBeNull();
   });
 
+  it('rejects writes from a tab whose persisted account scope was already cleared', () => {
+    cloudRuntime.setCachedCloudDisklessMode(true);
+    cloudRuntime.setCloudAuthHint('authenticated');
+    swrCache.setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'ws-a' });
+    try {
+      getRemixState();
+      localStorage.removeItem('om:swr:v1:private-scope');
+      recordGameCopy('old-copy', { templateId: 'demo', skinId: 'original', params: {} });
+      expect(localStorage.getItem('og.remix-flow.copies.v2:cloud:user-a:ws-a')).toBeNull();
+    } finally {
+      swrCache.setPrivateSwrIdentity(null);
+      cloudRuntime.setCachedCloudDisklessMode(null);
+      cloudRuntime.setCloudAuthHint(null);
+      getRemixState();
+      resetGameSkinsForTest();
+    }
+  });
+
   it('turns the pick into the query the game reads and the numbers it is sent live', () => {
     const template = readRemixSpec(card)!;
     const selection = { skinId: 'sea', params: { time: 120, gold: 1, unknown: 9 } };

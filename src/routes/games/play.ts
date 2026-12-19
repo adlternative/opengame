@@ -3,6 +3,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AuthEnv } from '../../auth/index.ts';
 import {
   extractGamePreviewToken,
+  GAME_PREVIEW_TOKEN_HEADER,
   type GamePreviewTokenPayload,
 } from '../../auth/game-preview-token.ts';
 import type { AuthContext } from '../../contracts/auth.ts';
@@ -281,6 +282,7 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
     const pin = versioned ? segments[1] : selected;
     const hasCanonicalPublicTemplatePin = versioned && isGamePublicationId(pin);
 
+    const hasHeaderPreviewToken = Boolean(c.req.header(GAME_PREVIEW_TOKEN_HEADER)?.trim());
     const rawToken = extractGamePreviewToken(c.req.raw);
     let verifiedToken: GamePreviewTokenPayload | null = null;
 
@@ -301,6 +303,7 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
         { status: 401, applied: false },
       );
     }
+    const previewTokenInUrl = Boolean(verifiedToken) && !hasHeaderPreviewToken;
 
     if ((versioned || selected !== null) && (!isGamePublicationId(pin) || (selected !== null && pin !== selected))) {
       if (isStudioEntry) return respondStudioStartupFailure(400);
@@ -328,6 +331,13 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
       const queryRev = reqUrl.searchParams.get('revision') ?? reqUrl.searchParams.get('rev');
       if (queryRev !== null && queryRev !== decoded) {
         throw new CloudError('INVALID_ARGUMENT', 'Conflicting revision query parameter', { status: 400, applied: false });
+      }
+      if (verifiedToken && verifiedToken.rev !== decoded) {
+        if (isStudioEntry) return respondStudioStartupFailure(400);
+        throw new CloudError('INVALID_ARGUMENT', 'Conflicting revision in preview token and path', {
+          status: 400,
+          applied: false,
+        });
       }
       pathRevision = decoded;
     }
@@ -379,6 +389,8 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
       const served = await deps.play.servePlayFile({
         gameId: id,
         templatePublicationId: pin ?? undefined,
+        pathRevisionPinned: Boolean(pathRevision),
+        previewTokenInUrl,
         relativePath,
         isolatedPreview,
         auth: isolatedPreview ? null : getOptionalAuth(c),

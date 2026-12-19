@@ -1,5 +1,5 @@
 import { readBuiltInKitPreview } from './gateway/game-prop-catalog.ts';
-import { GameError, gameHttp, attachGameRooms, gameProjectsFor } from './game-projects.ts';
+import { GameError, markSafeClientHttpError, gameHttp, attachGameRooms, gameProjectsFor } from './game-projects.ts';
 import { startLocalGamePreview } from './gateway/local-game-preview.ts';
 import type { ExportFailure } from './tracking/tool-fields.ts';
 import { normalizeMcpCallerSurface, toolFailureFields } from './tracking/tool-fields.ts';
@@ -15,6 +15,7 @@ import { isSuperAgentId, SUPER_AGENT_API } from './shared/super-agent.ts';
 import { renderBridgeInstallPowerShellScript, renderBridgeInstallShellScript, renderStandaloneBridgeScript } from './gateway/agent-bridge-script.ts';
 import { isDirectLoopback, mcpHttpFor } from './gateway/mcp-http.ts';
 import { contentBatchesFor } from './gateway/content-batch.ts';
+import { readGithubStars } from './gateway/github-stars.ts';
 import { triggersFor } from './gateway/triggers.ts';
 import { wechatMinigameFor } from './gateway/wechat-minigame.ts';
 import { closeWebPublishFor, webPublishFor } from './gateway/web-publish.ts';
@@ -79,6 +80,7 @@ import { agentGuide, containerIntegration, integrationConfig, integrationHost, t
 import { validateInstruction } from './shared/conversation.ts';
 import { creationMode, creationModes, artifactViewers, availableSession, type CreativeSession, type CreationMode } from './shared/session.ts';
 import { gatewayFor } from './gateway/service.ts';
+import { forwardUserFeedback } from './gateway/user-feedback.ts';
 import { providerDirectory, setDefaultModel, syncProvider } from './gateway/settings.ts';
 import { isMediaProvider, registeredProvider } from './shared/provider-registry.ts';
 import { closeLocalAgentsFor, localAgentsFor } from './gateway/local-agents.ts';
@@ -378,11 +380,11 @@ function json(res: ServerResponse, status: number, data: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(data));
 }
 async function input(req: IncomingMessage, maxBytes = 9 * 1024 * 1024) {
-  if (!req.headers['content-type']?.startsWith('application/json')) throw new Error('需要 application/json');
+  if (!req.headers['content-type']?.startsWith('application/json')) throw markSafeClientHttpError(new Error('需要 application/json'), 415);
   let size = 0; const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > maxBytes) throw new Error('提交内容超过大小限制');
+    if (size > maxBytes) throw markSafeClientHttpError(new Error('提交内容超过大小限制'), 413);
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString());
@@ -393,9 +395,7 @@ async function readRawBuffer(req: IncomingMessage, maxBytes = 50 * 1024 * 1024):
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buf.length;
-    if (size > maxBytes) {
-      throw Object.assign(new Error('提交内容超过大小限制'), { status: 413 });
-    }
+    if (size > maxBytes) throw markSafeClientHttpError(new Error('提交内容超过大小限制'), 413);
     chunks.push(buf);
   }
   return Buffer.concat(chunks);
@@ -405,7 +405,7 @@ async function readRawBody(req: IncomingMessage, maxBytes = 1024 * 1024): Promis
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > maxBytes) throw new Error('提交内容超过大小限制');
+    if (size > maxBytes) throw markSafeClientHttpError(new Error('提交内容超过大小限制'), 413);
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -658,6 +658,9 @@ export function superAgentRuntimeFor(store: WorkspaceStore, context: Service, or
   };
 }
 
+// A local Studio session gets a manual-run credential only, never the private editor token.
+const manualTokens = new WeakMap<Service, string>();
+
 export async function handler(req: IncomingMessage, res: ServerResponse, store = sharedStore, context = service, pilotAccess?: PilotAccess) {
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Cache-Control', 'no-store');
   const rawPath = (req.url || '/').split('?', 1)[0];
@@ -732,10 +735,8 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       /^\/(?:motion|design|cloud)-api\/agent-runtimes\/bridge\/(?:register|heartbeat|stream|events|tool-call)$/.test(rawPath)
       && typeof req.headers.authorization === 'string'
       && /^Bearer\s+/i.test(req.headers.authorization);
-    const isTriggerWebhookRoute =
-      /^\/(?:motion|design|cloud)-api\/triggers\/[a-f0-9-]{36}\/fire$/.test(rawPath)
-      && ((typeof req.headers.authorization === 'string' && /^Bearer\s+/i.test(req.headers.authorization))
-        || typeof req.headers['x-openmotion-signature'] === 'string');
+    const isTriggerWebhookRoute = req.method === 'POST'
+      && /^\/(?:motion|design|cloud)-api\/triggers\/[a-f0-9-]{36}\/fire$/.test(rawPath);
     if (!['GET', 'HEAD'].includes(req.method || '') && !isBridgeDaemonRoute && !isTriggerWebhookRoute && !requestOriginMatches(req.headers.origin, originUrl, publicOrigin)) {
       return json(res, 403, { error: '仅允许当前预览页面发起修改' });
     }
@@ -780,6 +781,26 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         return json(res, 403, { error: '仅允许当前预览页面读取' });
       }
     }
+    if (deploymentMode() !== 'cloud' && originalUrl.pathname === '/motion-api/user-feedback' && req.method === 'POST') {
+      const account = gatewayFor(store, context.tracking).account;
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      const result = await forwardUserFeedback(await input(req, 32 * 1024), {
+        accountId: () => account.feedbackAccountId(),
+        verify: req.headers['x-feedback-verify'] === '1',
+        trackingDirectory: req.headers.dnt !== '1' && req.headers['sec-gpc'] !== '1' && context.tracking?.enabled()
+          ? (store.workspaceStore ?? store).directory : undefined,
+        version: VERSION,
+        signal: controller.signal,
+      });
+      return json(res, result.status, result.body);
+    }
+    if (motionRequest && url.pathname === '/api/github-stars' && req.method === 'GET') {
+      const stars = await readGithubStars();
+      if (!stars) return json(res, 503, { error: 'GITHUB_STARS_UNAVAILABLE' });
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return json(res, 200, stars);
+    }
     if (motionRequest && url.pathname.startsWith('/api/agent-runtimes')) {
       const runtimeDir = (store.workspaceStore ?? store).directory;
       const registry = agentRuntimesFor(runtimeDir);
@@ -790,6 +811,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
 
       if (url.pathname === '/api/agent-runtimes' && req.method === 'GET') {
         return json(res, 200, await registry.directory(publicOrigin, pilotAccess));
+      }
+      if (req.method !== 'GET' && !isBridgeDaemonRoute && !mcpHttpFor(store).canManageTokens(req, context)) {
+        return json(res, 403, { error: 'Agent runtime management requires a direct local connection or management credentials' });
       }
       if (url.pathname === '/api/agent-runtimes/default' && req.method === 'PUT') {
         const data = await input(req, 16 * 1024);
@@ -921,6 +945,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         origin: () => originUrl,
         phase1: () => ensurePhase1(store, context, originUrl),
         runtimeRoot: context.runtimeRoot,
+        paidRunApproved: true,
       });
       if (url.pathname === '/api/content-batches' && req.method === 'GET') {
         return json(res, 200, await batches.list(url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined));
@@ -967,13 +992,13 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     }
     if (motionRequest && url.pathname.startsWith('/api/triggers')) {
       const triggers = triggersFor(store);
-      const automationHost = createAutomationHost({
-        store: store.workspaceStore ?? store,
-        origin: () => originUrl,
-        phase1: () => ensurePhase1(store, context, originUrl),
-        runtimeRoot: context.runtimeRoot,
-      });
       if (url.pathname === '/api/triggers' && req.method === 'GET') {
+        if (req.headers['sec-fetch-site'] === 'same-origin' && isDirectLoopback(req) && !mcpHttpFor(store).isAuthRequired()) {
+          const token = manualTokens.get(context) ?? crypto.randomUUID();
+          manualTokens.set(context, token);
+          res.setHeader('X-OpenMotion-Manual-Token', token);
+          res.setHeader('Cache-Control', 'no-store');
+        }
         return json(res, 200, await triggers.list());
       }
       if (url.pathname === '/api/triggers' && req.method === 'POST') {
@@ -982,35 +1007,50 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       if (url.pathname === '/api/triggers/runs' && req.method === 'GET') {
         return json(res, 200, await triggers.runs(url.searchParams.get('triggerId') ?? undefined));
       }
-      const triggerRoute = url.pathname.match(/^\/api\/triggers\/([a-f0-9-]+)(?:\/(fire|runs))?$/);
+      const triggerRoute = url.pathname.match(/^\/api\/triggers\/([a-f0-9-]+)(?:\/(fire|manual|runs))?$/);
       if (triggerRoute) {
         const [, triggerId, action] = triggerRoute;
         if (!action && req.method === 'GET') return json(res, 200, { trigger: await triggers.get(triggerId) });
         if (!action && req.method === 'PATCH') return json(res, 200, { trigger: await triggers.update(triggerId, await input(req, 128 * 1024)) });
         if (!action && req.method === 'DELETE') return json(res, 200, await triggers.delete(triggerId));
         if (action === 'runs' && req.method === 'GET') return json(res, 200, await triggers.runs(triggerId));
-        if (action === 'fire' && req.method === 'POST') {
-          const rawBody = await readRawBody(req, 1024 * 1024);
+        if ((action === 'fire' || action === 'manual') && req.method === 'POST') {
+          const body = await readRawBuffer(req, 1024 * 1024);
+          if (action === 'fire') {
+            try {
+              const signature = req.headers['x-openmotion-signature'];
+              await triggers.authenticateWebhook(triggerId, {
+                authorization: req.headers.authorization,
+                signature: typeof signature === 'string' ? signature : undefined,
+              }, body);
+            } catch {
+              return json(res, 401, { error: 'Unauthorized webhook' });
+            }
+          } else {
+            const gateway = mcpHttpFor(store);
+            const token = manualTokens.get(context);
+            const localStudio = token && req.headers['x-openmotion-manual-token'] === token
+              && isDirectLoopback(req) && !gateway.isAuthRequired();
+            if (!localStudio && !gateway.canManageTokens(req, { ...context, requireCredential: true })) {
+              return json(res, 403, { error: 'Manual runs require editor or management credentials' });
+            }
+          }
+          const rawBody = body.toString('utf8');
           let payload: Record<string, unknown> = {};
           if (rawBody.trim()) {
             try { payload = JSON.parse(rawBody); } catch { return json(res, 400, { error: 'Invalid JSON trigger payload' }); }
           }
-          const hasWebhookCreds =
-            (typeof req.headers.authorization === 'string' && /^Bearer\s+/i.test(req.headers.authorization))
-            || typeof req.headers['x-openmotion-signature'] === 'string';
-          let source: 'webhook' | 'manual' = 'manual';
-          if (!req.headers.origin || hasWebhookCreds) {
-            try {
-              const sigHeader = Array.isArray(req.headers['x-openmotion-signature'])
-                ? req.headers['x-openmotion-signature'][0]
-                : req.headers['x-openmotion-signature'];
-              await triggers.authenticateWebhook(triggerId, { authorization: req.headers.authorization, signature: sigHeader }, rawBody);
-              source = 'webhook';
-            } catch (err) {
-              return json(res, 401, { error: err instanceof Error ? err.message : 'Unauthorized webhook' });
-            }
-          }
-          const wait = url.searchParams.get('wait') === '1' || (payload as any).wait === true;
+          const wait = url.searchParams.get('wait') === '1' || payload?.wait === true;
+          const source = action === 'fire' ? 'webhook' : 'manual';
+          // A webhook authenticates an unattended trigger, not an interactive
+          // paid-media approval. Only a manual launch grants this execution.
+          const automationHost = createAutomationHost({
+            store: store.workspaceStore ?? store,
+            origin: () => originUrl,
+            phase1: () => ensurePhase1(store, context, originUrl),
+            runtimeRoot: context.runtimeRoot,
+            paidRunApproved: source === 'manual',
+          });
           return json(res, 200, await triggers.fire(triggerId, payload, automationHost, source, { wait }));
         }
       }
@@ -1261,6 +1301,9 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         const workingDir = url.searchParams.get('workingDir')?.trim() || undefined;
         const query = url.searchParams.get('query') ?? undefined;
         const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined;
+        const effectiveLimit = Number.isFinite(Number(limit))
+          ? Math.max(1, Math.min(200, Math.floor(Number(limit))))
+          : 80;
         const chat = chatId ? await superAgent.get(chatId).catch(() => null) : null;
         const { roots } = await resolveAuthorizedWorkspaceRoots({
           storeDir: authorityDir,
@@ -1271,9 +1314,19 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           registry: superAgentFileRootsFor(authorityDir),
           requireScope: false,
         });
-        return json(res, 200, {
-          items: roots.length ? await listTaskWorkspaceEntries(roots, { query, limit, storeDir: authorityDir }) : [],
-        });
+        const [uploadedItems, workspaceItems] = await Promise.all([
+          chatId && chat ? superAgent.listUploadedFiles(chatId, { query, limit: effectiveLimit, chat }) : Promise.resolve([]),
+          roots.length ? listTaskWorkspaceEntries(roots, { query, limit: effectiveLimit, storeDir: authorityDir }) : Promise.resolve([]),
+        ]);
+        const items = uploadedItems.length + workspaceItems.length <= effectiveLimit
+          ? [...uploadedItems, ...workspaceItems]
+          : (() => {
+            const uploadCap = workspaceItems.length
+              ? Math.min(uploadedItems.length, Math.max(Math.ceil(effectiveLimit / 2), effectiveLimit - workspaceItems.length))
+              : effectiveLimit;
+            return [...uploadedItems.slice(0, uploadCap), ...workspaceItems.slice(0, effectiveLimit - uploadCap)];
+          })();
+        return json(res, 200, { items });
       }
       if (url.pathname === '/api/super-agent/file-content' && (req.method === 'GET' || (req.method === 'HEAD' && url.searchParams.get('raw') === '1'))) {
         const authorityDir = (store.workspaceStore ?? store).directory;
@@ -1303,15 +1356,18 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             }
             const start = range?.start ?? 0;
             const end = range?.end ?? file.sizeBytes - 1;
+            const isDownload = url.searchParams.get('download') === '1';
+            const isInlinePassiveMedia = !isDownload
+              && (/^(?:video|audio)\//.test(file.mimeType) || (/^image\//.test(file.mimeType) && file.mimeType !== 'image/svg+xml'));
             res.writeHead(range ? 206 : 200, {
               'Content-Type': file.mimeType,
               'Content-Length': end - start + 1,
               'Accept-Ranges': 'bytes',
               ...(range ? { 'Content-Range': `bytes ${start}-${end}/${file.sizeBytes}` } : {}),
-              ...(url.searchParams.get('download') === '1' ? { 'Content-Disposition': attachmentDisposition(path.posix.basename(file.path)) } : {}),
+              ...(isDownload ? { 'Content-Disposition': attachmentDisposition(path.posix.basename(file.path)) } : {}),
               'Cache-Control': 'no-store',
               'X-Content-Type-Options': 'nosniff',
-              'Content-Security-Policy': "default-src 'none'; sandbox",
+              ...(isInlinePassiveMedia ? {} : { 'Content-Security-Policy': "default-src 'none'; sandbox" }),
             });
             if (req.method === 'HEAD' || !file.sizeBytes) res.end();
             else await pipeline(file.handle.createReadStream({ start, end }), res).catch(() => res.destroy());

@@ -33,7 +33,7 @@ export function ReviewComposerOverlay() {
     if (slot.current) observer.observe(slot.current);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => { if (mode === 'comment' && drafting && !composerOpen && !busy) canvas.current?.focus(); }, [mode, drafting, composerOpen, busy]);
+  useEffect(() => { if (mode === 'comment' && drafting && !composerOpen && !busy) canvas.current?.focus({ preventScroll: true }); }, [mode, drafting, composerOpen, busy]);
   const x = compositionRect.left + point.x * compositionRect.width;
   const y = compositionRect.top + point.y * compositionRect.height;
   const clamp = (n: number, max: number) => Math.max(8, Math.min(n, max - 8));
@@ -56,9 +56,9 @@ export function ReviewComposerOverlay() {
       style={{ left: compositionRect.left, top: compositionRect.top, width: compositionRect.width, height: compositionRect.height }}
       onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); event.stopPropagation(); place(event.clientX, event.clientY); }}
       onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') cancel(); if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); place(rect.left + rect.width / 2, rect.top + rect.height / 2); } }} />}
-    {drafting && !composerOpen && <div className="motion-review-hint absolute left-1/2 top-2 flex max-w-full -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1 text-step-11" role="status">
-      {atFrame ? <span className="truncate">{t(mode === 'annotate' ? 'Draw on the frame. Release to comment.' : 'Click the frame to comment')}</span>
-        : <Button variant="plain" className="pointer-events-auto truncate" onClick={() => { if (!frame) return; usePlayerStore.getState().requestPlayback(false); setActiveCompPath(frame.compositionPath); usePlayerStore.getState().requestSeek(frame.time ?? 0); }}>{t('Return to annotated frame')}</Button>}
+    {drafting && !composerOpen && <div className="motion-review-hint absolute inset-x-0 top-2 mx-auto flex w-fit max-w-full items-center gap-2 rounded-xl px-3 py-1 text-step-11" role="status">
+      {atFrame ? <span className="min-w-0 whitespace-normal text-center text-balance wrap-anywhere">{t(mode === 'annotate' ? 'Draw on the frame. Release to comment.' : 'Click the frame to comment')}</span>
+        : <Button variant="plain" className="pointer-events-auto min-w-0 whitespace-normal" onClick={() => { if (!frame) return; usePlayerStore.getState().requestPlayback(false); setActiveCompPath(frame.compositionPath); usePlayerStore.getState().requestSeek(frame.time ?? 0); }}>{t('Return to annotated frame')}</Button>}
       <IconButton className="pointer-events-auto shrink-0" size="sm" aria-label={t('Cancel')} disabled={busy} icon={<RemixIcon name="close-line" size={14} />} onClick={cancel} />
     </div>}
     {drafting && composerOpen && atFrame && <svg className="absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">

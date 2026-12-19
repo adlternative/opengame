@@ -22,7 +22,7 @@
 }
 
 .om-sa-tune-collapsed:hover {
-  background: color-mix(in srgb, var(--motion-text) 5%, var(--motion-inset));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 5%, var(--motion-inset)), var(--motion-hover));
 }
 
 .om-sa-tune-collapsed-left {
@@ -131,7 +131,7 @@
 }
 
 .om-sa-tune-preset-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -299,7 +299,7 @@
 }
 
 .om-sa-tune-link-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -322,7 +322,7 @@
 }
 
 .om-sa-tune-btn-tonal:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--motion-text) 15%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 15%, transparent), var(--motion-hover));
 }
 
 .om-sa-tune-btn-tonal:disabled {
@@ -491,7 +491,7 @@
 }
 
 .om-sa-tune-trigger:hover {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 

@@ -57,4 +57,43 @@ describe('OPEND-6708: PostgreSQL conversation summary listing and single-pass JS
     const messageWhereSql = dialect.sqlToQuery(capturedWheres[1]).sql;
     assert.match(messageWhereSql, /COALESCE\(.*->>'role',\s*''\)\s+NOT IN\s*\('tool',\s*'reasoning'\)/i);
   });
+
+  it('PgConversationStores.uploads.listByChat() scopes by owner and case-insensitive chatId with limit 200 (OPEND-6386)', async () => {
+    const capturedWheres: SQL[] = [];
+    let capturedLimit: number | undefined;
+    const fakeDb = {
+      select() {
+        const chain: Record<string, unknown> = {
+          from: () => chain,
+          where: (condition: SQL) => {
+            capturedWheres.push(condition);
+            return chain;
+          },
+          orderBy: () => chain,
+          limit: (n: number) => {
+            capturedLimit = n;
+            return chain;
+          },
+          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) =>
+            Promise.resolve([
+              { data: { id: 'u-a', name: 'color.json', relativePath: 'a/color.json', chatId: 'chat-1' } },
+              { data: { id: 'u-b', name: 'color.json', relativePath: 'b/color.json', chatId: 'chat-1' } },
+            ]).then(ok, err),
+        };
+        return chain;
+      },
+    } as unknown as Database;
+
+    const store = createPgConversationStores(fakeDb).forOwner({ workspaceId: 'ws-1', userId: 'u-1' });
+    const uploads = await store.uploads.listByChat!('CHAT-1');
+    assert.deepEqual(uploads.map(item => item.relativePath), ['a/color.json', 'b/color.json']);
+    assert.equal(capturedLimit, 200);
+    assert.equal(capturedWheres.length, 1);
+    const dialect = new PgDialect();
+    const { sql: whereSql, params } = dialect.sqlToQuery(capturedWheres[0]);
+    assert.match(whereSql, /workspace_id/i);
+    assert.match(whereSql, /user_id/i);
+    assert.match(whereSql, /lower\(.*->>'chatId'\)\s*=\s*lower\(/i);
+    assert.deepEqual(params, ['ws-1', 'u-1', 'CHAT-1']);
+  });
 });

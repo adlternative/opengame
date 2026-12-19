@@ -11,6 +11,43 @@ const presentationDocs = new Set([
   'docs/README.md', 'docs/README.zh-CN.md', 'docs/README.ja.md',
 ]);
 
+const nonProductMetadata = file => (
+  file === '.github/CODEOWNERS'
+  || file === '.github/PULL_REQUEST_TEMPLATE.md'
+  || file.startsWith('.github/ISSUE_TEMPLATE/')
+  || file.startsWith('.github/PULL_REQUEST_TEMPLATE/')
+  || file === 'CONTRIBUTING.md'
+  || file === 'CONTRIBUTING.zh-CN.md'
+  || file === 'CHANGELOG.md'
+  || file === 'LICENSE'
+);
+
+const gamePackagePath = file => (
+  file.startsWith('packages/game/')
+  || file.startsWith('studio/')
+  || file.startsWith('shared/')
+  || file === 'package.json'
+  || file === 'package-lock.json'
+  || file === 'tsconfig.json'
+  || file === '.node-version'
+  || file === 'scripts/warp-npm-ci.mjs'
+  || file === 'scripts/cloud-npm-ci.sh'
+  || file === '.github/workflows/ci.yml'
+  || file === '.github/scripts/ci-scope.mjs'
+);
+
+const windowsShimPath = file => (
+  file.startsWith('gateway/')
+  || file.startsWith('shared/')
+  || file.startsWith('tracking/')
+  || file === 'tests/agent-cmd-shim.test.ts'
+  || file === 'package.json'
+  || file === 'package-lock.json'
+  || file === '.node-version'
+  || file === '.github/workflows/ci.yml'
+  || file === '.github/scripts/ci-scope.mjs'
+);
+
 const dockerSmokePath = file => (
   file.startsWith('deploy/')
   || file === 'package.json'
@@ -29,16 +66,18 @@ const dockerSmokePath = file => (
 
 export function classifyChanges(files) {
   const productFiles = files.filter(file => !file.startsWith('templates/games/') && file !== 'templates/game-sdk-baseline.json');
-  const full = files.length === 0 || productFiles.some(file => !presentationDocs.has(file));
+  const full = files.length === 0 || productFiles.some(file => !presentationDocs.has(file) && !nonProductMetadata(file));
   return {
     full,
     maintainability: files.length === 0 || productFiles.some(file =>
       /\.[cm]?[jt]sx?$/.test(file) || /(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(file)
-      || ['package.json', 'package-lock.json'].includes(file) || file.startsWith('.github/maintainability/')
+      || ['package.json', 'package-lock.json', 'knip.json'].includes(file) || file.startsWith('.github/maintainability/')
       || file === '.github/workflows/ci.yml'),
     documents: files.filter(file => presentationDocs.has(file)),
     gameRules: files.some(file => /^templates\/games\/.*\.(?:html?|[cm]?js|ts)$/.test(file)),
     dockerSmoke: full && (files.length === 0 || files.some(dockerSmokePath)),
+    gamePackage: full && (files.length === 0 || files.some(gamePackagePath)),
+    windowsShim: full && (files.length === 0 || files.some(windowsShimPath)),
   };
 }
 
@@ -82,6 +121,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const files = available ? execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
         .split('\0').filter(Boolean) : [];
       scope = classifyChanges(files);
+      const initialFull = scope.full;
       if (!scope.full) {
         for (const file of scope.documents) {
           const previous = spawnSync('git', ['show', `${base}:${file}`], { encoding: 'utf8' });
@@ -92,9 +132,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
           if (previous.status !== 0 || documentationContract(previous.stdout) !== documentationContract(current)) scope.full = true;
         }
       }
+      if (scope.full && !initialFull) {
+        scope.dockerSmoke = true;
+        scope.gamePackage = true;
+        scope.windowsShim = true;
+      }
       if (!scope.full && scope.documents.length) execFileSync('git', ['diff', '--check', base, 'HEAD', '--', ...scope.documents], { stdio: 'inherit' });
     }
-    if (process.env.GITHUB_EVENT_NAME !== 'pull_request' && scope.full) scope.dockerSmoke = true;
+    if (process.env.GITHUB_EVENT_NAME !== 'pull_request' && scope.full) {
+      scope.dockerSmoke = true;
+      scope.gamePackage = true;
+      scope.windowsShim = true;
+    }
     for (const [key, value] of Object.entries(scope)) {
       appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${JSON.stringify(value)}\n`);
     }

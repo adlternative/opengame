@@ -20,7 +20,7 @@ import {
 } from '../../shared/cocos-preview.ts';
 import { compareGameCatalogOrder, isListedGameTemplate, type GameCard, type GameCatalogIssue } from '../../shared/game-contract.ts';
 import { gameCardUrls, templateGalleryCard } from '../../shared/game-gallery.ts';
-import { GAME_CDN_ORIGINS, gameScriptAndStylePolicy } from '../../shared/game-preview-policy.ts';
+import { buildGamePlayCsp, normalizeTemplateFrameAncestors } from '../infra/game-play-csp.ts';
 import { HostedGameTemplates } from '../../shared/hosted-game-templates.ts';
 import { activePrismGameIds, cloudPrismGameCacheDir, getPrismGameRelease, unpreparedPrismCard, withPinnedPrismGame } from '../../shared/prism-game-templates.ts';
 import {
@@ -640,6 +640,8 @@ export interface GamePreviewUrlResult {
 export interface ServeGamePlayFileInput {
   readonly gameId: string;
   readonly templatePublicationId?: string;
+  readonly pathRevisionPinned?: boolean;
+  readonly previewTokenInUrl?: boolean;
   readonly relativePath: string;
   readonly isolatedPreview: boolean;
   readonly auth: AuthContext | null;
@@ -666,6 +668,7 @@ export interface GamePlayServiceOptions {
   readonly sources: readonly GamePlayContentSource[];
   readonly tokenSecret: string;
   readonly appOrigin: string;
+  readonly publicTemplateExtraFrameAncestors?: readonly string[];
   readonly previewOrigin?: string | null;
   readonly projects?: GameProjectReadPort;
   readonly shares?: GameShareSnapshotPort;
@@ -683,7 +686,8 @@ export class GamePlayService {
   private readonly sources = new Map<GamePlayKind, GamePlayContentSource>();
   private readonly tokenSecret: string;
   private readonly appOrigin: string;
-  private readonly previewOrigin: string | null;
+  private readonly publicTemplateFrameAncestors: string;
+  readonly previewOrigin: string | null;
   private readonly projects?: GameProjectReadPort;
   private readonly shares?: GameShareSnapshotPort;
   private readonly draftPolicy: GameDraftVisibilityPolicy;
@@ -699,6 +703,8 @@ export class GamePlayService {
     }
     this.tokenSecret = options.tokenSecret;
     this.appOrigin = new URL(options.appOrigin).origin;
+    const extra = normalizeTemplateFrameAncestors(options.publicTemplateExtraFrameAncestors ?? []);
+    this.publicTemplateFrameAncestors = [...new Set([this.appOrigin, ...extra])].join(' ');
     this.previewOrigin = options.previewOrigin ? new URL(options.previewOrigin).origin : null;
     this.projects = options.projects;
     this.shares = options.shares;
@@ -1010,10 +1016,16 @@ export class GamePlayService {
       && !isEntry
       && !input.previewToken
       && !input.isolatedPreview;
+    const isPinnedPublicTemplateAsset =
+      resolved.entry.kind === 'template'
+      && !isEntry
+      && Boolean(input.templatePublicationId)
+      && !input.previewToken;
+    const isHotCacheableTemplateAsset = isPublicTemplateAsset || isPinnedPublicTemplateAsset;
     const readRevision = input.templatePublicationId || resolved.entry.kind === 'share' || isPublicTemplateAsset
       ? resolved.entry.revision
       : (input.previewToken?.rev ?? input.query.rev ?? (resolved.entry.kind === 'template' ? resolved.entry.revision : undefined));
-    const publicAssetCacheKey = isPublicTemplateAsset
+    const publicAssetCacheKey = isHotCacheableTemplateAsset
       ? `${gameId}\0${input.templatePublicationId ?? resolved.entry.templatePublicationId ?? ''}\0${readRevision ?? ''}\0${normalizedPath}`
       : null;
 
@@ -1130,46 +1142,50 @@ export class GamePlayService {
       }
     }
 
-    const encodedId = encodeURIComponent(gameId);
-    // Derive CSP play origin strictly from trusted configured origins (never raw X-Forwarded-* headers).
-    const trustedPlayOrigin =
-      input.isolatedPreview && this.previewOrigin ? this.previewOrigin : this.appOrigin;
-    const playOrigins = `${trustedPlayOrigin}/api/games/${encodedId}/play/ ${trustedPlayOrigin}/motion-api/games/${encodedId}/play/ ${trustedPlayOrigin}/cloud-api/games/${encodedId}/play/`;
     const executable = /^(?:text\/html|image\/svg\+xml)/.test(file.mime);
-    const sandbox = input.isolatedPreview ? ' allow-same-origin' : '';
-    const csp = [
-      `sandbox allow-scripts allow-forms allow-pointer-lock allow-popups allow-modals${sandbox}`,
-      `default-src 'self' data: blob: ${playOrigins}`,
-      `connect-src 'self' blob: data: ${playOrigins} ${GAME_CDN_ORIGINS}`,
-      gameScriptAndStylePolicy(playOrigins, isEntry),
-      `img-src 'self' data: blob: ${playOrigins}`,
-      `media-src 'self' data: blob: ${playOrigins}`,
-      `font-src 'self' data: blob: ${playOrigins}`,
-      `form-action 'none'`,
-      `worker-src 'none'`,
-      `object-src 'none'`,
-      `base-uri 'none'`,
-      `frame-ancestors ${this.appOrigin}`,
-    ].join('; ');
+    // The signed preview redirects to a tokenless, publication-pinned document.
+    const isPublicTemplatePreview = input.isolatedPreview && !input.previewToken && isEntry
+      && file.mime.startsWith('text/html') && resolved.entry.kind === 'template'
+      && isPinnedPublicTemplateRequest && resolved.entry.templatePublicationId === input.templatePublicationId;
+    const csp = buildGamePlayCsp({
+      gameId, isEntry, isolatedPreview: input.isolatedPreview,
+      playOrigin: input.isolatedPreview && this.previewOrigin ? this.previewOrigin : this.appOrigin,
+      frameAncestors: isPublicTemplatePreview ? this.publicTemplateFrameAncestors : this.appOrigin,
+    });
 
     // Public, tokenless, publication-pinned non-HTML template subresources are content-immutable
     // and safe to cache at the CDN edge. Unpinned non-isolated public template assets keep PR #1001's
     // short-TTL edge caching; HTML entries, SVG documents, private projects, revocable shares, and
     // tokenized URLs remain strictly non-edge-cacheable.
     const isCdnCacheablePinnedTemplateAsset =
+      isPinnedPublicTemplateAsset &&
+      !executable;
+    const isEdgeCacheableTemplateAsset = isCdnCacheablePinnedTemplateAsset || (isPublicTemplateAsset && !executable);
+    // Revision-pinned non-HTML, non-executable private project subresources are content-immutable
+    // only when the URL itself pins that revision and agrees with any preview token:
+    // 1. URL-embedded preview token (`/~t/<token>/...` or `?gpt=<token>`), binding revision and auth
+    //    into the URL cache key; or
+    // 2. Session-authenticated `/.revision/<rev>/...` without a preview token, which emits
+    //    `Vary: Cookie, Authorization` to prevent cross-session cache reuse.
+    // Header-only preview tokens on unversioned URLs stay strictly `no-store`.
+    const hasMatchingUrlPreviewToken =
+      Boolean(input.previewToken?.rev && input.previewTokenInUrl) &&
+      (!input.pathRevisionPinned || input.query.rev === input.previewToken?.rev);
+    const isSessionPinnedProjectAsset = Boolean(input.pathRevisionPinned) && !input.previewToken;
+    const isRevisionPinnedProjectAsset =
       !isEntry &&
       !executable &&
-      resolved.entry.kind === 'template' &&
-      Boolean(input.templatePublicationId) &&
-      !input.previewToken;
-    const isEdgeCacheableTemplateAsset = isCdnCacheablePinnedTemplateAsset || (isPublicTemplateAsset && !executable);
+      resolved.entry.kind === 'project' &&
+      (hasMatchingUrlPreviewToken || isSessionPinnedProjectAsset);
     const cacheControl = isCdnCacheablePinnedTemplateAsset
       ? 'public, max-age=86400, s-maxage=604800, immutable'
       : isPublicTemplateAsset && !executable
         ? PUBLIC_TEMPLATE_ASSET_CACHE_CONTROL
-        : isEntry || resolved.entry.kind === 'project'
-          ? 'no-store'
-          : 'private, max-age=300';
+        : isRevisionPinnedProjectAsset
+          ? 'private, max-age=3600, immutable'
+          : isEntry || resolved.entry.kind === 'project'
+            ? 'no-store'
+            : 'private, max-age=300';
     const baseHeaders: Record<string, string> = {
       'Content-Type': file.mime,
       // Keep edge-injected analytics scripts out of sandboxed game documents.
@@ -1177,6 +1193,7 @@ export class GamePlayService {
       // Private drafts, revocable shares, HTML entries, executable SVGs, and tokenized URLs must never
       // be cached at shared CDN edges. Public catalog template assets are safe to edge-cache.
       ...(isEdgeCacheableTemplateAsset ? {} : EDGE_NO_STORE_HEADERS),
+      ...(isRevisionPinnedProjectAsset && isSessionPinnedProjectAsset ? { Vary: 'Cookie, Authorization' } : {}),
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Origin-Agent-Cluster': '?1',

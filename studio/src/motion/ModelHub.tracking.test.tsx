@@ -70,6 +70,34 @@ it('reports one hub view and its hero, filter, video and detail actions by id on
   }
 });
 
+it('keeps the Seedance 2.6 gallery origin on both start_use and the Studio draft', async () => {
+  const id = 'seedance-2-6';
+  // The campaign catalog ships independently. Use a single existing video case on older branches.
+  if (!findModelHub(id)) {
+    const existing = findModelHub('seedance-2-5')!;
+    const fixture = { ...existing, id, cases: [{ ...existing.cases![0], id: 'sd26-example' }] };
+    vi.spyOn(await import('./modelHubs'), 'findModelHub').mockImplementation(key => key === id ? fixture : findModelHub(key));
+  }
+  const onScene = vi.fn();
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <ModelHub id={id} hasProject onExplore={vi.fn()} onProvider={vi.fn()} onModel={vi.fn()} onUse={vi.fn()} onScene={onScene} onSettings={vi.fn()} />
+    </I18nProvider>,
+  ));
+  const card = container.querySelector<HTMLElement>('.om-hub-showcase-card[data-template-id]')!;
+  const templateId = card.dataset.templateId;
+  const checkOrigin = (origin: 'card' | 'detail') => {
+    expect(clicks().at(-1)).toMatchObject({ element: 'start_use', hub_id: id, template_id: templateId, remix_source: origin });
+    expect(onScene.mock.calls.at(-1)?.[1].source).toMatchObject({ hubId: id, templateId, remixSource: origin });
+  };
+  await act(async () => card.querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!.click());
+  checkOrigin('card');
+  await act(async () => card.querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+  checkOrigin('detail');
+  expect(clicks().filter(event => event.element === 'start_use')).toHaveLength(2);
+});
+
 it('reports showcase card impressions, promo pill attribution, category filter, open_detail, copy_prompt status, and start_use with template source handoff', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));

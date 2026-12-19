@@ -41,7 +41,7 @@ const sampleModels = [
   { id: 'opendesign:video-pro', provider: 'opendesign', modelId: 'video-pro', label: 'Video Pro', modality: 'video', source: 'live', mode: 'text-to-video' },
 ];
 
-it('renders the unified OpenDesign Model Gateway with zero BYOK key or custom BaseURL forms', async () => {
+it('renders OpenDesign Cloud Models with zero BYOK key or custom BaseURL forms', async () => {
   const fetcher = vi.fn(async (url: string) => {
     if (url.includes('models/catalog')) return Response.json({ provider: 'opendesign', mode: 'opendesign', defaults: { image: 'opendesign:image-pro' }, models: sampleModels });
     if (url.includes('models/status')) return Response.json({ providers: [{ id: 'opendesign', label: 'OpenDesign', configured: true, enabled: true, available: true, plan: 'pro' }], routes: {} });
@@ -49,7 +49,7 @@ it('renders the unified OpenDesign Model Gateway with zero BYOK key or custom Ba
   });
   vi.stubGlobal('fetch', fetcher);
   await mount();
-  expect(document.body.textContent).toContain('OpenDesign Model Gateway');
+  expect(document.body.textContent).toContain('OpenDesign Cloud Models');
   expect(document.body.textContent).toContain('Image Pro');
   expect(document.body.textContent).toContain('Video Pro');
   expect(document.querySelector('input[type="password"]')).toBeNull();
@@ -68,7 +68,7 @@ it('displays the MODEL_GATEWAY_MODE=mock local development banner in mock mode',
   const banner = document.querySelector('[data-mock-gateway="true"]');
   expect(banner).not.toBeNull();
   expect(banner?.textContent).toContain('MODEL_GATEWAY_MODE=mock');
-  expect(banner?.textContent).toContain('Local Mock Model Gateway');
+  expect(banner?.textContent).toContain('Local Mock Models');
 });
 
 it('syncs the live catalog and updates workspace defaults via PUT /motion-api/models/defaults', async () => {

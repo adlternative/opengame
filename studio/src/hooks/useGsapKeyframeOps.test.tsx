@@ -48,11 +48,8 @@ function renderKeyframeOps(over: {
     // fallow-ignore-next-line code-duplication
     captured.api = useGsapKeyframeOps({
       activeCompPath: "index.html",
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test doubles
       commitMutation: over.commitMutation as any,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test doubles
       commitMutationSafely: (over.commitMutationSafely ?? (async () => {})) as any,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test doubles
       trackGsapSaveFailure: over.trackGsapSaveFailure as any,
       sdkSession: null,
       sdkDeps: null,

@@ -1,3 +1,4 @@
+import { MAX_SUPER_AGENT_TOKEN_COUNT, normalizeSuperAgentUsage, sanitizeSuperAgentTokenCount } from './super-agent-usage.ts';
 import { AGENT_RUNTIMES_API, BRIDGE_SCRIPT_VERSION } from '../shared/agent-runtimes.ts';
 import { localAgents } from '../shared/local-agents.ts';
 import { RuntimeEnv } from '../shared/runtime-env.ts';
@@ -131,6 +132,10 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+
+const MAX_SUPER_AGENT_TOKEN_COUNT = ${MAX_SUPER_AGENT_TOKEN_COUNT};
+const sanitizeSuperAgentTokenCount = ${sanitizeSuperAgentTokenCount.toString()};
+const normalizeSuperAgentUsage = ${normalizeSuperAgentUsage.toString()};
 
 const BRIDGE_VERSION = ${JSON.stringify(version)};
 const API_PREFIX = ${JSON.stringify(AGENT_RUNTIMES_API)};
@@ -1623,17 +1628,11 @@ async function runMain() {
               } else if (method === 'thread/tokenUsage/updated' && (p.tokenUsage?.total || p.tokenUsage?.last)) {
                 const isCumulative = Boolean(p.tokenUsage?.total);
                 const t = p.tokenUsage.total ?? p.tokenUsage.last;
-                const usage = {
-                  ...(typeof t.inputTokens === 'number' ? { inputTokens: t.inputTokens } : {}),
-                  ...(typeof t.cachedInputTokens === 'number' ? { cachedInputTokens: t.cachedInputTokens } : {}),
-                  ...(typeof t.outputTokens === 'number' ? { outputTokens: t.outputTokens } : {}),
-                  ...(typeof t.reasoningOutputTokens === 'number'
-                    ? { reasoningOutputTokens: t.reasoningOutputTokens, thoughtTokens: t.reasoningOutputTokens }
-                    : {}),
-                  ...(typeof t.totalTokens === 'number' ? { totalTokens: t.totalTokens } : {}),
-                };
-                await sendEvent(dispatch.runId, { type: 'usage.update', usage, cumulative: isCumulative });
+                const usage = normalizeSuperAgentUsage(t);
+                if (usage) await sendEvent(dispatch.runId, { type: 'usage.update', usage, cumulative: isCumulative });
               } else if (method === 'turn/completed') {
+                const usage = normalizeSuperAgentUsage(p.turn?.usage);
+                if (usage) await sendEvent(dispatch.runId, { type: 'usage.update', usage });
                 await sendEvent(dispatch.runId, p.turn?.error?.message ? { type: 'turn.failed', error: String(p.turn.error.message) } : { type: 'turn.completed' });
                 rpc.close();
                 finish();
@@ -1682,6 +1681,7 @@ async function runMain() {
         ];
         const claudeInstructions = dispatch.claudeInstructions || dispatch.instructions || '';
         const { command: claudeCmd, stdinPrompt: claudeStdin } = await claudeCliInvocation(bin, baseCliArgs, claudeInstructions, dispatch.prompt);
+        let modelDurationMs;
         let msgId = randomUUID();
         const toolInputs = new Map();
         await new Promise((resolve, reject) => {
@@ -1730,8 +1730,11 @@ async function runMain() {
                       try { parsed = rawText ? JSON.parse(rawText) : {}; } catch {}
                       await sendEvent(dispatch.runId, { type: 'tool.finished', callId: String(block.tool_use_id), tool: rec.name, args: rec.args, ok: !block.is_error, output: parsed });
                     }
-                  } else if (ev.type === 'result' && ev.is_error) {
-                    throw new Error(typeof ev.result === 'string' ? ev.result : 'Claude turn failed');
+                  } else if (ev.type === 'result') {
+                    modelDurationMs = ev.duration_api_ms;
+                    const usage = normalizeSuperAgentUsage(ev.usage);
+                    if (usage) await sendEvent(dispatch.runId, { type: 'usage.update', usage });
+                    if (ev.is_error) throw new Error(typeof ev.result === 'string' ? ev.result : 'Claude turn failed');
                   }
                 }).catch(fail);
               } catch {}
@@ -1744,7 +1747,7 @@ async function runMain() {
           });
           child.stdin.end(claudeStdin);
         });
-        await sendEvent(dispatch.runId, { type: 'turn.completed' });
+        await sendEvent(dispatch.runId, { type: 'turn.completed', modelDurationMs });
         return;
       }
 

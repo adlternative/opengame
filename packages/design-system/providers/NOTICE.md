@@ -17,6 +17,9 @@ Their original paths, embedded images and colors are preserved.
 
 [sources.json](sources.json) records each upstream source path and revision.
 `codex-mark.svg` reuses the color glyph from `codex-color.svg` with its white tile removed.
+`xiaomi-mark.svg` uses the orange MI mark from the [Xiaomi Global](https://www.mi.com/global/)
+header to identify MiMo in compact model pickers. It preserves the original paths and
+colors, omits the animated home glyph and fits the mark in the shared avatar inset.
 `opendesign.svg` extracts the existing editor mark from `../opendesign-dark.svg`
 without altering its geometry; see the existing [logo provenance](../opendesign-logo-SOURCE.md).
 The TokenHub preset uses a generic cloud symbol because this asset collection
@@ -35,5 +38,11 @@ Local Agent artwork additions (Kimi, Cursor, Kiro, Kilo, Hermes, Devin, Antigrav
 
 Model mark added 2026-12-07: the Sand AI mark (`models/sandai.svg`, used for MAGI-2) is the unmodified site icon published at https://sand.ai/migrated/assets/svg/favicon.svg; it identifies the model vendor and implies no endorsement.
 
+Model mark added 2026-12-10: the HappyWan mark (`models/happywan.svg`, used for Happywan / Happywan Lite) is the unmodified site icon published at https://www.happywan.com/icon.svg; it identifies the model brand and implies no endorsement.
+
 `claude-color.svg` is the Claude mark from the MIT-licensed Lobe Icons static
-SVG package 1.102.0. It identifies Claude Desktop separately from Claude Code.
+SVG package 1.102.0. It identifies Claude models and Claude Desktop separately from Claude Code.
+
+The ChatGLM, Hunyuan and Muse model marks in `models/` are unmodified SVGs from
+[Lobe Icons](https://github.com/lobehub/lobe-icons) static SVG package 1.107.0
+under the included [MIT license](lobe-icons-LICENSE.txt).

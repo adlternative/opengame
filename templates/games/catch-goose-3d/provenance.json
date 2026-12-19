@@ -24,7 +24,7 @@
       "origin": "original-authored",
       "license": "MIT",
       "category": "code",
-      "sha256": "b045e3dd5033b97422967ff851452b85b0f71512845ca1059bf3f5f301765ed0"
+      "sha256": "c48434790eec33fd43725180658072c1430ccaaf78f6b32642b6941212bc69a2"
     },
     {
       "path": "src/audio.js",

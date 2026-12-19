@@ -17,6 +17,7 @@ import {
   peekCachedSuperAgentChat,
 } from '../super-agent/superAgentClient';
 import { setCachedCloudDisklessMode, setCloudAuthHint, isKnownCloudGuest } from '../utils/cloudRuntime';
+import * as platformHost from '../utils/platformHost';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
 import type { GenerationJob } from '../../../shared/gateway';
 import type { SuperAgentChat, SuperAgentChatSummary } from '../../../shared/super-agent';
@@ -236,7 +237,25 @@ describe('private account cache invalidation', () => {
     }
   });
 
+  it('keeps the desktop-hosted route in place on confirmed local and remote sign-out', async () => {
+    const desktop = vi.spyOn(platformHost, 'isDesktopApp').mockReturnValue(true);
+    const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {});
+    try {
+      await signOutHostedAccount({ skipProviderRefresh: true });
+      expect(replace).not.toHaveBeenCalled();
+      const changeKey = 'om:account-change';
+      localStorage.setItem(changeKey, JSON.stringify({ revision: 'desktop-remote-logout', signedOut: true }));
+      window.dispatchEvent(new StorageEvent('storage', { key: changeKey, storageArea: localStorage }));
+      await Promise.resolve();
+      expect(replace).not.toHaveBeenCalled();
+    } finally {
+      replace.mockRestore();
+      desktop.mockRestore();
+    }
+  });
+
   it('adopts a remote identity and clears in-memory caches on remote account events without echoing', async () => {
+    const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {});
     await populate();
     const scopeKey = 'om:swr:v1:private-scope';
     const changeKey = 'om:account-change';
@@ -253,11 +272,16 @@ describe('private account cache invalidation', () => {
     expect(isKnownCloudGuest()).toBe(true);
     expect(getHostedAccountState()).toBe('signed-out');
     expectRetired();
+    await Promise.resolve();
+    expect(replace).not.toHaveBeenCalled();
     const logout = JSON.stringify({ revision: 'remote-logout', signedOut: true });
     sendStorage(changeKey, logout);
     expect(getPrivateSwrIdentity()).toBeNull();
     expect(isKnownCloudGuest()).toBe(true);
     expectRetired();
     expect(localStorage.getItem(changeKey)).toBe(logout);
+    await Promise.resolve();
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/');
+    replace.mockRestore();
   });
 });

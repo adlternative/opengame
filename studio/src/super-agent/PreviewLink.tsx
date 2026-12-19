@@ -1,6 +1,7 @@
 import { createContext, useContext, type MouseEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { assetMediaUrl, parseLibraryAssetRef } from '../../../shared/asset-library';
+import { gameResourceUrl } from '../gameHostBoundary/api';
 import { SUPER_AGENT_API, type SuperAgentArtifact } from '../../../shared/super-agent';
 import type { LocalPreviewFile } from '../../../shared/platform-host';
 import { getDesktopBridge } from '../utils/platformHost';
@@ -66,6 +67,10 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
       file: chatId && !useRegisteredRoot ? { kind: 'workspace-file', conversationId: chatId, path, ...(key ? { rootKey: key } : {}) } : undefined };
   } else if (href) {
     target = { href, file: linkedFile(href, chatId) };
+  }
+  if (target) {
+    target.href = gameResourceUrl(target.href);
+    if (!target.href) target = undefined;
   }
   const props = { className, title, 'aria-label': label, 'aria-current': current || undefined };
   const workspaceTarget = target && !target.file && typeof window !== 'undefined'

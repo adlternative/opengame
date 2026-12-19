@@ -19,6 +19,7 @@ import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { fetchWorkspaceResources, listSuperAgentChats } from '../super-agent/superAgentClient';
+import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
 import * as tracking from './pageTracking';
@@ -154,7 +155,7 @@ function buildSemanticSearchPrompt(rawQuery: string, locale: string): string {
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 
 export default function WorkspaceSearchResults({
-  open, setOpen,
+  open, setOpen, sidebarQuery,
   onSkill,
   onScene,
   onStudio,
@@ -162,6 +163,7 @@ export default function WorkspaceSearchResults({
   onCommunity,
   destination,
   onLibrary,
+  onBrowseTemplates,
   onAccount,
   onChoose,
   onNewAgentChat,
@@ -176,7 +178,7 @@ export default function WorkspaceSearchResults({
   onOpenScenario,
   onOpenScenarioHub,
   onNotify,
-}: WorkspaceSearchProps & { open: boolean; setOpen: (open: boolean) => void }) {
+}: WorkspaceSearchProps & { open: boolean; setOpen: (open: boolean) => void; sidebarQuery?: string }) {
   const { t, locale } = useI18n();
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const chrome = useOptionalWorkspaceChrome();
@@ -188,7 +190,11 @@ export default function WorkspaceSearchResults({
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [creatingDesign, setCreatingDesign] = useState(false);
 
-  const [chats, setChats] = useState<SuperAgentChatSummary[]>([]);
+  const tasks = useOptionalAgentTasks();
+  const [fetchedChats, setChats] = useState<SuperAgentChatSummary[]>([]);
+  const sidebarChats = sidebarQuery !== undefined ? tasks?.conversations : undefined;
+  const hasSidebarChats = sidebarChats !== undefined;
+  const chats = sidebarChats ?? fetchedChats;
   const [initialResources, setInitialResources] = useState<SuperAgentResourceAttachment[]>([]);
   const [queriedResources, setQueriedResources] = useState<{ query: string; locale: string; items: SuperAgentResourceAttachment[] }>();
   const [resourcesLoading, setResourcesLoading] = useState(false);
@@ -208,7 +214,8 @@ export default function WorkspaceSearchResults({
     setActiveKey(null);
   }, []);
 
-  const rawQuery = open ? committedInput.trim() : '';
+  const inline = sidebarQuery !== undefined;
+  const rawQuery = open ? (sidebarQuery ?? committedInput).trim() : '';
   const query = useDeferredValue(rawQuery);
   const isQueryPending = open && (isComposing || rawQuery !== query);
   const aiSubmitShortcut = useMemo(() => submitShortcutLabel(), []);
@@ -228,12 +235,19 @@ export default function WorkspaceSearchResults({
 
   useEffect(() => {
     if (!open) return;
-    setScope(defaultScopeForLocation(window.location.pathname, window.location.search, Boolean(destination)));
+    setScope(inline ? 'all' : defaultScopeForLocation(window.location.pathname, window.location.search, Boolean(destination)));
     setActiveKey(null);
-  }, [open, destination]);
+  }, [open, destination, inline]);
+
+  useEffect(() => {
+    if (sidebarQuery === undefined) return;
+    setOffset(0);
+    setActiveKey(null);
+  }, [sidebarQuery]);
 
   // Dismiss when navigating via URL history / router changes
   useEffect(() => {
+    if (inline) return;
     const closeOnNavigate = () => setOpen(false);
     window.addEventListener(WORKSPACE_LOCATION_CHANGED, closeOnNavigate);
     window.addEventListener('popstate', closeOnNavigate);
@@ -241,13 +255,13 @@ export default function WorkspaceSearchResults({
       window.removeEventListener(WORKSPACE_LOCATION_CHANGED, closeOnNavigate);
       window.removeEventListener('popstate', closeOnNavigate);
     };
-  }, []);
+  }, [inline]);
 
   // Load Super Agent chats & initial discovery resources when opened
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    void listSuperAgentChats()
+    if (!hasSidebarChats) void listSuperAgentChats()
       .then(res => {
         if (cancelled || !Array.isArray(res?.conversations)) return;
         const sorted = [...res.conversations].sort(
@@ -280,7 +294,7 @@ export default function WorkspaceSearchResults({
     return () => {
       cancelled = true;
     };
-  }, [open, locale]);
+  }, [open, locale, hasSidebarChats]);
 
   // Query backend multilingual workspace resource catalog when typing (debounced + abortable)
   useEffect(() => {
@@ -376,7 +390,7 @@ export default function WorkspaceSearchResults({
       tone: 'video',
       searchAliases: ['Motion templates', 'Templates', '模板库', '动效模板', '视频模板'],
       icon: searchIcon('movie-line', 'video'),
-      open: () => chrome?.openLibrary(),
+      open: onBrowseTemplates ?? (() => chrome?.openLibrary()),
     },
     {
       key: 'action:design-studio',
@@ -518,6 +532,7 @@ export default function WorkspaceSearchResults({
     motionStudioEntry,
     onOpenScenarioHub,
     onLibrary,
+    onBrowseTemplates,
     onOpenBrandKit,
     onOpenSettings,
     onAccount,
@@ -552,7 +567,7 @@ export default function WorkspaceSearchResults({
   }, [chrome, t]);
 
   const toChatItem = useCallback((chat: SuperAgentChatSummary): SearchPaletteItem => {
-    const intent = superAgentIntentMeta(chat.intent);
+    const intent = superAgentIntentMeta(chat.intent, chat);
     const tone = intent.tone === 'coding' || intent.tone === 'neutral' ? 'agent' : intent.tone;
     return {
       key: `chat:${chat.id}`,
@@ -722,8 +737,8 @@ export default function WorkspaceSearchResults({
       doc: prepareSearchDocument({
         id: chat.id,
         title: chat.title,
-        subtitle: superAgentIntentMeta(chat.intent).label,
-        tags: [t(superAgentIntentMeta(chat.intent).label), chat.engine, 'super agent', 'chat', '对话'],
+        subtitle: superAgentIntentMeta(chat.intent, chat).label,
+        tags: [t(superAgentIntentMeta(chat.intent, chat).label), chat.engine, 'super agent', 'chat', '对话'],
       }),
     })),
     [chats, t],
@@ -1039,9 +1054,10 @@ export default function WorkspaceSearchResults({
       && (rankedMotionTemplates.length === 0 || rankedSkills[0].score > rankedMotionTemplates[0].score * 1.35),
     );
     const skillsGroup: SearchResultGroup = { id: 'skills', title: 'Skills', ariaLabel: t('Skills'), items: [...skillItems, ...designSkillItems] };
+    const chatGroupTitle = inline ? 'Tasks' : 'Super Agent chats';
     const allGroups: SearchResultGroup[] = [
       { id: 'quick-actions', title: 'Quick actions', ariaLabel: t('Quick actions'), items: quickActionMatches },
-      { id: 'chats', title: 'Super Agent chats', ariaLabel: t('Super Agent chats'), items: chatMatches },
+      { id: 'chats', title: chatGroupTitle, ariaLabel: t(chatGroupTitle), items: chatMatches },
       ...(promoteSkills ? [skillsGroup] : []),
       { id: 'motion-templates', title: scope === 'templates' || query ? 'Motion templates' : 'Recommended templates', ariaLabel: t(scope === 'templates' || query ? 'Motion templates' : 'Recommended templates'), items: motionTemplateItems },
       { id: 'design-templates', title: 'Design templates', ariaLabel: t('Design templates'), items: designTemplateItems },
@@ -1097,6 +1113,7 @@ export default function WorkspaceSearchResults({
     indexedStudios,
     indexedTemplates,
     indexedWorkflows,
+    inline,
     onAsset,
     onCommunity,
     onOpenMotionProject,
@@ -1334,6 +1351,169 @@ export default function WorkspaceSearchResults({
     }
   };
 
+  const results = (
+    <div
+      ref={resultsRef}
+      className="om-search-results"
+      aria-busy={isSearching}
+      data-stale={isQueryPending || undefined}
+    >
+      {groups.map(group => (
+        <section key={group.id} aria-label={group.ariaLabel}>
+          <h2 className="om-eyebrow">{t(group.title)}</h2>
+          {group.items.map(row => {
+            const isRowActive = activeItem?.key === row.key;
+            const isExactSimpleRow = row.kind === 'studio' || row.kind === 'community';
+            return (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-nav-item om-command-row"
+                key={row.key}
+                data-result-key={row.key}
+                data-active={isRowActive || undefined}
+                aria-label={row.ariaLabel ?? [row.label, row.detail, row.modality && t(mediaLabels[row.modality])].filter(Boolean).join(', ')}
+                onMouseEnter={() => setActiveKey(row.key)}
+                onFocus={() => setActiveKey(row.key)}
+                onClick={() => openResultItem(row, 'pointer')}
+              >
+                {row.icon}
+                <span className="om-search-result-copy">
+                  <strong>{highlight(row.label, pattern)}</strong>
+                  {!isExactSimpleRow && row.detail && (
+                    <small className="om-muted">{highlight(row.detail, pattern)}</small>
+                  )}
+                </span>
+                {row.meta && !isExactSimpleRow && (
+                  <span className="om-command-row-meta">{row.meta}</span>
+                )}
+                {row.modality && (
+                  <span className="om-badge" data-tone={row.modality}>{t(mediaLabels[row.modality])}</span>
+                )}
+              </Button>
+            );
+          })}
+        </section>
+      ))}
+
+      {loading && groups.length === 0 ? (
+        <div className="om-command-skeleton-list" aria-hidden="true">
+          <Skeleton className="om-command-skeleton-row" />
+          <Skeleton className="om-command-skeleton-row" />
+          <Skeleton className="om-command-skeleton-row" />
+        </div>
+      ) : loading ? (
+        <Skeleton className="om-creative-model-skeleton" />
+      ) : null}
+
+      {query && (catalog.failed || (assets.result && !assets.result.assets)) && (
+        <div className="om-command-retry-bar">
+          {catalog.failed && (
+            <Button type="button" variant="ghost" className="om-button" onClick={catalog.retry}>
+              {t('Retry loading models')}
+            </Button>
+          )}
+          {assets.result && !assets.result.assets && (
+            <Button type="button" variant="ghost" className="om-button" onClick={assets.retry}>
+              {t('Retry loading assets')}
+            </Button>
+          )}
+        </div>
+      )}
+
+      {query && (offset > 0 || assets.result?.nextOffset != null) && (
+        <div className="om-asset-pagination">
+          <Button
+            type="button"
+            variant="ghost"
+            className="om-button h-auto"
+            disabled={!offset}
+            onClick={() => setOffset(Math.max(0, offset - assetPageSize))}
+          >
+            {t('Previous')}
+          </Button>
+          <span className="om-muted">{Math.floor(offset / assetPageSize) + 1}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            className="om-button h-auto"
+            disabled={assets.result?.nextOffset == null}
+            onClick={() => {
+              if (assets.result?.nextOffset != null) setOffset(assets.result.nextOffset);
+            }}
+          >
+            {t('Next')}
+          </Button>
+        </div>
+      )}
+
+      {query && !loading && !catalog.failed && assets.result?.assets && groups.length === 0 && (
+        <div className="om-command-empty">
+          <p className="om-muted">{t('No matches')}</p>
+          {!inline && fallbackSkills.length > 0 && (
+            <div className="om-command-topic-group">
+              <span className="om-eyebrow">{t('Try a matching Skill')}</span>
+              <div className="om-command-topics">
+                {fallbackSkills.map((skill, index) => (
+                  <Button
+                    key={skill.id}
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="om-command-topic-chip"
+                    onClick={() => {
+                      tracking.reportCommandPaletteSelect({ kind: 'skill', id: skill.id }, index + 1, scope, searchIdRef.current, 'open', 'pointer');
+                      choose(() => onSkill(skill.id));
+                    }}
+                  >
+                    {t(skill.title)}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+          {!inline && <div className="om-command-topic-group">
+            <span className="om-eyebrow">{t('Try popular topics')}</span>
+            <div className="om-command-topics">
+              {popularTopics.map(topic => (
+                <Button
+                  key={topic}
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="om-command-topic-chip"
+                  onClick={() => {
+                    tracking.reportCommandPaletteTopic(searchIdRef.current);
+                    setScope('all');
+                    applyInputImmediate(topic);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  {topic}
+                </Button>
+              ))}
+            </div>
+          </div>}
+          {canAskSuperAgent && (
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                tracking.reportCommandPaletteAskAgent(searchIdRef.current);
+                choose(() => openNewSuperAgentChat(query));
+              }}
+            >
+              <RemixIcon name="sparkling-line" size={14} />
+              <span>{t('Ask Super Agent to create "{query}"', { query })}</span>
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+  if (inline) return results;
+
   return (
       <Dialog.Root
         open={open}
@@ -1423,165 +1603,7 @@ export default function WorkspaceSearchResults({
             </div>
 
             <div className="om-command-body">
-              <div
-                ref={resultsRef}
-                className="om-search-results"
-                aria-busy={isSearching}
-                data-stale={isQueryPending || undefined}
-              >
-                {groups.map(group => (
-                  <section key={group.id} aria-label={group.ariaLabel}>
-                    <h2 className="om-eyebrow">{t(group.title)}</h2>
-                    {group.items.map(row => {
-                      const isRowActive = activeItem?.key === row.key;
-                      const isExactSimpleRow = row.kind === 'studio' || row.kind === 'community';
-                      return (
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="om-nav-item om-command-row"
-                          key={row.key}
-                          data-result-key={row.key}
-                          data-active={isRowActive || undefined}
-                          aria-label={row.ariaLabel ?? [row.label, row.detail, row.modality && t(mediaLabels[row.modality])].filter(Boolean).join(', ')}
-                          onMouseEnter={() => setActiveKey(row.key)}
-                          onFocus={() => setActiveKey(row.key)}
-                          onClick={() => openResultItem(row, 'pointer')}
-                        >
-                          {row.icon}
-                          <span className="om-search-result-copy">
-                            <strong>{highlight(row.label, pattern)}</strong>
-                            {!isExactSimpleRow && row.detail && (
-                              <small className="om-muted">{highlight(row.detail, pattern)}</small>
-                            )}
-                          </span>
-                          {row.meta && !isExactSimpleRow && (
-                            <span className="om-command-row-meta">{row.meta}</span>
-                          )}
-                          {row.modality && (
-                            <span className="om-badge" data-tone={row.modality}>{t(mediaLabels[row.modality])}</span>
-                          )}
-                        </Button>
-                      );
-                    })}
-                  </section>
-                ))}
-
-                {loading && groups.length === 0 ? (
-                  <div className="om-command-skeleton-list" aria-hidden="true">
-                    <Skeleton className="om-command-skeleton-row" />
-                    <Skeleton className="om-command-skeleton-row" />
-                    <Skeleton className="om-command-skeleton-row" />
-                  </div>
-                ) : loading ? (
-                  <Skeleton className="om-creative-model-skeleton" />
-                ) : null}
-
-                {query && (catalog.failed || (assets.result && !assets.result.assets)) && (
-                  <div className="om-command-retry-bar">
-                    {catalog.failed && (
-                      <Button type="button" variant="ghost" className="om-button" onClick={catalog.retry}>
-                        {t('Retry loading models')}
-                      </Button>
-                    )}
-                    {assets.result && !assets.result.assets && (
-                      <Button type="button" variant="ghost" className="om-button" onClick={assets.retry}>
-                        {t('Retry loading assets')}
-                      </Button>
-                    )}
-                  </div>
-                )}
-
-                {query && (offset > 0 || assets.result?.nextOffset != null) && (
-                  <div className="om-asset-pagination">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="om-button h-auto"
-                      disabled={!offset}
-                      onClick={() => setOffset(Math.max(0, offset - assetPageSize))}
-                    >
-                      {t('Previous')}
-                    </Button>
-                    <span className="om-muted">{Math.floor(offset / assetPageSize) + 1}</span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="om-button h-auto"
-                      disabled={assets.result?.nextOffset == null}
-                      onClick={() => {
-                        if (assets.result?.nextOffset != null) setOffset(assets.result.nextOffset);
-                      }}
-                    >
-                      {t('Next')}
-                    </Button>
-                  </div>
-                )}
-
-                {query && !loading && !catalog.failed && assets.result?.assets && groups.length === 0 && (
-                  <div className="om-command-empty">
-                    <p className="om-muted">{t('No matches')}</p>
-                    {fallbackSkills.length > 0 && (
-                      <div className="om-command-topic-group">
-                        <span className="om-eyebrow">{t('Try a matching Skill')}</span>
-                        <div className="om-command-topics">
-                          {fallbackSkills.map((skill, index) => (
-                            <Button
-                              key={skill.id}
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              className="om-command-topic-chip"
-                              onClick={() => {
-                                tracking.reportCommandPaletteSelect({ kind: 'skill', id: skill.id }, index + 1, scope, searchIdRef.current, 'open', 'pointer');
-                                choose(() => onSkill(skill.id));
-                              }}
-                            >
-                              {t(skill.title)}
-                            </Button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    <div className="om-command-topic-group">
-                      <span className="om-eyebrow">{t('Try popular topics')}</span>
-                      <div className="om-command-topics">
-                        {popularTopics.map(topic => (
-                          <Button
-                            key={topic}
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            className="om-command-topic-chip"
-                            onClick={() => {
-                              tracking.reportCommandPaletteTopic(searchIdRef.current);
-                              setScope('all');
-                              applyInputImmediate(topic);
-                              inputRef.current?.focus();
-                            }}
-                          >
-                            {topic}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                    {canAskSuperAgent && (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        onClick={() => {
-                          tracking.reportCommandPaletteAskAgent(searchIdRef.current);
-                          choose(() => openNewSuperAgentChat(query));
-                        }}
-                      >
-                        <RemixIcon name="sparkling-line" size={14} />
-                        <span>{t('Ask Super Agent to create "{query}"', { query })}</span>
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </div>
+              {results}
 
               <WorkspaceSearchPreview
                 item={activeItem}

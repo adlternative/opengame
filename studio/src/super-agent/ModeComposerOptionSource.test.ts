@@ -40,6 +40,19 @@ describe('composer option sources', () => {
     expect(optionsFor('design', withoutNotes)).not.toHaveProperty('designViewport');
   });
 
+  it('keeps clone URLs and viewport options out of unrelated design requests', () => {
+    const clone = applyModeOptionPatch(DEFAULT_MODE_COMPOSER_OPTIONS, {
+      ...designScenarioOptionsPatch('web-clone'), webReferenceUrl: 'https://example.org/',
+    }, ['webReferenceUrl']);
+    expect(optionsFor('design', clone).webReferenceUrl).toEqual(['explicit', 'https://example.org/']);
+    const prototype = applyModeOptionPatch(clone, designScenarioOptionsPatch('prototype'), ['designScenario']);
+    const tags = optionsFor('design', prototype);
+    expect(tags).not.toHaveProperty('webReferenceUrl');
+    expect(tags).not.toHaveProperty('designViewport');
+    expect(tags).not.toHaveProperty('designInteraction');
+    expect(tags).toHaveProperty('designMotion');
+  });
+
   it('keeps the effective auto model and its geometry neutral until each control is confirmed', () => {
     const model: Model = {
       id: 'test-image', modelId: 'test-image', provider: 'account', label: 'Fixture image', modality: 'image',

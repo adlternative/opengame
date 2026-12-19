@@ -77,6 +77,7 @@ export type UnifiedSessionTurn = {
   reasoning_effort?: string;
   input_tokens?: number;
   cached_input_tokens?: number;
+  cache_write_input_tokens?: number;
   output_tokens?: number;
   reasoning_output_tokens?: number;
   tokens_used_total?: number;
@@ -482,6 +483,7 @@ export function buildUnifiedAiGenerationEvent(params: {
       ...(turn.error_message ? { $ai_error: turn.error_message } : {}),
       ...(turn.input_tokens !== undefined ? { $ai_input_tokens: turn.input_tokens } : {}),
       ...(turn.cached_input_tokens !== undefined ? { $ai_cache_read_input_tokens: turn.cached_input_tokens, cached_input_tokens: turn.cached_input_tokens } : {}),
+      ...(turn.cache_write_input_tokens !== undefined ? { $ai_cache_creation_input_tokens: turn.cache_write_input_tokens, cache_write_input_tokens: turn.cache_write_input_tokens } : {}),
       ...(turn.output_tokens !== undefined ? { $ai_output_tokens: turn.output_tokens } : {}),
       ...(turn.reasoning_output_tokens !== undefined ? { reasoning_output_tokens: turn.reasoning_output_tokens } : {}),
       $ai_input: [{ role: 'user', content: turn.user_query }],

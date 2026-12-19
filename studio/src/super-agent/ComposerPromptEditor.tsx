@@ -1,55 +1,32 @@
+import { serializeLexicalEditorState, type ComposerSnapshot } from './composerSnapshot';
+import { resourceAttachmentKey } from '../../../shared/resourceAttachmentKey';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
-import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
+import { ComposerHandoff, HANDOFF_UPLOAD_TAG } from './ComposerHandoff';
+import { LexicalComposerContext, useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
 import { ContentEditable } from '@lexical/react/LexicalContentEditable';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
 import {
   $createLineBreakNode,
-  $createParagraphNode,
   $createTextNode,
   $getRoot,
   $getSelection,
-  $isElementNode,
-  $isLineBreakNode,
-  $isParagraphNode,
   $isRangeSelection,
   $isTextNode,
-  $setSelection,
-  CLEAR_HISTORY_COMMAND,
   COMMAND_PRIORITY_HIGH,
   COMMAND_PRIORITY_LOW,
-  COPY_COMMAND,
-  CUT_COMMAND,
   FOCUS_COMMAND,
-  HISTORY_PUSH_TAG,
-  KEY_ARROW_DOWN_COMMAND,
-  KEY_ARROW_UP_COMMAND,
-  KEY_BACKSPACE_COMMAND,
-  KEY_DELETE_COMMAND,
   KEY_ENTER_COMMAND,
-  KEY_ESCAPE_COMMAND,
-  KEY_TAB_COMMAND,
   PASTE_COMMAND,
   type EditorState,
   type LexicalEditor,
   type LexicalNode,
-  type RangeSelection,
 } from 'lexical';
-import {
-  forwardRef,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import {
-  resourceAttachmentKey,
-  type SuperAgentPromptSegment,
-  type SuperAgentResourceAttachment,
-} from '../../../shared/super-agent';
-import { $createMentionNode, $isMentionNode, MentionEditorContext, MentionNode } from './MentionNode';
+import { useEffect, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { type SuperAgentPromptSegment, type SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { $createMentionNode, MentionNode } from './ComposerMention';
+export type { ComposerSnapshot } from './composerSnapshot';
 
 export const COMPOSER_FRAGMENT_MIME = 'application/x-openmotion-mention-fragment+json';
 
@@ -59,172 +36,10 @@ export type ComposerMentionTrigger = {
   query: string;
 } | null;
 
-export type ComposerSnapshot = {
-  text: string;
-  segments: SuperAgentPromptSegment[];
-  mentions: SuperAgentResourceAttachment[];
-};
-
-export type ComposerPromptEditorHandle = {
-  focus: () => void;
-  clear: () => void;
-  clearTrigger: () => void;
-  getSnapshot: () => ComposerSnapshot;
-  setPlainText: (text: string) => void;
-  appendPrompt: (prompt: string) => void;
-  setStructuredContent: (
-    text: string,
-    segments?: SuperAgentPromptSegment[],
-    attachments?: SuperAgentResourceAttachment[],
-  ) => void;
-  insertMention: (
-    item: SuperAgentResourceAttachment,
-    options?: { replaceTrigger?: boolean },
-  ) => void;
-  removeMentionByKey: (attachmentKey: string) => void;
-};
-
 type MenuKeyAction = 'up' | 'down' | 'confirm' | 'escape';
 
 const TRIGGER_RE = /(?:^|[^A-Za-z0-9_])@([^\s@]{0,64})$/;
 const SLASH_TRIGGER_RE = /(?:^|\s)\/([^\s/]{0,40})$/;
-
-function pushTextSegment(segments: SuperAgentPromptSegment[], text: string): void {
-  if (!text) return;
-  const last = segments[segments.length - 1];
-  if (last && last.type === 'text') {
-    last.text += text;
-  } else {
-    segments.push({ type: 'text', text });
-  }
-}
-
-export function serializeLexicalEditorState(editorState: EditorState): ComposerSnapshot {
-  let result: ComposerSnapshot = { text: '', segments: [], mentions: [] };
-  editorState.read(() => {
-    const root = $getRoot();
-    const paragraphs = root.getChildren();
-    const textParts: string[] = [];
-    const segments: SuperAgentPromptSegment[] = [];
-    const mentionMap = new Map<string, SuperAgentResourceAttachment>();
-
-    paragraphs.forEach((para, paraIdx) => {
-      if (paraIdx > 0) {
-        textParts.push('\n');
-        pushTextSegment(segments, '\n');
-      }
-      if ($isElementNode(para)) {
-        for (const child of para.getChildren()) {
-          if ($isMentionNode(child)) {
-            const att = child.getAttachment();
-            const key = resourceAttachmentKey(att);
-            if (!mentionMap.has(key)) mentionMap.set(key, att);
-            const tokenText = `@${att.title}`;
-            textParts.push(tokenText);
-            segments.push({
-              type: 'mention',
-              attachmentKey: key,
-              label: att.title,
-              kind: att.kind,
-            });
-          } else if ($isLineBreakNode(child)) {
-            textParts.push('\n');
-            pushTextSegment(segments, '\n');
-          } else {
-            const chunk = child.getTextContent();
-            if (chunk) {
-              textParts.push(chunk);
-              pushTextSegment(segments, chunk);
-            }
-          }
-        }
-      } else {
-        const chunk = para.getTextContent();
-        if (chunk) {
-          textParts.push(chunk);
-          pushTextSegment(segments, chunk);
-        }
-      }
-    });
-
-    result = {
-      text: textParts.join(''),
-      segments,
-      mentions: [...mentionMap.values()],
-    };
-  });
-  return result;
-}
-
-function serializeSelectionSlice(selection: RangeSelection): ComposerSnapshot | null {
-  const nodes = selection.getNodes();
-  if (!nodes.some(node => $isMentionNode(node))) return null;
-
-  const anchorPoint = selection.isBackward() ? selection.focus : selection.anchor;
-  const focusPoint = selection.isBackward() ? selection.anchor : selection.focus;
-  const textParts: string[] = [];
-  const segments: SuperAgentPromptSegment[] = [];
-  const mentionMap = new Map<string, SuperAgentResourceAttachment>();
-
-  let lastParentKey: string | null = null;
-  for (const node of nodes) {
-    if ($isParagraphNode(node)) {
-      if (lastParentKey !== null && lastParentKey !== node.getKey()) {
-        textParts.push('\n');
-        pushTextSegment(segments, '\n');
-      }
-      lastParentKey = node.getKey();
-      continue;
-    }
-    const parentKey = node.getParent()?.getKey() ?? null;
-    if (lastParentKey !== null && parentKey !== null && parentKey !== lastParentKey) {
-      textParts.push('\n');
-      pushTextSegment(segments, '\n');
-    }
-    if (parentKey) lastParentKey = parentKey;
-
-    if ($isMentionNode(node)) {
-      const att = node.getAttachment();
-      const key = resourceAttachmentKey(att);
-      if (!mentionMap.has(key)) mentionMap.set(key, att);
-      const tokenText = `@${att.title}`;
-      textParts.push(tokenText);
-      segments.push({
-        type: 'mention',
-        attachmentKey: key,
-        label: att.title,
-        kind: att.kind,
-      });
-    } else if ($isLineBreakNode(node)) {
-      textParts.push('\n');
-      pushTextSegment(segments, '\n');
-    } else if ($isTextNode(node)) {
-      const full = node.getTextContent();
-      const start = node.getKey() === anchorPoint.key ? anchorPoint.offset : 0;
-      const end = node.getKey() === focusPoint.key ? focusPoint.offset : full.length;
-      const chunk = full.slice(Math.min(start, end), Math.max(start, end));
-      if (chunk) {
-        textParts.push(chunk);
-        pushTextSegment(segments, chunk);
-      }
-    }
-  }
-
-  return {
-    text: textParts.join(''),
-    segments,
-    mentions: [...mentionMap.values()],
-  };
-}
-
-function appendLinesToParagraphs(root: ReturnType<typeof $getRoot>, text: string) {
-  const lines = text.split('\n');
-  lines.forEach(line => {
-    const para = $createParagraphNode();
-    if (line) para.append($createTextNode(line));
-    root.append(para);
-  });
-}
 
 function detectTriggerInSelection(): ComposerMentionTrigger {
   const selection = $getSelection();
@@ -260,46 +75,6 @@ function extractClipboardFiles(clipboardData: DataTransfer | null): File[] {
   return files;
 }
 
-function removeAdjacentMentionOnBackspace(): boolean {
-  const selection = $getSelection();
-  if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
-  const anchorNode = selection.anchor.getNode();
-  if (selection.anchor.type === 'text' && selection.anchor.offset === 0) {
-    const prev = anchorNode.getPreviousSibling();
-    if ($isMentionNode(prev)) {
-      prev.remove();
-      return true;
-    }
-  } else if ($isElementNode(anchorNode) && selection.anchor.offset > 0) {
-    const prev = anchorNode.getChildAtIndex(selection.anchor.offset - 1);
-    if ($isMentionNode(prev)) {
-      prev.remove();
-      return true;
-    }
-  }
-  return false;
-}
-
-function removeAdjacentMentionOnDelete(): boolean {
-  const selection = $getSelection();
-  if (!$isRangeSelection(selection) || !selection.isCollapsed()) return false;
-  const anchorNode = selection.anchor.getNode();
-  if ($isTextNode(anchorNode) && selection.anchor.offset === anchorNode.getTextContentSize()) {
-    const next = anchorNode.getNextSibling();
-    if ($isMentionNode(next)) {
-      next.remove();
-      return true;
-    }
-  } else if ($isElementNode(anchorNode)) {
-    const next = anchorNode.getChildAtIndex(selection.anchor.offset);
-    if ($isMentionNode(next)) {
-      next.remove();
-      return true;
-    }
-  }
-  return false;
-}
-
 function EditorPlugins({
   editorRef,
   disabled,
@@ -308,25 +83,28 @@ function EditorPlugins({
   onChange,
   onTriggerChange,
   onSubmit,
-  onCancelEdit,
   onPasteFiles,
   onRestoreMentions,
   onEmptyChange,
 }: {
-  editorRef: React.MutableRefObject<LexicalEditor | null>;
+  editorRef?: React.MutableRefObject<LexicalEditor | null>;
   disabled: boolean;
   mentionMenuOpen: boolean;
   onMenuKey?: (action: MenuKeyAction) => void;
   onChange: (snapshot: ComposerSnapshot) => void;
   onTriggerChange: (trigger: ComposerMentionTrigger) => void;
   onSubmit?: (oppositeFollowUp: boolean) => void;
-  onCancelEdit?: () => void;
   onPasteFiles?: (files: File[]) => void;
   onRestoreMentions?: (items: SuperAgentResourceAttachment[]) => void;
   onEmptyChange: (empty: boolean) => void;
 }) {
-  const [editor] = useLexicalComposerContext();
-  editorRef.current = editor;
+  const context = useLexicalComposerContext();
+  const [editor] = context;
+  const handoff = useContext(ComposerHandoff);
+  useLayoutEffect(() => {
+    if (handoff && !handoff.consumed) handoff.editor = context;
+  }, [context, handoff]);
+  if (editorRef) editorRef.current = editor;
 
   const mentionMenuOpenRef = useRef(mentionMenuOpen);
   mentionMenuOpenRef.current = mentionMenuOpen;
@@ -338,8 +116,6 @@ function EditorPlugins({
   onTriggerChangeRef.current = onTriggerChange;
   const onSubmitRef = useRef(onSubmit);
   onSubmitRef.current = onSubmit;
-  const onCancelEditRef = useRef(onCancelEdit);
-  onCancelEditRef.current = onCancelEdit;
   const onPasteFilesRef = useRef(onPasteFiles);
   onPasteFilesRef.current = onPasteFiles;
   const onRestoreMentionsRef = useRef(onRestoreMentions);
@@ -353,9 +129,11 @@ function EditorPlugins({
 
   useEffect(() => {
     let lastTriggerJson = '';
-    return editor.registerUpdateListener(({ editorState }) => {
+    const notify = (editorState: EditorState, insertedUpload = false) => {
       const snap = serializeLexicalEditorState(editorState);
       onEmptyChangeRef.current(snap.text.length === 0 && snap.mentions.length === 0);
+      // Only the upload itself may extend a queued prompt. User edits still cancel it.
+      if (insertedUpload && handoff?.submit != null && !handoff.consumed) handoff.submit = snap.text;
       onChangeRef.current(snap);
       editorState.read(() => {
         if (editor.isComposing()) return;
@@ -366,8 +144,10 @@ function EditorPlugins({
           onTriggerChangeRef.current(trig);
         }
       });
-    });
-  }, [editor]);
+    };
+    if (handoff?.editor && !handoff.consumed) notify(editor.getEditorState());
+    return editor.registerUpdateListener(({ editorState, tags }) => notify(editorState, tags.has(HANDOFF_UPLOAD_TAG)));
+  }, [editor, handoff]);
 
   useEffect(() => {
     const cleanups = [
@@ -380,36 +160,6 @@ function EditorPlugins({
           return false;
         },
         COMMAND_PRIORITY_LOW,
-      ),
-      editor.registerCommand(
-        KEY_ARROW_DOWN_COMMAND,
-        event => {
-          if (!mentionMenuOpenRef.current) return false;
-          event?.preventDefault();
-          onMenuKeyRef.current?.('down');
-          return true;
-        },
-        COMMAND_PRIORITY_HIGH,
-      ),
-      editor.registerCommand(
-        KEY_ARROW_UP_COMMAND,
-        event => {
-          if (!mentionMenuOpenRef.current) return false;
-          event?.preventDefault();
-          onMenuKeyRef.current?.('up');
-          return true;
-        },
-        COMMAND_PRIORITY_HIGH,
-      ),
-      editor.registerCommand(
-        KEY_TAB_COMMAND,
-        event => {
-          if (!mentionMenuOpenRef.current) return false;
-          event?.preventDefault();
-          onMenuKeyRef.current?.('confirm');
-          return true;
-        },
-        COMMAND_PRIORITY_HIGH,
       ),
       editor.registerCommand(
         KEY_ENTER_COMMAND,
@@ -426,84 +176,6 @@ function EditorPlugins({
             return true;
           }
           return false;
-        },
-        COMMAND_PRIORITY_HIGH,
-      ),
-      editor.registerCommand(
-        KEY_ESCAPE_COMMAND,
-        event => {
-          if (mentionMenuOpenRef.current) {
-            event?.preventDefault();
-            onMenuKeyRef.current?.('escape');
-            return true;
-          }
-          if (onCancelEditRef.current) {
-            event?.preventDefault();
-            onCancelEditRef.current();
-            return true;
-          }
-          return false;
-        },
-        COMMAND_PRIORITY_HIGH,
-      ),
-      editor.registerCommand(
-        KEY_BACKSPACE_COMMAND,
-        event => {
-          if (removeAdjacentMentionOnBackspace()) {
-            event?.preventDefault();
-            return true;
-          }
-          return false;
-        },
-        COMMAND_PRIORITY_HIGH,
-      ),
-      editor.registerCommand(
-        KEY_DELETE_COMMAND,
-        event => {
-          if (removeAdjacentMentionOnDelete()) {
-            event?.preventDefault();
-            return true;
-          }
-          return false;
-        },
-        COMMAND_PRIORITY_HIGH,
-      ),
-      editor.registerCommand(
-        COPY_COMMAND,
-        event => {
-          const clipboardData = event && 'clipboardData' in event ? event.clipboardData : null;
-          if (!clipboardData) return false;
-          const selection = $getSelection();
-          if (!$isRangeSelection(selection) || selection.isCollapsed()) return false;
-          const slice = serializeSelectionSlice(selection);
-          if (!slice) return false;
-          event!.preventDefault();
-          clipboardData.setData('text/plain', slice.text);
-          clipboardData.setData(
-            COMPOSER_FRAGMENT_MIME,
-            JSON.stringify({ segments: slice.segments, mentions: slice.mentions }),
-          );
-          return true;
-        },
-        COMMAND_PRIORITY_HIGH,
-      ),
-      editor.registerCommand(
-        CUT_COMMAND,
-        event => {
-          const clipboardData = event && 'clipboardData' in event ? event.clipboardData : null;
-          if (!clipboardData) return false;
-          const selection = $getSelection();
-          if (!$isRangeSelection(selection) || selection.isCollapsed()) return false;
-          const slice = serializeSelectionSlice(selection);
-          if (!slice) return false;
-          event!.preventDefault();
-          clipboardData.setData('text/plain', slice.text);
-          clipboardData.setData(
-            COMPOSER_FRAGMENT_MIME,
-            JSON.stringify({ segments: slice.segments, mentions: slice.mentions }),
-          );
-          selection.removeText();
-          return true;
         },
         COMMAND_PRIORITY_HIGH,
       ),
@@ -548,7 +220,7 @@ function EditorPlugins({
                 return true;
               }
             } catch {
-              /* fallback to default paste */
+              // fail-open: Malformed clipboard metadata still allows a plain text paste.
             }
           }
 
@@ -572,43 +244,43 @@ function EditorPlugins({
   return null;
 }
 
-export const ComposerPromptEditor = forwardRef<
-  ComposerPromptEditorHandle,
-  {
-    ariaLabel: string;
-    placeholder: string;
-    disabled?: boolean;
-    mentionMenuOpen?: boolean;
-    onMenuKey?: (action: MenuKeyAction) => void;
-    onChange: (snapshot: ComposerSnapshot) => void;
-    onTriggerChange: (trigger: ComposerMentionTrigger) => void;
-    onSubmit?: (oppositeFollowUp: boolean) => void;
-    onCancelEdit?: () => void;
-    onPasteFiles?: (files: File[]) => void;
-    onRestoreMentions?: (items: SuperAgentResourceAttachment[]) => void;
-    onOpenMention?: (item: SuperAgentResourceAttachment) => void;
-  }
->(function ComposerPromptEditor(
-  {
-    ariaLabel,
-    placeholder,
-    disabled = false,
-    mentionMenuOpen = false,
-    onMenuKey,
-    onChange,
-    onTriggerChange,
-    onSubmit,
-    onCancelEdit,
-    onPasteFiles,
-    onRestoreMentions,
-    onOpenMention,
-  },
-  ref,
-) {
-  const editorRef = useRef<LexicalEditor | null>(null);
+type ComposerExample = {
+  text: string;
+  hint: string;
+  onAccept?: () => void;
+};
+
+export type ComposerPromptEditorProps = {
+  ariaLabel: string;
+  placeholder: string;
+  example?: ComposerExample;
+  disabled?: boolean;
+  mentionMenuOpen?: boolean;
+  onMenuKey?: (action: MenuKeyAction) => void;
+  onChange: (snapshot: ComposerSnapshot) => void;
+  onTriggerChange: (trigger: ComposerMentionTrigger) => void;
+  onSubmit?: (oppositeFollowUp: boolean) => void;
+  onPasteFiles?: (files: File[]) => void;
+  onRestoreMentions?: (items: SuperAgentResourceAttachment[]) => void;
+  editorRef?: React.MutableRefObject<LexicalEditor | null>;
+  children?: React.ReactNode;
+};
+
+// The workspace adds menu navigation, structured editing and clipboard commands
+// to the same editor. History and input handling are live from the first key.
+export function ComposerPromptEditor({
+  editorRef, children, ariaLabel, placeholder, example, disabled = false, mentionMenuOpen = false,
+  onMenuKey, onChange, onTriggerChange, onSubmit, onPasteFiles, onRestoreMentions,
+}: ComposerPromptEditorProps) {
+  const handoff = useContext(ComposerHandoff);
+  const [transfer] = useState(() => handoff && !handoff.consumed ? handoff : null);
+  const [existing] = useState(() => transfer?.editor);
   const [isEmpty, setIsEmpty] = useState(true);
 
-  const initialConfig = useMemo(
+  const visibleExample = isEmpty && !disabled ? example : undefined;
+  const tabExample = mentionMenuOpen ? undefined : visibleExample;
+
+  const [initialConfig] = useState(
     () => ({
       namespace: 'OpenMotionSuperAgentComposer',
       nodes: [MentionNode],
@@ -620,251 +292,62 @@ export const ComposerPromptEditor = forwardRef<
         console.error('SuperAgent Composer Error:', error);
       },
     }),
-    [],
   );
 
-  const mentionContextValue = useMemo(
-    () => ({ onOpenMention }),
-    [onOpenMention],
+  const plugins = (
+    <>
+      <PlainTextPlugin
+        contentEditable={
+          <ContentEditable
+            className="om-sa-composer-editor"
+            aria-label={ariaLabel}
+            aria-multiline="true"
+            aria-disabled={disabled ? 'true' : undefined}
+            aria-keyshortcuts={tabExample ? 'Tab' : undefined}
+            aria-description={tabExample ? `${tabExample.text} ${tabExample.hint}` : visibleExample?.text}
+            data-placeholder={example?.text ?? placeholder}
+            spellCheck
+          />
+        }
+        placeholder={
+          <div className="om-sa-composer-placeholder" aria-hidden="true">
+            {visibleExample ? (
+              <>
+                <span className="om-sa-example-text">{visibleExample.text}</span>
+                {tabExample && (
+                  <span className="om-sa-example-hint">
+                    {tabExample.hint.split(/(\bTab\b)/).map((part, index) =>
+                      part === 'Tab' ? <kbd className="ui-kbd" key={index}>{part}</kbd> : part
+                    )}
+                  </span>
+                )}
+              </>
+            ) : placeholder}
+          </div>
+        }
+        ErrorBoundary={LexicalErrorBoundary}
+      />
+      <HistoryPlugin externalHistoryState={transfer?.history} />
+      <EditorPlugins
+        editorRef={editorRef}
+        disabled={disabled}
+        mentionMenuOpen={mentionMenuOpen}
+        onMenuKey={onMenuKey}
+        onChange={onChange}
+        onTriggerChange={onTriggerChange}
+        onSubmit={onSubmit}
+        onPasteFiles={onPasteFiles}
+        onRestoreMentions={onRestoreMentions}
+        onEmptyChange={setIsEmpty}
+      />
+      {children}
+    </>
   );
-
-  useImperativeHandle(
-    ref,
-    () => ({
-      focus() {
-        const editor = editorRef.current;
-        if (!editor) return;
-        editor.getRootElement()?.focus();
-        editor.focus();
-      },
-      clear() {
-        const editor = editorRef.current;
-        if (!editor) return;
-        const wasFocused = editor.getRootElement() === document.activeElement;
-        editor.update(
-          () => {
-            const root = $getRoot();
-            root.clear();
-            const para = $createParagraphNode();
-            root.append(para);
-            if (wasFocused) para.selectEnd();
-            else $setSelection(null);
-          },
-          { discrete: true },
-        );
-        editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-        setIsEmpty(true);
-      },
-      clearTrigger() {
-        const editor = editorRef.current;
-        if (!editor) return;
-        editor.update(() => {
-          const selection = $getSelection();
-          if (!$isRangeSelection(selection) || !selection.isCollapsed()) return;
-          const anchorNode = selection.anchor.getNode();
-          if (!$isTextNode(anchorNode)) return;
-          const full = anchorNode.getTextContent();
-          const offset = selection.anchor.offset;
-          const before = full.slice(0, offset);
-          const atMatched = /(?:^|([^A-Za-z0-9_]))@([^\s@]{0,64})$/.exec(before);
-          const slashMatched = atMatched ? null : /(?:^|(\s))\/([^\s/]{0,40})$/.exec(before);
-          const matched = atMatched ?? slashMatched;
-          if (!matched) return;
-          const tokenStart = matched.index + (matched[1] ? matched[1].length : 0);
-          const nextText = full.slice(0, tokenStart) + full.slice(offset);
-          anchorNode.setTextContent(nextText);
-          anchorNode.select(tokenStart, tokenStart);
-        });
-      },
-      getSnapshot() {
-        const editor = editorRef.current;
-        if (!editor) return { text: '', segments: [], mentions: [] };
-        return serializeLexicalEditorState(editor.getEditorState());
-      },
-      appendPrompt(prompt: string) {
-        const editor = editorRef.current;
-        if (!editor || !editor.isEditable()) return;
-        editor.getRootElement()?.focus();
-        const { text } = serializeLexicalEditorState(editor.getEditorState());
-        editor.update(() => {
-          const root = $getRoot();
-          if (!text.includes(prompt)) {
-            if (text) root.append($createParagraphNode());
-            else root.clear();
-            appendLinesToParagraphs(root, prompt);
-          }
-          root.selectEnd();
-        }, { discrete: true, tag: HISTORY_PUSH_TAG });
-      },
-      setPlainText(text: string) {
-        const editor = editorRef.current;
-        if (!editor) return;
-        editor.update(() => {
-          const root = $getRoot();
-          root.clear();
-          appendLinesToParagraphs(root, text);
-          root.selectEnd();
-        });
-      },
-      setStructuredContent(text, segments, attachments = []) {
-        const editor = editorRef.current;
-        if (!editor) return;
-        const byKey = new Map(attachments.map(item => [resourceAttachmentKey(item), item]));
-        editor.update(() => {
-          const root = $getRoot();
-          root.clear();
-          if (!segments?.length) {
-            appendLinesToParagraphs(root, text);
-            root.selectEnd();
-            return;
-          }
-          let para = $createParagraphNode();
-          root.append(para);
-          for (const seg of segments) {
-            if (seg.type === 'mention') {
-              const att = byKey.get(seg.attachmentKey);
-              if (att) {
-                para.append($createMentionNode(att));
-              } else {
-                para.append($createTextNode(`@${seg.label}`));
-              }
-            } else if (seg.text) {
-              const lines = seg.text.split('\n');
-              lines.forEach((line, idx) => {
-                if (idx > 0) {
-                  para = $createParagraphNode();
-                  root.append(para);
-                }
-                if (line) para.append($createTextNode(line));
-              });
-            }
-          }
-          para.selectEnd();
-        });
-      },
-      insertMention(item, opts) {
-        const editor = editorRef.current;
-        if (!editor) return;
-        editor.update(() => {
-          let selection = $getSelection();
-          if (!$isRangeSelection(selection)) {
-            $getRoot().selectEnd();
-            selection = $getSelection();
-          }
-          if (!$isRangeSelection(selection)) return;
-
-          if (opts?.replaceTrigger) {
-            const anchorNode = selection.anchor.getNode();
-            if (selection.isCollapsed() && $isTextNode(anchorNode)) {
-              const full = anchorNode.getTextContent();
-              const offset = selection.anchor.offset;
-              const before = full.slice(0, offset);
-              const matched = /(?:^|([^A-Za-z0-9_]))@([^\s@]{0,64})$/.exec(before);
-              if (matched) {
-                const tokenStart = matched.index + (matched[1] ? matched[1].length : 0);
-                const nextText = full.slice(0, tokenStart) + full.slice(offset);
-                const beforeText = full.slice(0, tokenStart);
-                const afterText = full.slice(offset);
-                const mentionNode = $createMentionNode(item);
-                const trailingSpace = $createTextNode(afterText.startsWith(' ') ? '' : ' ');
-
-                if (!nextText) {
-                  anchorNode.replace(mentionNode);
-                  if (trailingSpace.getTextContent()) {
-                    mentionNode.insertAfter(trailingSpace);
-                    trailingSpace.selectEnd();
-                  } else {
-                    mentionNode.selectNext();
-                  }
-                  return;
-                }
-
-                anchorNode.setTextContent(beforeText);
-                if (beforeText) {
-                  anchorNode.insertAfter(mentionNode);
-                } else {
-                  anchorNode.replace(mentionNode);
-                }
-                const afterNode = afterText ? $createTextNode(afterText) : null;
-                if (trailingSpace.getTextContent()) {
-                  mentionNode.insertAfter(trailingSpace);
-                  if (afterNode) trailingSpace.insertAfter(afterNode);
-                  trailingSpace.selectEnd();
-                } else if (afterNode) {
-                  mentionNode.insertAfter(afterNode);
-                  afterNode.select(0, 0);
-                } else {
-                  mentionNode.selectNext();
-                }
-                return;
-              }
-            }
-          }
-
-          const mentionNode = $createMentionNode(item);
-          const trailingSpace = $createTextNode(' ');
-          selection.insertNodes([mentionNode, trailingSpace]);
-          trailingSpace.selectEnd();
-        });
-      },
-      removeMentionByKey(attachmentKey) {
-        const editor = editorRef.current;
-        if (!editor) return;
-        editor.update(() => {
-          const visit = (nodes: LexicalNode[]) => {
-            for (const node of nodes) {
-              if ($isMentionNode(node) && resourceAttachmentKey(node.getAttachment()) === attachmentKey) {
-                node.remove();
-              } else if ($isElementNode(node)) {
-                visit(node.getChildren());
-              }
-            }
-          };
-          visit($getRoot().getChildren());
-        });
-      },
-    }),
-    [],
-  );
-
   return (
-    <MentionEditorContext.Provider value={mentionContextValue}>
-      <div className="om-sa-composer-editor-shell" data-empty={isEmpty || undefined} data-disabled={disabled || undefined}>
-        <LexicalComposer initialConfig={initialConfig}>
-          <PlainTextPlugin
-            contentEditable={
-              <ContentEditable
-                className="om-sa-composer-editor"
-                aria-label={ariaLabel}
-                aria-multiline="true"
-                aria-disabled={disabled ? 'true' : undefined}
-                data-placeholder={placeholder}
-                spellCheck
-              />
-            }
-            placeholder={
-              <div className="om-sa-composer-placeholder" aria-hidden="true">
-                {placeholder}
-              </div>
-            }
-            ErrorBoundary={LexicalErrorBoundary}
-          />
-          <HistoryPlugin />
-          <EditorPlugins
-            editorRef={editorRef}
-            disabled={disabled}
-            mentionMenuOpen={mentionMenuOpen}
-            onMenuKey={onMenuKey}
-            onChange={onChange}
-            onTriggerChange={onTriggerChange}
-            onSubmit={onSubmit}
-            onCancelEdit={onCancelEdit}
-            onPasteFiles={onPasteFiles}
-            onRestoreMentions={onRestoreMentions}
-            onEmptyChange={setIsEmpty}
-          />
-        </LexicalComposer>
-      </div>
-    </MentionEditorContext.Provider>
+    <div className="om-sa-composer-editor-shell" data-empty={isEmpty || undefined} data-disabled={disabled || undefined}>
+      {existing
+        ? <LexicalComposerContext.Provider value={existing}>{plugins}</LexicalComposerContext.Provider>
+        : <LexicalComposer initialConfig={initialConfig}>{plugins}</LexicalComposer>}
+    </div>
   );
-});
+}

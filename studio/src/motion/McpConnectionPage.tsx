@@ -26,7 +26,6 @@ import { McpHeroAmbientCanvas } from './McpHeroAmbientCanvas';
 import { McpHeroShowcaseStage } from './McpHeroShowcaseStage';
 import { McpHostedGameFaq, McpHostedGameSteps } from './McpHostedGameGuide';
 import { McpManualConfiguration } from './McpManualConfiguration';
-import { McpSiteFooter } from './McpSiteFooter';
 import { McpTemplateShowcase } from './McpTemplateShowcase';
 import { McpTiltCard } from './McpTiltCard';
 import { mcpCapabilities, mcpScenarios, platformExportExample, searchRecoveryExample } from './mcpCapabilities';
@@ -34,6 +33,7 @@ import { cloudMcpBenefits, cloudMcpCapabilities, cloudMcpFaq } from './mcpCloudG
 import { mcpClients as clients, supportsConnection, supportsLocalConnection, type McpClient } from './mcpClients';
 import { readMcpGalleryPosition } from './mcpGallery';
 import { mcpAdvantagePillars, mcpQuickFaq, type McpCaseTarget } from './mcpShowcaseData';
+import { SiteFooter, type SiteFooterNavigation } from './SiteFooter';
 import * as tracking from './pageTracking';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
@@ -92,6 +92,7 @@ export function McpConnectionPage({
   projectId,
   breadcrumb,
   inSettings = false,
+  footerNav,
 }: {
   openLibrary: WorkspaceChrome['openLibrary'];
   openProviders: (provider?: string) => void;
@@ -103,6 +104,7 @@ export function McpConnectionPage({
   projectId?: string;
   breadcrumb?: ReactNode;
   inSettings?: boolean;
+  footerNav?: SiteFooterNavigation;
 }) {
   const { t, locale } = useI18n();
   const toast = useToast();
@@ -794,15 +796,23 @@ export function McpConnectionPage({
       </div>}
 
       {!inSettings && !hostedGame && (
-        <McpSiteFooter
-          community={community}
-          onScrollTo={scrollTo}
-          onOpenSkill={skillId => openSkill('mcp_footer', skillId)}
+        <SiteFooter
+          active={false}
+          onNavigate={footerNav?.onNavigate}
+          onChooseStudio={footerNav?.onChooseStudio}
+          onModelHub={footerNav?.onModelHub}
+          onOpenAgent={footerNav?.onOpenAgent}
+          onBrandKit={footerNav?.onBrandKit}
+          onMcp={() => scrollTo('mcp-title')}
+          onStartScenario={footerNav?.onStartScenario}
+          onOpenScenarioHub={footerNav?.onOpenScenarioHub}
           onOpenLibrary={openLibrary('mcp_footer')}
           onOpenProviders={modelProvidersEnabled ? openProviders('mcp_footer') : undefined}
-          onCommunityClick={() => click('mcp_footer', 'community')}
-          onDocClick={doc => docLink('mcp_footer', doc)()}
-          onReportIssue={() => click('mcp_footer', 'report_issue')}
+          onTrack={(element, target) => {
+            if (element === 'template_library' || element === 'open_providers' || element === 'open_mcp') return;
+            const sectionId = target?.studio ?? target?.scene ?? target?.navTarget;
+            click('mcp_footer', element, sectionId ? { section_id: sectionId } : {});
+          }}
         />
       )}
 

@@ -2,7 +2,9 @@ import { Button } from 'open-design-ui/button';
 import type { GenerationJob, Modality } from '../../../../shared/gateway';
 import { cleanBillingUrl } from '../../../../shared/product-identity';
 import { useI18n } from '../../i18n/I18n';
-import { openExternalUrl } from '../../utils/platformHost';
+import { isDesktopApp, openExternalUrl } from '../../utils/platformHost';
+import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount } from '../accountOffer';
+import { useCloudWebMode } from '../entitlementModalBus';
 import { jobErrorCode } from '../jobErrors';
 import { newTrackingId, reportEntitlementGateClick } from '../pageTracking';
 import type { Fields } from '../reporting';
@@ -60,6 +62,7 @@ export function FailureCardGateButton({
   onOpenBilling?: () => void;
 }) {
   const { t } = useI18n();
+  const cloudWeb = useCloudWebMode();
   const chrome = useOptionalWorkspaceChrome();
   const openBilling = onOpenBilling ?? chrome?.openSubscriptionSettings ?? chrome?.openAccountSettings;
   const resolved = resolveFailureCardGate(job, { pageName, studioId, fallbackModality });
@@ -84,7 +87,17 @@ export function FailureCardGateButton({
         });
         if (billingOverdue) {
           if (openBilling) openBilling();
-          else void openExternalUrl(cleanBillingUrl('d')).catch(() => {});
+          else if (cloudWeb && !isDesktopApp() && getHostedSubscriptionAccount()?.authMode !== 'dev') {
+            const url = buildCloudSubscriptionUrl(
+              { hookId, entryId, studioId: effectiveStudioId, modality },
+              getHostedSubscriptionAccount(),
+              { requireAuth: true },
+            );
+            const page = window.open(url, '_blank');
+            if (page) page.opener = null;
+          } else {
+            void openExternalUrl(cleanBillingUrl('d')).catch(() => {});
+          }
           return;
         }
         openMonetizationGate({

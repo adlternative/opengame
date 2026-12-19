@@ -25,6 +25,34 @@ afterEach(() => {
 });
 
 describe('SocialPackStep', () => {
+  it('uses the saved public source instead of a local page preview and labels template drafts honestly', async () => {
+    const pageUrl = 'https://shopping.naver.com/window-products/beauty/6816501251';
+    const run = makeBaseRun('black-friday', { brief: { productName: 'Manual product', idea: 'Manual benefit', pageUrl }, steps: { 'detail-page': { links: { designProjectId: 'local-project' } } } });
+    const { props, mocks } = createStepProps('black-friday', 'social', { run });
+    const mounted = await mountStep(<SocialPackStep {...props} />);
+    try {
+      expect(mounted.container.textContent).toContain('Local template copy (no AI)');
+      const draftBtn = Array.from(mounted.container.querySelectorAll('button')).find(button => button.textContent?.includes('Generate posts'))!;
+      await act(async () => { draftBtn.click(); });
+      const args = mocks.mutate.mock.calls.find(call => call[0] === 'social-draft:social:v0')![2];
+      expect(JSON.stringify(args)).toContain(pageUrl);
+      expect(JSON.stringify(args)).toContain('Manual benefit');
+      expect(JSON.stringify(args)).not.toMatch(/localhost|127\.0\.0\.1|BF2026|HolidayDeals|LimitedOffer|\$79/);
+    } finally { await mounted.unmount(); }
+  });
+
+  it('warns about legacy local links without rewriting the saved post on mount', async () => {
+    const iteration: StepIteration = { id: 'old-copy', number: 1, createdAt: 0, source: 'local', inputs: [], outputs: [{ type: 'social', posts: [{ id: 'old', platform: 'x', text: 'Original http://localhost:5173/page', link: 'http://localhost:5173/page', hashtags: [], mediaPoolItemIds: [], aspect: '16:9' }] }] };
+    const run = makeBaseRun('black-friday', { steps: { social: { iterations: [iteration], activeIterationId: iteration.id } } });
+    const { props, mocks } = createStepProps('black-friday', 'social', { run });
+    const mounted = await mountStep(<SocialPackStep {...props} />);
+    try {
+      expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain('original version is retained');
+      expect(mocks.mutate).not.toHaveBeenCalled();
+      expect(iteration.outputs[0]).toEqual(run.steps.social.iterations[0].outputs[0]);
+    } finally { await mounted.unmount(); }
+  });
+
   it('plays the pinned lead video and switches the preview when media is reordered', async () => {
     const video: PoolItem = {
       id: 'video', kind: 'video', label: 'Vertical film', source: 'agent',

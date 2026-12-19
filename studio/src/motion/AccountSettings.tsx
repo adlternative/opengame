@@ -1,4 +1,8 @@
-import { parseSignupGrant, type SignupGrant } from '../../../shared/signup-grant';
+import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
+import { takeBillingAccountRefresh } from './billingReturn';
+import { motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
+import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
+import { parseSignupGrant } from '../../../shared/signup-grant';
 import {
   dispatchCloudSignOutAccountChanged,
   hasDocumentCloudAuthMeta,
@@ -11,7 +15,10 @@ import {
   useIsKnownCloudGuest,
 } from '../utils/cloudRuntime';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { markOdSilentSignInResolved, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
+import {
+  beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout,
+  resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible,
+} from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
 import { markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
@@ -19,6 +26,7 @@ import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
 import { trackV2ElementViewedWithEntryId } from './trackingV2';
 import { startAccountLogin } from './accountLogin';
+import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -81,76 +89,7 @@ function formatTokenDate(value: string | null): string {
   return parsed.toISOString().slice(0, 10);
 }
 
-/** Free and Go accounts are guided to Plus; other plans, unknown billing and signed-out accounts are not. */
-export interface CloudWorkspaceSummary {
-  id: string;
-  slug: string;
-  name: string;
-  role: 'owner' | 'admin' | 'editor' | 'viewer';
-  externalWorkspaceId?: string | null;
-}
-
-export interface CloudAccountSummary extends AccountSummary {
-  userId?: string;
-  appUserId?: string | null;
-  authMode?: 'oidc' | 'dev';
-  authMethod?: 'session_cookie' | 'pat' | 'oauth_bearer' | 'oidc_jwt' | 'dev_bypass';
-  upgradeHandoffEnabled?: boolean;
-  patAuthEnabled?: boolean;
-  activeWorkspace?: CloudWorkspaceSummary | null;
-  workspaces?: CloudWorkspaceSummary[];
-  mediaEntitlement?: 'included' | 'not-included' | 'unknown';
-  signupGrant?: SignupGrant | null;
-  modelGateway?: {
-    provider: string;
-    mode: 'opendesign' | 'mock';
-    availableModelCount?: number;
-  };
-}
-
-interface CloudSummaryApiResponse {
-  authenticated?: boolean;
-  authMode?: 'oidc' | 'dev';
-  authMethod?: CloudAccountSummary['authMethod'];
-  upgradeHandoffEnabled?: boolean;
-  patAuthEnabled?: boolean;
-  consoleUrl?: string;
-  user?: {
-    id?: string;
-    appUserId?: string | null;
-    email?: string | null;
-    displayName?: string | null;
-    name?: string | null;
-    avatarUrl?: string | null;
-    planTier?: string | null;
-  } | null;
-  activeWorkspace?: CloudWorkspaceSummary | null;
-  workspaces?: CloudWorkspaceSummary[];
-  billing?: {
-    plan?: string;
-    mediaEntitlement?: 'included' | 'not-included' | 'unknown';
-    hasBalance?: boolean;
-    signupGrant?: unknown;
-    balanceUsd?: number | null;
-    billingInterval?: 'month' | 'year';
-    unavailable?: boolean;
-  };
-  modelGateway?: {
-    provider: string;
-    mode: 'opendesign' | 'mock';
-    availableModelCount?: number;
-  };
-  // Legacy AccountSummary fields (accepted for mocked unit tests)
-  state?: AccountSummary['state'];
-  plan?: string;
-  balance?: string | number | null;
-  billingInterval?: AccountSummary['billingInterval'];
-  quota?: AccountSummary['quota'];
-  billingUnavailable?: boolean;
-  billingError?: { status: number; code?: string };
-  error?: string;
-  errorCode?: AccountSummary['errorCode'];
-}
+export type { CloudAccountSummary, CloudWorkspaceSummary } from './cloudAccountTypes';
 
 function normalizeBalance(value: string | number | null | undefined): string | null | undefined {
   if (value === undefined || value === null) return value;
@@ -214,7 +153,7 @@ function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAccountSumm
   };
 }
 
-export type ResolutionTier = '1K' | '2K' | '4K';
+export type { ResolutionTier };
 
 const RESOLUTION_RANK: Record<ResolutionTier, number> = { '1K': 1, '2K': 2, '4K': 4 };
 
@@ -243,14 +182,7 @@ export function parseResolutionTier(value: unknown): ResolutionTier | undefined 
 
 export function imageResolutionCap(account: CloudAccountSummary | null | undefined, modelId?: string): ResolutionTier | undefined {
   if (account?.state !== 'signed-in' || account.billingUnavailable) return undefined;
-  const plan = account.plan?.trim().toLowerCase();
-  if (!plan) return undefined;
-  if (plan === 'plus' || plan === 'go plus' || plan === 'go_plus') {
-    return modelId && /gpt[-_\s]?image[-_\s]?2\.0|gpt[-_\s]?2\.0/i.test(modelId) ? '2K' : '1K';
-  }
-  if (plan === 'pro' || plan === 'go pro' || plan === 'go_pro') return '2K';
-  if (plan === 'max' || plan === 'go max' || plan === 'go_max') return '4K';
-  return undefined;
+  return imageResolutionCapForPlan(account.plan, modelId);
 }
 
 export function exceedsResolutionCap(selectedResolution: unknown, cap: ResolutionTier | undefined): boolean {
@@ -391,7 +323,8 @@ const hostedAccountListeners = new Set<() => void>();
 function publishHostedAccount(value: CloudAccountSummary | null) {
   if (value?.state === 'signed-in') {
     markOdSilentSignInResolved();
-    resetOdSilentSignInAfterSignIn();
+    // A cached summary or focus refresh cannot undo a lane logout.
+    if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
   }
   hostedAccountSummary = value;
   setHostedSubscriptionAccount(value);
@@ -616,6 +549,7 @@ async function readHostedAccountSummaryWithRaw(
   coalesce: boolean,
   knownGuest = false,
   stamp?: CloudSummaryEpochStamp,
+  pending = pendingGameLogout(),
 ): Promise<{ account: CloudAccountSummary; raw: CloudSummaryApiResponse | null; isBilling: boolean; silentSignedIn: boolean }> {
   let signedOut = DEFAULT_CLOUD_GUEST_ACCOUNT;
   if (!knownGuest) {
@@ -626,6 +560,7 @@ async function readHostedAccountSummaryWithRaw(
       if (account.state !== 'signed-out' || account.authMode === 'dev') {
         return { account, raw, isBilling: fromBilling, silentSignedIn: false };
       }
+      if (pending && raw.authenticated === false) finishLaneLogout(pending.raw);
       // Clear cached settled summaries without bumping epochs so the caller's own
       // `superseded()` check does not discard this `signed-out` result.
       recentCloudAccountSummary = null;
@@ -633,6 +568,7 @@ async function readHostedAccountSummaryWithRaw(
       signedOut = account;
     } catch (error) {
       if (!(error instanceof Error && 'status' in error && error.status === 401)) throw error;
+      if (pending) finishLaneLogout(pending.raw);
       recentCloudAccountSummary = null;
       recentCloudBillingSummary = null;
     }
@@ -694,6 +630,11 @@ subscribeRemoteAccountChange(change => {
     markAuthenticatedSession(false);
     markHostedAccountSignedOut();
     resetMotionTrackingIdentity();
+    // The originating tab has already purged origin-wide storage. Leave any
+    // open private route in this tab as well after the synchronous invalidation.
+    if (!isDesktopApp()) queueMicrotask(() => {
+      if (getPrivateSwrIdentity() === null) redirectAfterLogout();
+    });
   } else if (change === 'scope-cleared') {
     // A 401 or an identity transition can clear the scope before a verified account
     // summary arrives. Hide the previous account immediately without opting out of sign-in.
@@ -709,18 +650,29 @@ subscribeRemoteAccountChange(change => {
 });
 
 /**
- * Sign out of the hosted cloud session via `/auth/logout` and clear all client-side
+ * Sign out of the hosted cloud session and clear all client-side
  * session, One Tap / silent sign-in, SWR cache, and tracking identity state.
  */
 export async function signOutHostedAccount(options?: { skipProviderRefresh?: boolean }): Promise<CloudAccountSummary> {
+  const pending = beginLaneLogout(hostedAccountSummary?.userId);
   const response = await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
   if (!response.ok) throw new Error('Could not sign out');
+  if (pending) {
+    const result = await response.json().catch(cause => {
+      throw new Error('Could not sign out', { cause });
+    });
+    if (result?.ok !== true) throw new Error('Could not sign out');
+  }
+  finishLaneLogout(pending);
   suppressOneTapAfterConfirmedLogout();
   markAuthenticatedSession(false);
   markHostedAccountSignedOut();
   resetMotionTrackingIdentity();
   if (!options?.skipProviderRefresh) notifyProvidersChanged();
   dispatchCloudSignOutAccountChanged();
+  // The hosted web root is the existing guest landing. Replace the private
+  // page only after the session and client-side account state are retired.
+  if (!isDesktopApp()) redirectAfterLogout();
   return DEFAULT_CLOUD_GUEST_ACCOUNT;
 }
 
@@ -731,6 +683,7 @@ export async function signOutHostedAccount(options?: { skipProviderRefresh?: boo
  */
 export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummary | null> {
   const change = ++hostedAccountChange;
+  const pending = pendingGameLogout();
   invalidateCloudBillingSummary();
   try {
     const raw = await gatewayRequest<CloudSummaryApiResponse>(
@@ -754,6 +707,7 @@ export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummar
       userId: value.userId ?? value.user?.email ?? 'signed-in',
       workspaceId: value.activeWorkspace?.id ?? 'default',
     });
+    if (motionLaneEnabled()) resetOdSilentSignInAfterSignIn(pending, value.userId);
     publishHostedAccount(value);
     notifyProvidersChanged();
     return value;
@@ -769,6 +723,7 @@ export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummar
  */
 export async function probeHostedAccountAfterSignIn(): Promise<CloudAccountSummary | null> {
   const change = hostedAccountChange;
+  const pending = pendingGameLogout();
   try {
     const response = await fetch('/auth/session', {
       method: 'GET',
@@ -776,11 +731,18 @@ export async function probeHostedAccountAfterSignIn(): Promise<CloudAccountSumma
       cache: 'no-store',
     });
     if (change !== hostedAccountChange) return null;
+    if (pending && response.status === 401) {
+      finishLaneLogout(pending.raw);
+      return null;
+    }
     if (response.ok) {
       const data = (await response.json().catch(() => null)) as { authenticated?: unknown } | null;
       if (change !== hostedAccountChange) return null;
       if (typeof data?.authenticated === 'boolean') {
-        if (!data.authenticated) return null;
+        if (!data.authenticated) {
+          if (pending) finishLaneLogout(pending.raw);
+          return null;
+        }
         return syncHostedAccountAfterSignIn();
       }
     }
@@ -808,6 +770,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, [updateAccount]);
   const refresh = useCallback(async (billing = false, coalesce = false, knownGuest = false) => {
     const current = ++request.current;
+    const pending = cloud ? pendingGameLogout() : null;
     const change = hostedAccountChange;
     const stamp: CloudSummaryEpochStamp = {
       accountEpoch: cloudAccountEpoch,
@@ -825,7 +788,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       let cacheAsBilling = false;
       let silentSignedIn = false;
       if (cloud) {
-        const result = await readHostedAccountSummaryWithRaw(billing, coalesce, knownGuest, stamp);
+        const result = await readHostedAccountSummaryWithRaw(billing, coalesce, knownGuest, stamp, pending);
         value = result.account;
         rawForCache = result.raw;
         cacheAsBilling = result.isBilling;
@@ -854,6 +817,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       }
       updateAccount(value); setError(false);
       if (identityChanged) {
+        if (motionLaneEnabled() && value.state === 'signed-in' && rawForCache?.authenticated === true) {
+          resetOdSilentSignInAfterSignIn(pending, value.userId);
+        }
         hostedAccountChange++;
         invalidateCloudAccountSummary();
         invalidateCloudBillingSummary();
@@ -884,7 +850,8 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   useEffect(() => {
     if (!enabled) return;
     if (eager) {
-      void refresh(false, true, cloud && isKnownCloudGuest());
+      const returning = cloud && takeBillingAccountRefresh();
+      void refresh(returning, true, !returning && cloud && isKnownCloudGuest());
     }
     const update = (event: Event) => {
       if (cloud && isCloudSignOutDispatch()) return;

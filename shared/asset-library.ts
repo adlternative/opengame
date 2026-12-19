@@ -1,3 +1,4 @@
+import { LEGACY_API_PREFIX } from './api-paths.ts';
 import type { AudioKind } from './audio-kind.ts';
 import type { Modality } from './gateway.ts';
 
@@ -70,7 +71,9 @@ export type AssetListInput = {
   sort?: 'newest' | 'oldest' | 'name'; offset?: number; limit?: number;
 };
 export const assetVersion = (asset: LibraryAsset, versionId = asset.currentVersionId) => asset.versions.find(version => version.id === versionId);
-export const assetMediaUrl = (assetId: string, versionId: string) => `/motion-api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/file`;
+const assetVersionPath = (assetId: string, versionId: string) =>
+  `${LEGACY_API_PREFIX}/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}`;
+export const assetMediaUrl = (assetId: string, versionId: string) => `${assetVersionPath(assetId, versionId)}/file`;
 export const assetDownloadUrl = (assetId: string, versionId: string, title: string) =>
   `${assetMediaUrl(assetId, versionId)}?${new URLSearchParams({ download: '', title })}`;
 
@@ -90,7 +93,7 @@ export const assetThumbnailUrl = (
   assetId: string,
   versionId: string,
   spec: AssetThumbnailSpec = DEFAULT_GALLERY_THUMBNAIL_SPEC,
-) => `/motion-api/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/thumbnail?spec=${encodeURIComponent(spec)}`;
+) => `${assetVersionPath(assetId, versionId)}/thumbnail?spec=${encodeURIComponent(spec)}`;
 
 /**
  * Returns a resized thumbnail URL for raster images in gallery/card views, while keeping
@@ -116,7 +119,7 @@ export type ParsedLibraryAssetRef = {
 };
 
 const LIBRARY_UUID_PATTERN = '([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})';
-const LIBRARY_API_PATH_RE = new RegExp(`^/(?:motion-api|api)/assets/${LIBRARY_UUID_PATTERN}/versions/${LIBRARY_UUID_PATTERN}/(?:file|media)$`, 'i');
+const LIBRARY_API_PATH_RE = new RegExp(`^(?:${LEGACY_API_PREFIX}|/(?:motion-api|api))/assets/${LIBRARY_UUID_PATTERN}/versions/${LIBRARY_UUID_PATTERN}/(?:file|media)$`, 'i');
 const LIBRARY_DISK_PATH_RE = new RegExp(`(?:^|[\\\\/])asset-library[\\\\/]files[\\\\/]${LIBRARY_UUID_PATTERN}[\\\\/]${LIBRARY_UUID_PATTERN}(?:[\\\\/]([^\\\\/]+))?$`, 'i');
 
 function inferAssetModalityFromFilename(filename?: string): AssetModality | undefined {

@@ -46,7 +46,7 @@ export type CompactWaitJob = {
   error?: string;
   errorCode?: string;
   retryable?: boolean;
-  queueReason?: 'server_busy';
+  queueReason?: 'concurrency_limit' | 'server_busy';
   retryAfterSeconds?: number;
   hint?: string;
 };

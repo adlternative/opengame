@@ -1,4 +1,5 @@
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
+import { gameResourceUrl } from '../gameHostBoundary/api';
 
 const EXPORT_JOB_URL_RE = /^\/(?:motion-api|api)\/exports\/([^/?#]+)\/(?:file|view|download)(?:[?#].*)?$/;
 
@@ -21,13 +22,13 @@ export function resolveMotionExportPlayUrl(
   cloud: boolean,
 ): string | undefined {
   const raw = artifact.url || artifact.downloadUrl;
-  if (!cloud) return raw || undefined;
+  if (!cloud) return raw ? gameResourceUrl(raw) : undefined;
   const encodedJobId = extractExportJobSegment(raw)
     ?? (artifact.jobId?.trim() ? encodeURIComponent(artifact.jobId.trim()) : null);
   if (encodedJobId) {
-    return `/motion-api/exports/${encodedJobId}/view`;
+    return gameResourceUrl(`/motion-api/exports/${encodedJobId}/view`);
   }
-  return raw ? raw.replace(/^\/api\//, '/motion-api/') : undefined;
+  return raw ? gameResourceUrl(raw.replace(/^\/api\//, '/motion-api/')) : undefined;
 }
 
 /**
@@ -42,11 +43,11 @@ export function resolveMotionExportDownloadUrl(
   cloud: boolean,
 ): string | undefined {
   const raw = artifact.downloadUrl || artifact.url;
-  if (!cloud) return raw || undefined;
+  if (!cloud) return raw ? gameResourceUrl(raw) : undefined;
   const encodedJobId = extractExportJobSegment(raw)
     ?? (artifact.jobId?.trim() ? encodeURIComponent(artifact.jobId.trim()) : null);
   if (encodedJobId) {
-    return `/motion-api/exports/${encodedJobId}/download`;
+    return gameResourceUrl(`/motion-api/exports/${encodedJobId}/download`);
   }
-  return raw ? raw.replace(/^\/api\//, '/motion-api/') : undefined;
+  return raw ? gameResourceUrl(raw.replace(/^\/api\//, '/motion-api/')) : undefined;
 }

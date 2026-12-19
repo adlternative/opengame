@@ -7,7 +7,6 @@ export function useLivePreviewIframe(host: HTMLIFrameElement | null): HTMLIFrame
   const live = host && promoted?.host.deref() === host ? promoted.live : host;
   const liveRef = useRef(live);
   liveRef.current = live;
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     setPromoted((current) => (current && (!host || current.host.deref() !== host) ? undefined : current));
     if (!host) return;

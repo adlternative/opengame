@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setPrivateSwrIdentity } from "../motion/swrCache";
 import { MAX_ASSET_BYTES } from "../../../shared/asset-limits";
 import {
   buildProjectUploadTargetPath,
@@ -316,6 +317,26 @@ describe("cloudProjectUpload", () => {
     expect(
       window.localStorage.getItem(`om:multipart:v1:proj-1:assets/dir-a/clip.mp4:clip.mp4:${largeFile.size}:1700000000000`),
     ).not.toBeNull();
+  });
+
+  it("does not recreate a multipart resume entry from a ticket issued before an account switch", async () => {
+    setPrivateSwrIdentity({ userId: "first", workspaceId: "first-workspace" });
+    const file = new File([new Uint8Array(4096)], "private.mp4", { type: "video/mp4" });
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        if (url === "/motion-api/assets/uploads/tickets") {
+          setPrivateSwrIdentity({ userId: "second", workspaceId: "second-workspace" });
+          return Response.json({ uploadId: "old-upload", mode: "multipart", partSize: 2048, totalParts: 2 }, { status: 201 });
+        }
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }));
+      await uploadCloudProjectFile({ projectId: "old-project", targetPath: "assets/private.mp4", file, multipartThresholdBytes: 2048 });
+      expect(setItem.mock.calls.some(([key]) => key.startsWith("om:multipart:v1:old-project:"))).toBe(false);
+    } finally {
+      setItem.mockRestore();
+      setPrivateSwrIdentity(null);
+    }
   });
 
   it("recovers via idempotent /confirm polling if media-job SSE disconnects", async () => {

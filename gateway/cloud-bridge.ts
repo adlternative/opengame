@@ -33,7 +33,9 @@ import type { SuperAgentCluster } from '../src/contracts/super-agent-cluster.ts'
 import type { GameStoresByOwner } from '../src/contracts/game-store.ts';
 import type { GameTrailerStoresByOwner } from '../src/contracts/game-media.ts';
 import type { DesignRecordsByOwner } from '../src/contracts/design-store.ts';
+import type { CloudAssetIndexCall } from '../src/mcp/tool-dispatcher.ts';
 import type { PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
+import type { RateLimitConsumer } from '../src/infra/request-rate-limit.ts';
 import type {
   CloudTrackingBridgeActor,
   CloudTrackingBridgeHooks,
@@ -85,7 +87,7 @@ export type CloudBridgeOptions = {
    * Rebuilds a signed-in session from its token hash, so a cloud turn left by a restart is picked up and its Pilot
    * grant renewed while nobody has the conversation open (OPEND-6259). Without it turns are picked up on request only.
    */
-  pilotSession?: (sessionKey: string) => AmrPilotSession;
+  pilotSession?: (sessionKey: string, owner?: CloudDataOwner) => AmrPilotSession;
   /** Issues each Pilot turn's OpenGame MCP tokens (OPEND-6188); without it turns run without them. */
   pilotTurnTokens?: PilotTurnTokenIssuer;
   /** Hard limit of one Pilot turn (`PILOT_TURN_TIMEOUT_MINUTES`); `SUPER_AGENT_TURN_TIMEOUT_MS` without it. */
@@ -160,6 +162,8 @@ export type CloudBridgeOptions = {
   trackingHooks?: CloudTrackingBridgeHooks;
   /** Resolves tracking actor identity for an owner during background Pilot turn recovery after restart. */
   resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
+  /** Shared distributed rate limiter (Redis-backed in cloud) for game logic execution quotas across replicas. */
+  rateLimiter?: RateLimitConsumer;
 };
 
 /** How one cloud request reaches `server.ts` beyond the owner it acts for. */
@@ -169,6 +173,7 @@ export type CloudBridgeRequestOptions = {
 };
 
 export type CloudBridge = {
+  saveChatUpload: import('../src/contracts/cloud-bridge-request.ts').SaveChatUpload;
   createOwnedGame(
     owner: CloudDataOwner,
     title: string,
@@ -185,11 +190,13 @@ export type CloudBridge = {
   customizeGame(owner: CloudDataOwner, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   getShelfBinding(owner: CloudDataOwner, gameId: string): Promise<string | undefined>;
   serveTrailerMedia(owner: CloudDataOwner, gameId: string, request: Request): Promise<Response>;
+  readModelFile: import('../src/routes/games/model-preview.ts').ReadModelFile;
   /**
    * A file of a person's design project as the isolated preview origin serves it (OPEND-6489): the current file, or
    * the one of version `?version=`, with the preview headers. Throws an Error with numeric `status` on failure.
    */
   previewDesignFile(owner: CloudDataOwner, projectId: string, filePath: string, params: URLSearchParams): Promise<{ body: Buffer; headers: Record<string, string> }>;
+  designProjectsFor(owner: CloudDataOwner): Promise<unknown | null>;
   /** Runs one request through `server.ts` against the signed-in person's own data directory. */
   handleRequest(
     req: IncomingMessage,
@@ -242,10 +249,10 @@ export type CloudBridge = {
   getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
   /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
   applyDesignSystem(claims: PilotTurnClaims, call: CloudDesignApplySystemCall): Promise<CloudDesignAppliedSystem>;
-  /** Queues mounted game media files under assets/ for indexing into the workspace asset library. */
+  /** Indexes mounted game assets or a single conversation output in the workspace library. */
   indexGameAssets(
     claims: PilotTurnClaims,
-    call: { gameId: string; paths?: readonly string[]; revisions: import('../src/auth/pilot-turn-token.ts').PilotShelfRevisions },
+    call: CloudAssetIndexCall,
   ): Promise<Record<string, unknown>>;
   /**
    * Starts shutting down while requests keep being served: stops picking up other servers' conversation turns and
@@ -309,7 +316,7 @@ export async function createCloudBridge(
   }
 
   const shelf = configuredRemixShelf(env);
-  const [server, workspace, superAgent, runtimes, games, gameToolsModule, pilotRun] = await Promise.all([
+  const [server, workspace, superAgent, runtimes, games, gameToolsModule, pilotRun, gameRuntimeLimiter] = await Promise.all([
     import('../server.ts') as Promise<ServerModule>,
     import('../workspace.ts') as Promise<WorkspaceModule>,
     import('./super-agent.ts') as Promise<SuperAgentModule>,
@@ -317,6 +324,7 @@ export async function createCloudBridge(
     import('../game-projects.ts'),
     import('./cloud/game-tools.ts'),
     import('./cloud/pilot/run.ts'),
+    import('./game-runtime-limiter.ts'),
   ]);
   const designStores = shelf && options.designs && options.designPreviewBase
     ? { records: options.designs, previewBase: options.designPreviewBase, ...await Promise.all([
@@ -327,6 +335,9 @@ export async function createCloudBridge(
   pilotRun.setPilotTurnLimitMs(options.pilotTurnLimitMs);
   if (options.trackingHooks) {
     installCloudTrackingBridgeHooks(options.trackingHooks);
+  }
+  if (options.rateLimiter) {
+    gameRuntimeLimiter.setGameLogicExecutionRateLimiter(options.rateLimiter);
   }
   if (runtimes.isLocalDirectEnabled(env)) {
     throw new CloudBridgeConfigError('local Agent CLIs are still enabled after setting the cloud deployment mode');
@@ -348,6 +359,7 @@ export async function createCloudBridge(
     let store = stores.get(key);
     if (!store) {
       store = new workspace.WorkspaceStore(cloudDataDir(dataDir, owner));
+      games.gameProjectsFor(store.directory).setExecutionTenantKey(key);
       if (options.turns) superAgent.setPilotTurnStore(store.directory, options.turns.forOwner(owner));
       if (options.conversations) superAgent.setConversationStores(store.directory, options.conversations.forOwner(owner));
       if (options.projects) setChatProjectStore(store.directory, options.projects.forOwner(owner));
@@ -357,7 +369,7 @@ export async function createCloudBridge(
       if (pilotAuthorization && pilotSession) {
         superAgent.setSuperAgentPilotAccessResolver(
           store.directory,
-          sessionKey => pilotAuthorization.access(pilotSession(sessionKey)),
+          sessionKey => pilotAuthorization.access(pilotSession(sessionKey, owner)),
         );
       }
       if (shelf) {
@@ -440,14 +452,14 @@ export async function createCloudBridge(
     }
     return undefined;
   };
-  const resumeDetachedPilotTurns = async (session: (sessionKey: string) => AmrPilotSession) => {
+  const resumeDetachedPilotTurns = async (session: (sessionKey: string, owner?: CloudDataOwner) => AmrPilotSession) => {
     for (const owner of await ownersWithDetachedTurns()) {
       if (closing || draining) return;
       const store = await storeFor(owner);
       const recoveredActor = await ensureOwnerTrackingActor(owner, store.directory);
       await runWithCloudTrackingActor(recoveredActor, store.directory, () =>
         superAgent.superAgentConversations(store).resumeDetachedPilotTurns(sessionKey =>
-          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(session(sessionKey)))));
+          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(session(sessionKey, owner)))));
     }
   };
   const scanPilotTurns = () => {
@@ -478,13 +490,13 @@ export async function createCloudBridge(
       await runWithCloudTrackingActor(recoveredActor, store.directory, () =>
         superAgent.superAgentConversations(store).resumePilot(
           chatId,
-          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(storedGrant.sessionKey))),
+          server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(storedGrant.sessionKey, owner))),
         ));
       return;
     }
     await runWithCloudTrackingActor(recoveredActor, store.directory, () =>
       superAgent.superAgentConversations(store).resumeDetachedPilotTurns(sessionKey =>
-        server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(sessionKey)))));
+        server.superAgentRuntimeFor(store, context, publicOrigin.origin, pilotAuthorization!.access(pilotSession(sessionKey, owner)))));
   };
 
   const [releaseSessionRevoked, releaseTurnDetached] = await Promise.all([
@@ -586,10 +598,43 @@ export async function createCloudBridge(
       const store = await storeFor(owner);
       return games.gameProjectsFor(store.directory).getShelfBinding(gameId);
     },
+    async saveChatUpload(owner, file, bytes) {
+      if (closing) throw new CloudError('SERVICE_UNAVAILABLE', 'The server is shutting down');
+      if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
+      const store = await storeFor(owner);
+      return superAgent.superAgentConversations(store).saveUploadedFile(
+        file.name, bytes, file.mimeType, file.relativePath, file.chatId,
+      );
+    },
     async serveTrailerMedia(owner, gameId, request) {
       if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
       const store = await storeFor(owner);
       return serveCloudTrailerMedia(games.gameProjectsFor(store.directory), gameId, request);
+    },
+    async readModelFile(owner, file, limit) {
+      if (closing || !isCloudDataOwner(owner)) throw new CloudError('FORBIDDEN', 'Invalid workspace');
+      const store = await storeFor(owner);
+      const agent = superAgent.superAgentConversations(store);
+      if ('upload' in file) {
+        const meta = await agent.uploadMeta(file.upload);
+        if (!meta || meta.sizeBytes > limit) return;
+        return (await agent.readUploadedFile(file.upload)).buffer;
+      }
+      const { resolveAuthorizedWorkspaceRoots, openTaskWorkspaceFile, superAgentFileRootsFor } =
+        await import('./super-agent-workspace.ts');
+      const storeDir = (store.workspaceStore ?? store).directory;
+      const chat = file.chatId ? await agent.get(file.chatId) : undefined;
+      const { roots } = await resolveAuthorizedWorkspaceRoots({
+        storeDir, chatId: file.chatId, chat, rootId: file.rootId,
+        registry: superAgentFileRootsFor(storeDir), requireScope: true, allowCustomRoots: false,
+      });
+      const opened = await openTaskWorkspaceFile(roots, file.rootKey, file.path, { storeDir });
+      try {
+        if (opened.sizeBytes > limit) return;
+        return await opened.handle.readFile();
+      } finally {
+        await opened.handle.close();
+      }
     },
     async previewDesignFile(owner, projectId, filePath, params) {
       if (!designStores) throw new CloudError('NOT_FOUND', 'Design Studio is not available on this server.');
@@ -598,6 +643,11 @@ export async function createCloudBridge(
       const { projects } = designStores;
       const { body, mime } = await projects.designProjectsFor(store.directory).readRawFile(projectId, filePath, params.get('version'));
       return { body: projects.designPreviewBody(body, mime, params), headers: projects.designPreviewHeaders(mime, 'no-store') };
+    },
+    async designProjectsFor(owner) {
+      if (!designStores || !isCloudDataOwner(owner)) return null;
+      const store = await storeFor(owner);
+      return designStores.projects.designProjectsFor(store.directory);
     },
     async handleRequest(req, res, owner, session, trackingActor, requestOptions) {
       if (closing) {
@@ -683,6 +733,9 @@ export async function createCloudBridge(
     },
     async close() {
       closing = true;
+      if (options.rateLimiter && gameRuntimeLimiter.gameLogicExecutionLimiter.getRateLimiter() === options.rateLimiter) {
+        gameRuntimeLimiter.setGameLogicExecutionRateLimiter(undefined);
+      }
       clearInterval(scanTimer);
       await scanning;
       await Promise.allSettled(

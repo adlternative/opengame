@@ -268,7 +268,6 @@ export function NLEProvider({
   }, [projectId, setCompIdToSrc]);
 
   // Patch elements with compositionSrc whenever elements or compIdToSrc change.
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     if (compIdToSrc.size === 0) return;
     const patchElements = (elements: TimelineElement[]): TimelineElement[] | null => {

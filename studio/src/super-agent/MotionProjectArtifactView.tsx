@@ -2,15 +2,16 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import type { SuperAgentArtifact, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import {
+  SA_MOTION_TOOLBAR_EVENT,
   motionSnapshotToAttachment,
   type MotionBridgeIframeMessage,
   type MotionBridgeParentCommand,
   type MotionSelectionSnapshot,
+  type MotionToolbarHost,
 } from '../motion/superAgentMotionBridge';
 import { uploadSuperAgentAnnotationImage } from './superAgentClient';
 
 export type MotionProjectArtifactHandle = {
-  attachSelection: (sendImmediately?: boolean) => void;
   captureFrame: () => Promise<void>;
   attachConsoleErrors: (sendImmediately?: boolean) => void;
   openFile: (filePath: string) => void;
@@ -23,6 +24,7 @@ type MotionProjectArtifactViewProps = {
   collapseProjectListOnOpen?: boolean;
   generating?: boolean;
   requestedFile?: { path: string; seq: number } | null;
+  onToolbarHostChange?: (host: MotionToolbarHost | null) => void;
   onSnapshotChange?: (snapshot: MotionSelectionSnapshot | null) => void;
   onAttachAnnotation?: (attachment: SuperAgentResourceAttachment, sendImmediately?: boolean) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
@@ -44,6 +46,7 @@ export const MotionProjectArtifactView = forwardRef<
     collapseProjectListOnOpen = false,
     generating = false,
     requestedFile,
+    onToolbarHostChange,
     onSnapshotChange,
     onAttachAnnotation,
     onNotify,
@@ -77,6 +80,22 @@ export const MotionProjectArtifactView = forwardRef<
   artifactRef.current = artifact;
   const tRef = useRef(t);
   tRef.current = t;
+
+  useEffect(() => {
+    const frame = iframeRef.current;
+    if (!frame || !onToolbarHostChange) return;
+    const handleToolbar = (event: Event) => {
+      const host = (event as CustomEvent<MotionToolbarHost | null>).detail;
+      if (host && host.slot.ownerDocument !== frame.contentDocument) return;
+      event.preventDefault();
+      onToolbarHostChange(host);
+    };
+    frame.addEventListener(SA_MOTION_TOOLBAR_EVENT, handleToolbar);
+    return () => {
+      frame.removeEventListener(SA_MOTION_TOOLBAR_EVENT, handleToolbar);
+      onToolbarHostChange(null);
+    };
+  }, [onToolbarHostChange, projectId, reloadKey]);
 
   const postCommand = useCallback((cmd: MotionBridgeParentCommand) => {
     const win = iframeRef.current?.contentWindow;
@@ -251,25 +270,6 @@ export const MotionProjectArtifactView = forwardRef<
     };
   }, [syncThemeToIframe, sendOpenFile]);
 
-  const attachSelection = useCallback((sendImmediately = false) => {
-    const sent = postCommand({
-      type: 'om:sa-motion-command',
-      token: bridgeTokenRef.current,
-      command: 'attach-selection',
-      kind: 'selection',
-      sendImmediately,
-    });
-    if (!sent && latestSnapshotRef.current) {
-      const att = motionSnapshotToAttachment({
-        snapshot: latestSnapshotRef.current,
-        artifactId: artifactRef.current.id,
-        artifactTitle: artifactRef.current.title,
-        kind: 'selection',
-      });
-      onAttachRef.current?.(att, sendImmediately);
-    }
-  }, [postCommand]);
-
   const attachConsoleErrors = useCallback((sendImmediately = false) => {
     postCommand({
       type: 'om:sa-motion-command',
@@ -370,11 +370,10 @@ export const MotionProjectArtifactView = forwardRef<
   }, [postCommand, projectId]);
 
   useImperativeHandle(ref, () => ({
-    attachSelection,
     captureFrame,
     attachConsoleErrors,
     openFile: sendOpenFile,
-  }), [attachSelection, captureFrame, attachConsoleErrors, sendOpenFile]);
+  }), [captureFrame, attachConsoleErrors, sendOpenFile]);
 
   const iframeSrc = useMemo(() => {
     const sessionPart = artifact.sessionId ? `session=${encodeURIComponent(artifact.sessionId)}&` : '';

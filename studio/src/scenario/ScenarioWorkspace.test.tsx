@@ -9,11 +9,12 @@ import type { ScenarioRun, ScenarioRunSummary, StepIteration } from '../../../sh
 import { findScenario, scenarioDefinitions, scenarioSkills } from '../../../shared/scenarios';
 import { studioScenes } from '../../../shared/studio-catalog';
 import { I18nProvider } from '../i18n/I18n';
-import { clearAdsStudioSeed, saveRunVisualSeed, setAdsStudioSeed } from './adsStudioSeed';
+import { clearAdsStudioSeed, peekAdsStudioSeed, saveRunVisualSeed, setAdsStudioSeed } from './adsStudioSeed';
 import { IterationHistory } from './IterationHistory';
 import { ScenarioHub } from './ScenarioHub';
 import { buildShowcaseSlides } from './ScenarioStage';
 import { ScenarioWorkspace } from './ScenarioWorkspace';
+import { clearScenarioListCache } from './scenarioClient';
 
 const RUN_ID = '11111111-1111-4111-8111-111111111111';
 const ITER_1 = '22222222-2222-4222-8222-222222222222';
@@ -64,6 +65,8 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  clearScenarioListCache();
+  clearAdsStudioSeed();
   localStorage.clear();
   window.history.replaceState(null, '', '/');
   container = document.createElement('div');
@@ -106,6 +109,8 @@ describe('ScenarioWorkspace', () => {
             sha256: 'a'.repeat(64),
             archivePath: '/fixture/data/scenarios/bundles/bundle-1.zip',
             downloadUrl: '/motion-api/scenario/bundle/bundle-1',
+            signedDownloadUrl: '/motion-api/scenarios/bundles/bundle-1/file?expires=9999999999999&sig=test',
+            downloadExpiresAt: 9999999999999,
             entries: 3,
           },
         });
@@ -164,7 +169,7 @@ describe('ScenarioWorkspace', () => {
     });
     expect(onRoute).toHaveBeenCalledWith({ run: RUN_ID, step: 'detail-page' }, false);
 
-    // Clicking Export all triggers scenario export and displays Export ready toast.
+    // An empty run exports an explicitly incomplete delivery report.
     const exportCta = container.querySelector<HTMLButtonElement>('.om-scenario-export-cta')!;
     expect(exportCta).toBeTruthy();
     await act(async () => {
@@ -173,7 +178,8 @@ describe('ScenarioWorkspace', () => {
       await Promise.resolve();
     });
     expect(commands).toContain('export');
-    expect(document.querySelector('.motion-feedback-layer [role="status"]')?.textContent).toContain('Export ready');
+    expect(document.querySelector('.motion-feedback-layer [role="status"]')?.textContent).toContain('Partial materials exported');
+    expect(container.querySelector('[aria-label="Workflow failures and delivery status"]')?.textContent).toContain('missing');
 
     // MCP lives in the header overflow menu, copies the prompt, and renders a floating toast in .motion-feedback-layer.
     const moreBtn = container.querySelector<HTMLButtonElement>('button[aria-label="More workflow actions"]')!;
@@ -305,7 +311,7 @@ describe('ScenarioWorkspace', () => {
     expect(onRoute).toHaveBeenLastCalledWith({ run: RUN_ID, step: 'soundtrack' }, false);
   });
 
-  it('renders ScenarioHub category tabs and recent runs with resume and archive actions', async () => {
+  it('opens commerce kits and resumes, archives and restores recent drafts with their saved identity', async () => {
     const summary: ScenarioRunSummary = {
       id: RUN_ID,
       scenarioId: 'black-friday',
@@ -320,13 +326,20 @@ describe('ScenarioWorkspace', () => {
       pendingJobs: 0,
     };
 
-    const commands: string[] = [];
+    const commands: Record<string, unknown>[] = [];
+    let savedSummary = summary;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
       const body = JSON.parse(String(init?.body ?? '{}'));
-      const command = body.arguments?.scenario?.command;
-      commands.push(command);
-      if (command === 'list') return jsonResponse({ runs: [summary], nextOffset: null });
-      if (command === 'update_run') return jsonResponse({ run: makeRun({ archivedAt: Date.now() }) });
+      const args = body.arguments?.scenario ?? {};
+      const command = args.command;
+      commands.push(args);
+      if (command === 'list') return jsonResponse({ runs: [savedSummary], nextOffset: null });
+      if (command === 'update_run') {
+        expect(args.runId).toBe(RUN_ID);
+        expect(args.expectedRevision).toBe(savedSummary.revision);
+        savedSummary = { ...savedSummary, archivedAt: args.changes.archived ? Date.now() : null, revision: savedSummary.revision + 1 };
+        return jsonResponse({ run: makeRun({ ...savedSummary }) });
+      }
       return jsonResponse({ error: 'UNSUPPORTED' }, 400);
     });
 
@@ -349,23 +362,43 @@ describe('ScenarioWorkspace', () => {
       await Promise.resolve();
     });
 
-    // Pure game track omits the redundant 4-card kits row and routes straight from Bento + templates.
-    expect(container.querySelectorAll('[data-scenario-card]')).toHaveLength(0);
-
-    // Switching to commercial track renders the 4 flagship commercial campaign kits.
-    const commerceLink = container.querySelector<HTMLButtonElement>('.om-fr-track-link')!;
-    await act(async () => {
-      commerceLink.click();
-    });
     expect(container.querySelectorAll('[data-scenario-card]')).toHaveLength(4);
-
-    // Clicking a flagship kit card opens that scenario.
+    expect(container.querySelector('[aria-label="Workflow categories"]')).toBeTruthy();
     const bfCard = container.querySelector<HTMLElement>('[data-scenario-card="black-friday"]')!;
-    expect(bfCard).toBeTruthy();
-    act(() => {
-      bfCard.click();
-    });
+    act(() => bfCard.click());
     expect(onOpenScenario).toHaveBeenCalledWith('black-friday');
+
+    // Bottom legacy RecentWorkflowDrafts table is replaced by the compact HubCampaignMenu switcher in the Hero
+    expect(container.querySelector('section[aria-labelledby="om-scenario-recent-runs-heading"]')).toBeNull();
+    const switcher = container.querySelector<HTMLButtonElement>('[data-hub-campaign-switcher]')!;
+    expect(switcher).toBeTruthy();
+    await act(async () => {
+      switcher.click();
+      await Promise.resolve();
+    });
+    const menuItem = [...document.querySelectorAll<HTMLElement>('.om-ads-campaign-item')]
+      .find(node => node.textContent?.includes(summary.title))!;
+    expect(menuItem).toBeTruthy();
+    act(() => menuItem.click());
+    expect(onOpenScenario).toHaveBeenLastCalledWith('black-friday', RUN_ID);
+
+    // Hero CTA stays visually enabled (white), toasts on empty or whitespace-only input without navigating
+    const heroCallsBefore = onOpenScenario.mock.calls.length;
+    const heroCta = container.querySelector<HTMLButtonElement>('.om-fr-hero-command-bar .om-fr-hero-command-cta')!;
+    const heroInput = container.querySelector<HTMLInputElement>('.om-fr-hero-command-bar input')!;
+    expect(heroCta.disabled).toBe(false);
+    act(() => heroCta.click());
+    expect(onOpenScenario.mock.calls.length).toBe(heroCallsBefore);
+    expect(document.body.textContent).toContain('Please enter a product link or brief first');
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(heroInput, '   ');
+      heroInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => heroCta.click());
+    expect(onOpenScenario.mock.calls.length).toBe(heroCallsBefore);
+    expect(document.body.textContent).toContain('Please enter a product link or brief first');
+
   });
 
   it('supports newest-first rendering, side-by-side compare, promote, use settings, notes, and retry in IterationHistory', async () => {
@@ -1295,6 +1328,7 @@ describe('ScenarioWorkspace', () => {
   });
 
   it('displays Ads Studio hero, category tabs, and flagship kits in English', async () => {
+    const onCategory = vi.fn();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       jsonResponse({ runs: [], nextOffset: null }),
     );
@@ -1305,7 +1339,7 @@ describe('ScenarioWorkspace', () => {
           <ScenarioHub
             category={null}
             active
-            onCategory={vi.fn()}
+            onCategory={onCategory}
             onOpenScenario={vi.fn()}
             onExplore={vi.fn()}
           />
@@ -1316,18 +1350,20 @@ describe('ScenarioWorkspace', () => {
     });
 
     expect(container.querySelector('[data-scenario-hub]')?.getAttribute('aria-label')).toBe('Ads Studio');
-    expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('full-stack game marketing');
-    const commerceLink = container.querySelector<HTMLButtonElement>('.om-fr-track-link')!;
-    await act(async () => {
-      commerceLink.click();
-    });
+    expect(container.querySelector('.om-fr-track-link')).toBeNull();
     expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('full-stack ad campaigns');
     expect(container.querySelector('[aria-label="Workflow categories"]')).toBeTruthy();
     const firstCard = container.querySelector<HTMLElement>('[data-scenario-card]')!;
     expect(firstCard.textContent).toContain('E-commerce Promo Kit');
+    const categories = container.querySelector('[aria-label="Workflow categories"]')!;
+    const ecommerce = [...categories.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'E-commerce')!;
+    await act(async () => ecommerce.click());
+    expect(onCategory).toHaveBeenLastCalledWith('campaign');
+    expect([...container.querySelectorAll('[data-scenario-card]')].map(card => card.getAttribute('data-scenario-card'))).toEqual(['black-friday', 'ai-influencer', 'design-full-chain']);
   });
 
   it('localizes Ads Studio hub copy in zh-CN', async () => {
+    const onCategory = vi.fn();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       jsonResponse({ runs: [], nextOffset: null }),
     );
@@ -1338,7 +1374,7 @@ describe('ScenarioWorkspace', () => {
           <ScenarioHub
             category={null}
             active
-            onCategory={vi.fn()}
+            onCategory={onCategory}
             onOpenScenario={vi.fn()}
             onExplore={vi.fn()}
           />
@@ -1348,13 +1384,50 @@ describe('ScenarioWorkspace', () => {
       await Promise.resolve();
     });
 
-    expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('整套游戏宣发物料');
-    const commerceLink = container.querySelector<HTMLButtonElement>('.om-fr-track-link')!;
-    await act(async () => {
-      commerceLink.click();
-    });
+    expect(container.querySelector('.om-fr-track-link')).toBeNull();
     expect(container.querySelector('.om-fr-hero-title')?.textContent).toContain('整套广告投放物料');
     expect(container.querySelector<HTMLElement>('[data-scenario-card="black-friday"]')?.textContent).toContain('电商卖货全案');
+    const categories = container.querySelector('[aria-label="工作流分类"]')!;
+    const ecommerce = [...categories.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === '电商卖货')!;
+    await act(async () => ecommerce.click());
+    expect(onCategory).toHaveBeenLastCalledWith('campaign');
+    expect([...container.querySelectorAll('[data-scenario-card]')].map(card => card.getAttribute('data-scenario-card'))).toEqual(['black-friday', 'ai-influencer', 'design-full-chain']);
+  });
+
+  it('localizes Ads Studio hub copy across Korean and European locales without Chinese or English fallbacks', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      jsonResponse({ runs: [], nextOffset: null }),
+    );
+    for (const { locale, heroMatch, ctaMatch, cardMatch } of [
+      { locale: 'ko' as const, heroMatch: '올인원 광고 마케팅 키트', ctaMatch: '전체 세트 생성', cardMatch: '이커머스 프로모션 키트' },
+      { locale: 'de' as const, heroMatch: 'komplette Werbekampagnen', ctaMatch: 'Kit starten', cardMatch: 'E-Commerce-Aktionskit' },
+    ]) {
+      await act(async () => {
+        root.render(
+          <I18nProvider key={locale} initialLocale={locale}>
+            <ScenarioHub
+              category={null}
+              active
+              onCategory={vi.fn()}
+              onOpenScenario={vi.fn()}
+              onExplore={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const heroTitle = container.querySelector('.om-fr-hero-title')?.textContent ?? '';
+      const submitText = container.querySelector('.om-fr-hero-command-cta')?.textContent ?? '';
+      const kitTitle = container.querySelector<HTMLElement>('[data-scenario-card="black-friday"] h3')?.textContent ?? '';
+      expect(heroTitle, locale).toContain(heroMatch);
+      expect(submitText, locale).toContain(ctaMatch);
+      expect(kitTitle, locale).toContain(cardMatch);
+      expect(heroTitle, `${locale} must not leak Chinese`).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(submitText, `${locale} must not leak Chinese`).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(document.documentElement.lang).toBe(locale);
+    }
   });
 
   it('caps Draft Switcher to 5 recent runs per workflow and manages active/archived history via ScenarioRunHistoryDialog', async () => {
@@ -1673,160 +1746,31 @@ describe('ScenarioWorkspace', () => {
     expect(seenPosters.size).toBe(27);
   });
 
-  it('syncs Game Studio projects into OpenGame picker, filters 4+1 deliverable tabs, generates without stale idea error, and opens Steam/TapTap preview and channel export dialog', async () => {
-    clearAdsStudioSeed();
-    saveRunVisualSeed('design-full-chain', null);
-    setAdsStudioSeed({
-      targetScenarioId: 'design-full-chain',
-      brand: '星海突围',
-      isGameSeed: true,
-      sizePack: 'multi-store',
-    });
-    const run = makeRun({
-      scenarioId: 'design-full-chain',
-      title: 'Game launch kit',
-      brief: { brandName: '星海突围' },
-    });
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+  it.each([true, false])('preserves legacy game handoffs and the saved commerce draft (explicit run: %s)', async explicitRun => {
+    setAdsStudioSeed({ targetScenarioId: 'design-full-chain', brand: 'Old game handoff', idea: 'Old game launch brief', isGameSeed: true, sizePack: 'multi-store' });
+    const seed = peekAdsStudioSeed('design-full-chain');
+    const run = makeRun({ scenarioId: 'design-full-chain', title: 'Saved commerce draft', brief: { brandName: 'SOLIS', productName: 'SOLIS lamp', idea: 'My saved product benefit' } });
+    const original = structuredClone(run);
+    const commands: string[] = [];
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === apiUrl('games')) {
-        return jsonResponse({
-          games: [
-            {
-              id: 'tpl-mahjong',
-              title: '3D Physics Mahjong',
-              description: '3D tile puzzle',
-              genre: 'casual',
-              style: '3d',
-              setting: 'retro',
-              multiplayer: false,
-              maxPlayers: 1,
-              status: 'published',
-              cover: '/api/games/tpl-mahjong/play/cover.webp',
-              playUrl: '/api/games/tpl-mahjong/play/index.html',
-              plays: 10,
-              likes: 2,
-              dislikes: 0,
-              reaction: 0,
-              favorite: false,
-              source: 'template',
-              remixOf: null,
-              controls: '',
-              i18n: { 'zh-CN': { title: '3D 物理麻将', description: '拟真 3D 堆叠麻将消除' } },
-              createdAt: '2026-11-25T00:00:00.000Z',
-              updatedAt: '2026-11-25T00:00:00.000Z',
-            },
-            {
-              id: 'mine-star',
-              title: 'Star Break',
-              description: 'Fast space shooter',
-              genre: 'shooter',
-              style: '3d',
-              setting: 'space',
-              multiplayer: false,
-              maxPlayers: 1,
-              status: 'published',
-              cover: '/api/games/mine-star/play/cover.webp',
-              playUrl: '/api/games/mine-star/play/index.html',
-              plays: 1,
-              likes: 1,
-              dislikes: 0,
-              reaction: 0,
-              favorite: false,
-              source: 'mine',
-              remixOf: null,
-              controls: '',
-              i18n: { 'zh-CN': { title: '星海突围', description: '高燃太空肉鸽弹幕射击' } },
-              createdAt: '2026-12-01T00:00:00.000Z',
-              updatedAt: '2026-12-01T12:00:00.000Z',
-            },
-          ],
-        });
-      }
-      if (url.includes('/motion-api/integration')) {
-        return jsonResponse({ previewUrl: 'http://127.0.0.1:4173', dataDirectory: '/fixture/data' });
-      }
-      const body = JSON.parse(String(init?.body ?? '{}'));
-      const command = body.arguments?.scenario?.command;
-      if (command === 'list') return jsonResponse({ runs: [], nextOffset: null });
-      return jsonResponse({ run });
+      if (url === apiUrl('games')) throw new Error('Commerce must not load game projects');
+      const command = JSON.parse(String(init?.body ?? '{}')).arguments?.scenario?.command;
+      if (command) commands.push(command);
+      return jsonResponse(command === 'list' ? { runs: [{ ...run, poolCount: 0, doneSteps: 0, pendingJobs: 0 }], nextOffset: null } : { run });
     });
-
     await act(async () => {
-      root.render(
-        <I18nProvider initialLocale="zh-CN">
-          <ScenarioWorkspace
-            scenarioId="design-full-chain"
-            runId={run.id}
-            stepId={null}
-            active
-            onRoute={vi.fn()}
-            onExplore={vi.fn()}
-            onOpenHub={vi.fn()}
-            onOpenDesignProject={vi.fn()}
-            onOpenMotionProject={vi.fn().mockResolvedValue(true)}
-            onOpenModelHub={vi.fn()}
-            onOpenBlackFriday={vi.fn()}
-            onOpenTemplateLibrary={vi.fn()}
-            onOpenStudioScene={vi.fn()}
-            onOpenProviders={vi.fn()}
-            onOpenMcp={vi.fn()}
-          />
-        </I18nProvider>,
-      );
-      await new Promise(resolve => setTimeout(resolve, 40));
+      root.render(<I18nProvider initialLocale="en"><ScenarioWorkspace scenarioId="design-full-chain" runId={explicitRun ? run.id : null} stepId={null} active
+        onRoute={vi.fn()} onExplore={vi.fn()} onOpenHub={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn(async () => true)}
+        onOpenModelHub={vi.fn()} onOpenBlackFriday={vi.fn()} onOpenTemplateLibrary={vi.fn()} onOpenStudioScene={vi.fn()} onOpenProviders={vi.fn()} onOpenMcp={vi.fn()} /></I18nProvider>);
     });
-
-    // 1. User-created game ('mine') is sorted first in OpenGame picker and matched automatically by persisted brandName
-    const gameOptions = [...container.querySelectorAll<HTMLButtonElement>('.om-ads-game-option')];
-    expect(gameOptions.length).toBe(2);
-    expect(gameOptions[0].textContent).toContain('星海突围');
-    expect(gameOptions[0].textContent).toContain('我的创作');
-    expect(gameOptions[0].getAttribute('aria-selected')).toBe('true');
-
-    // 2. Category tabs show 4 core categories by default; toggling optional '游戏内优惠' adds a 5th tab
-    const tabLabels = () => [...container.querySelectorAll<HTMLButtonElement>('.om-ads-cat-tab')].map(el => el.textContent?.trim());
-    expect(tabLabels()).toEqual(['全部4', '封面与图标', '商店截图', '宣传视频', '社媒素材']);
-
-    const offerRow = [...container.querySelectorAll<HTMLButtonElement>('.om-ads-deliv-row')].find(el => el.textContent?.includes('游戏内优惠'))!;
-    expect(offerRow.getAttribute('aria-checked')).toBe('false');
-    await act(async () => offerRow.click());
-    expect(offerRow.getAttribute('aria-checked')).toBe('true');
-    expect(tabLabels()).toContain('游戏内优惠');
-
-    // 3. Clicking a 1024×500 banner opens Safe-Zone verification by default and switches to 2x Retina Steam & TapTap PC frames
-    const coverCard = container.querySelector<HTMLElement>('.om-ads-deliv-ratio-stage')!;
-    await act(async () => coverCard.click());
-    expect(container.querySelector('.om-ads-safezone-stage')).not.toBeNull();
-    const steamTab = [...container.querySelectorAll<HTMLButtonElement>('.om-ads-delivery-tab')].find(el => el.textContent?.trim() === 'Steam')!;
-    await act(async () => steamTab.click());
-    expect(container.querySelector('.om-ads-steam-preview .om-ads-pf-bg')).not.toBeNull();
-    const taptapTab = [...container.querySelectorAll<HTMLButtonElement>('.om-ads-delivery-tab')].find(el => el.textContent?.trim() === 'TapTap')!;
-    await act(async () => taptapTab.click());
-    expect(container.querySelector('.om-ads-taptap-pc .om-ads-pf-bg')).not.toBeNull();
-
-    // 4. Clicking '按渠道打包' transitions into the Channel Export Dialog
-    const packBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-ads-delivery-lightbox-actions button')].find(el => el.textContent?.includes('按渠道打包'))!;
-    await act(async () => packBtn.click());
-    expect(container.querySelector('.om-ads-export-dialog')).not.toBeNull();
-    expect(container.querySelectorAll('.om-ads-export-channel-row').length).toBe(5);
-
-    // 5. Clicking primary generate CTA on a fresh seeded game draft does not fail with stale 'Fill in Core idea first'
-    const closeExport = container.querySelector<HTMLButtonElement>('.om-ads-export-close');
-    if (closeExport) await act(async () => closeExport.click());
-    const clipboardWrite = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: clipboardWrite },
-    });
-    const generateBtn = container.querySelector<HTMLButtonElement>('.om-ads-flow-primary-btn')!;
-    expect(generateBtn).toBeTruthy();
-    await act(async () => {
-      generateBtn.click();
-      await new Promise(resolve => setTimeout(resolve, 40));
-    });
-    expect(clipboardWrite).toHaveBeenCalledTimes(1);
-    expect(container.textContent).not.toContain('Fill in Core idea first');
+    expect(container.textContent).toContain('This game handoff is not supported by the commerce workflow.');
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Core idea"]')?.value).toBe('My saved product benefit');
+    expect(peekAdsStudioSeed('design-full-chain')).toEqual(seed);
+    expect(run).toEqual(original);
+    expect(commands).toEqual(explicitRun ? ['get'] : ['list', 'get']);
+    expect(fetcher.mock.calls.some(([url]) => url === apiUrl('games'))).toBe(false);
+    expect(container.querySelector('.om-ads-game-option')).toBeNull();
   });
 
   it.each([

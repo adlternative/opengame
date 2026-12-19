@@ -1,9 +1,13 @@
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../swrCache';
 // Prebuilt looks and tunable numbers for game templates.
 // A template declares them in its card (`remix` in templates/games/<id>/game.json) and ships the looks
 // inside its own bundle under skins/<id>/, so a remix copy carries every look with it. The player swaps
 // the look, drags numbers and drops in a hero picture before any Agent runs.
 // Trial choices can change immediately. The remix request persists confirmed choices in the game files.
 import { useSyncExternalStore } from 'react';
+import { subscribeAccountChanged } from '../../gameHostBoundary/account';
+import { gameResourceUrl } from '../../gameHostBoundary/api';
+import { readStorage, storageLifetime, subscribeStorage, writeStorage, type Area } from '../../gameHostBoundary/storage';
 import type { GameCard, GameCustomization, GameRemixSpec, HeroAiSubject, HeroAiView } from '../../../../shared/game-contract';
 import { bundledGames } from './gameCatalog';
 import { hasUnsavedRemixChanges, reconcileRemixReopen, remixEditRevision, remixScope, resetRemixSaveQueues } from './remixSaveQueue';
@@ -205,7 +209,7 @@ export function playQuery(template: GameSkinTemplate, selection: GameSkinSelecti
 export function gamePlayFileUrl(gameId: string, file: string, publication?: string) {
   const base = `/motion-api/games/${encodeURIComponent(gameId)}/play/`;
   const version = publication ? `.publication/${encodeURIComponent(publication)}/` : '';
-  return base + version + file.split('/').map(encodeURIComponent).join('/');
+  return gameResourceUrl(base + version + file.split('/').map(encodeURIComponent).join('/'));
 }
 
 /** True for a hero picture kept in the game's bundle rather than uploaded by the player. */
@@ -256,22 +260,22 @@ const AI_THEMES_KEY = 'og.remix-flow.ai-themes.v1';
 const AI_THEMES_PER_TEMPLATE = 6;
 let activeScope = remixScope();
 const scopedKey = (key: string) => activeScope ? key + ':' + activeScope : key;
-const read = <T,>(storage: 'sessionStorage' | 'localStorage', key: string, fallback: T): T => {
+const read = <T,>(area: Area, key: string, fallback: T): T => {
   try {
-    const raw = window[storage].getItem(scopedKey(key));
+    const raw = readStorage(area, scopedKey(key));
     return raw ? { ...fallback, ...(JSON.parse(raw) as T) } : fallback;
   } catch { return fallback; }
 };
-const write = (storage: 'sessionStorage' | 'localStorage', key: string, value: unknown) => {
-  try { window[storage].setItem(scopedKey(key), JSON.stringify(value)); } catch { /* private mode or full storage: state stays in memory */ }
+const write = (area: Area, key: string, value: unknown) => {
+  try { writeStorage(area, scopedKey(key), JSON.stringify(value)); } catch { /* private mode or full storage: state stays in memory */ }
 };
 const emptySession = (): Omit<RemixState, 'copies' | 'aiThemes' | 'panelOpenRequest'> => ({ selections: {}, agentEdits: {}, pendingMakeMine: null, heroLibrary: {} });
 const initialState = (): RemixState => {
   const session = typeof window === 'undefined'
     ? emptySession()
-    : read('sessionStorage', SESSION_KEY, emptySession());
-  const copies = typeof window === 'undefined' ? {} : read<Record<string, GameCopyRecord>>('localStorage', COPIES_KEY, {});
-  const aiThemes = typeof window === 'undefined' ? {} : read<Record<string, AiTheme>>('localStorage', AI_THEMES_KEY, {});
+    : read('session', SESSION_KEY, emptySession());
+  const copies = typeof window === 'undefined' ? {} : read<Record<string, GameCopyRecord>>('local', COPIES_KEY, {});
+  const aiThemes = typeof window === 'undefined' ? {} : read<Record<string, AiTheme>>('local', AI_THEMES_KEY, {});
   return { ...session, copies, aiThemes, panelOpenRequest: null };
 };
 let state: RemixState = initialState();
@@ -281,20 +285,46 @@ let state: RemixState = initialState();
  */
 function withStoredThemes(): Record<string, AiTheme> {
   if (typeof window === 'undefined') return state.aiThemes;
-  return { ...read<Record<string, AiTheme>>('localStorage', AI_THEMES_KEY, {}), ...state.aiThemes };
+  return { ...read<Record<string, AiTheme>>('local', AI_THEMES_KEY, {}), ...state.aiThemes };
 }
 // Another tab drew or captured a theme: show it here too.
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', event => {
+function observeRemix(lifetime?: AbortSignal) {
+  const offLocal = subscribeStorage('local', event => {
+    if (lifetime && event.key === scopedKey(COPIES_KEY)) {
+      state = { ...state, copies: read('local', COPIES_KEY, {}) };
+      emit();
+    }
     if (event.key !== scopedKey(AI_THEMES_KEY)) return;
     // What is stored now is the truth: a theme another tab evicted leaves here too, except one just drawn here
     // that only lives for this visit.
-    const stored = read<Record<string, AiTheme>>('localStorage', AI_THEMES_KEY, {});
+    const stored = read<Record<string, AiTheme>>('local', AI_THEMES_KEY, {});
     const kept = keepThemeInMemory && state.aiThemes[keepThemeInMemory] && !stored[keepThemeInMemory] ? { [keepThemeInMemory]: state.aiThemes[keepThemeInMemory] } : {};
     const copies = Object.fromEntries(Object.entries(state.aiThemes).filter(([, theme]) => theme.copyId));
     state = { ...state, aiThemes: { ...stored, ...kept, ...copies } };
     emit();
   });
+  const offAccount = subscribeAccountChanged(() => { refreshScope(); emit(); });
+  if (!lifetime) return;
+  const offSession = subscribeStorage('session', event => {
+    if (event.key !== scopedKey(SESSION_KEY)) return;
+    const session = read('session', SESSION_KEY, emptySession());
+    const intent = state.pendingMakeMine;
+    const selection = intent && state.selections[intent];
+    state = { ...state, ...session, ...(intent && selection ? {
+      pendingMakeMine: intent, pendingFirstPrompt: state.pendingFirstPrompt,
+      selections: { ...session.selections, [intent]: selection },
+    } : {}) };
+    emit();
+  });
+  lifetime.addEventListener('abort', () => {
+    offSession();
+    offLocal();
+    offAccount();
+    hydrated.clear();
+    resetRemixSaveQueues();
+    state = { ...emptySession(), copies: {}, aiThemes: {}, panelOpenRequest: null };
+    keepThemeInMemory = null;
+  }, { once: true });
 }
 /** Local storage holds a few megabytes: when the themes do not fit, the oldest unused ones are left out of it. Returns the ids kept. */
 function writeThemes(themes: Record<string, AiTheme>): Set<string> {
@@ -302,7 +332,7 @@ function writeThemes(themes: Record<string, AiTheme>): Set<string> {
   let kept = Object.values(themes).filter(theme => !theme.copyId).sort((a, b) => b.createdAt - a.createdAt);
   for (;;) {
     try {
-      window.localStorage.setItem(scopedKey(AI_THEMES_KEY), JSON.stringify(Object.fromEntries(kept.map(theme => [theme.id, theme]))));
+      writeStorage('local', scopedKey(AI_THEMES_KEY), JSON.stringify(Object.fromEntries(kept.map(theme => [theme.id, theme]))));
       return new Set(kept.map(theme => theme.id));
     } catch {
       const drop = [...kept].reverse().find(theme => !inUse.has(theme.id));
@@ -312,18 +342,19 @@ function writeThemes(themes: Record<string, AiTheme>): Set<string> {
   }
 }
 const setState = (next: RemixState) => {
+  if (!isCurrentPrivateStorageEpoch(getPrivateStorageEpoch()) || activeScope !== remixScope()) return;
   const themesChanged = next.aiThemes !== state.aiThemes;
   state = next;
   if (typeof window !== 'undefined') {
     const { copies, aiThemes, panelOpenRequest: _panelOpenRequest, ...session } = next;
-    write('sessionStorage', SESSION_KEY, session);
-    write('localStorage', COPIES_KEY, copies);
+    write('session', SESSION_KEY, session);
+    write('local', COPIES_KEY, copies);
     // Pictures are large: written only when the themes themselves changed. Themes left out of storage for room
     // leave the list too, so none can be picked that a reload would lose (except one just drawn, which stays for
     // this visit while the player is told it is not kept).
     if (themesChanged) {
       writeThemes(aiThemes);
-      const stored = read<Record<string, AiTheme>>('localStorage', AI_THEMES_KEY, {});
+      const stored = read<Record<string, AiTheme>>('local', AI_THEMES_KEY, {});
       const evicted = Object.keys(aiThemes).filter(id => !aiThemes[id].copyId && id !== keepThemeInMemory && !stored[id]);
       if (evicted.length) state = { ...state, aiThemes: Object.fromEntries(Object.entries(aiThemes).filter(([id]) => !evicted.includes(id))) };
     }
@@ -331,11 +362,18 @@ const setState = (next: RemixState) => {
   emit();
 };
 let keepThemeInMemory: string | null = null;
+let lifetime = storageLifetime();
+if (typeof window !== 'undefined') observeRemix(lifetime);
 
 function refreshScope() {
   const scope = remixScope();
-  if (scope === activeScope) return state;
-  const guestIntent = activeScope === 'cloud:guest' && scope.startsWith('cloud:') ? state.pendingMakeMine : null;
+  const remounted = lifetime !== storageLifetime();
+  if (remounted) {
+    lifetime = storageLifetime();
+    observeRemix(lifetime);
+  }
+  if (!remounted && scope === activeScope) return state;
+  const guestIntent = !remounted && activeScope === 'cloud:guest' && scope.startsWith('cloud:') ? state.pendingMakeMine : null;
   const selection = guestIntent ? state.selections[guestIntent] : undefined;
   const firstPrompt = guestIntent ? state.pendingFirstPrompt : null;
   activeScope = scope;
@@ -346,11 +384,17 @@ function refreshScope() {
   }
   return state;
 }
-if (typeof window !== 'undefined') window.addEventListener('motion:account-changed', () => { refreshScope(); emit(); });
+subscribePrivateStorageInvalidation(() => {
+  if (lifetime?.aborted) return;
+  hydrated.clear();
+  refreshScope();
+  emit();
+});
 export const useRemixState = () => useSyncExternalStore(subscribe, refreshScope, () => state);
 export const getRemixState = refreshScope;
 
 export function setSkinSelection(templateId: string, selection: GameSkinSelection) {
+  refreshScope();
   setState({ ...state, selections: { ...state.selections, [templateId]: selection } });
 }
 /** Signals the active `GameRemixHost` to ensure the 1-click reskin panel is open for `gameId`. */
@@ -359,12 +403,14 @@ export function requestRemixPanelOpen(gameId: string, publicationId?: string) {
   emit();
 }
 export function setPendingMakeMine(templateId: string | null, firstPrompt?: string) {
+  refreshScope();
   const pendingFirstPrompt = templateId ? firstPrompt ?? null : null;
   if (state.pendingMakeMine !== templateId || (state.pendingFirstPrompt ?? null) !== pendingFirstPrompt) {
     setState({ ...state, pendingMakeMine: templateId, pendingFirstPrompt });
   }
 }
 export function addHeroToLibrary(templateId: string, src: string, kind: 'upload' | 'ai') {
+  refreshScope();
   const existing = state.heroLibrary[templateId] ?? [];
   if (existing.some(item => item.src === src)) return;
   // Newest first, and only a handful: uploads are data URLs kept in browser storage.
@@ -375,6 +421,7 @@ export function addHeroToLibrary(templateId: string, src: string, kind: 'upload'
  * store it: the theme then plays in this visit only, and a copy made with it falls back to the original after a reload.
  */
 export function saveAiTheme(theme: AiTheme): boolean {
+  refreshScope();
   const latest = withStoredThemes();
   const inUse = new Set([...Object.values(state.copies).map(copy => copy.skinId), ...Object.values(state.selections).map(pick => pick.skinId), theme.id]);
   const others = aiThemesFor(theme.templateId, latest).filter(item => item.id !== theme.id);
@@ -383,19 +430,22 @@ export function saveAiTheme(theme: AiTheme): boolean {
   keepThemeInMemory = theme.id;
   setState({ ...state, aiThemes: { ...aiThemes, [theme.id]: theme } });
   if (typeof window === 'undefined') return true;
-  return Boolean(read<Record<string, AiTheme>>('localStorage', AI_THEMES_KEY, {})[theme.id]);
+  return Boolean(read<Record<string, AiTheme>>('local', AI_THEMES_KEY, {})[theme.id]);
 }
 /** Replaces a theme's stand-in thumbnail with a frame the game took while playing it; a frame already taken stays. */
 export function setAiThemeThumb(themeId: string, thumb: string) {
+  refreshScope();
   const theme = state.aiThemes[themeId];
   if (!theme || theme.thumbFrom === 'game') return;
   setState({ ...state, aiThemes: { ...withStoredThemes(), [themeId]: { ...theme, thumb, thumbFrom: 'game' } } });
 }
 /** Remembers which look, numbers and hero a copy was made with, until the service stores them. */
 export function recordGameCopy(copyId: string, record: Omit<GameCopyRecord, 'createdAt'>) {
+  refreshScope();
   setState({ ...state, copies: { ...state.copies, [copyId]: { ...record, createdAt: Date.now() } } });
 }
 export function updateGameCopy(copyId: string, selection: GameSkinSelection) {
+  refreshScope();
   const existing = state.copies[copyId];
   if (!existing) return;
   const agentHero = existing.agentHero && existing.skinId === selection.skinId && !selection.hero;
@@ -405,15 +455,18 @@ export function updateGameCopy(copyId: string, selection: GameSkinSelection) {
   setState({ ...state, aiThemes, copies: { ...state.copies, [copyId]: { templateId: existing.templateId, createdAt: existing.createdAt, ...(existing.images && existing.skinId === selection.skinId ? { images: existing.images } : {}), ...selection, ...(agentHero ? { agentHero } : {}) } } });
 }
 export function startAgentEdit(copyId: string, edit: Pick<GameAgentEdit, 'prompt' | 'kind'>) {
+  refreshScope();
   setState({ ...state, agentEdits: { ...state.agentEdits, [copyId]: { ...edit, startedAt: Date.now() } } });
 }
 /** The conversation that holds this hand-off's request claims it, so another one showing the copy leaves it alone. */
 export function claimAgentEdit(copyId: string, chatId: string) {
+  refreshScope();
   const edit = state.agentEdits[copyId];
   if (!edit || edit.finishedAt || edit.chatId) return;
   setState({ ...state, agentEdits: { ...state.agentEdits, [copyId]: { ...edit, chatId } } });
 }
 export function finishAgentEdit(copyId: string) {
+  refreshScope();
   const edit = state.agentEdits[copyId];
   if (!edit || edit.finishedAt) return;
   // The Agent redrew the hero inside the copy's own files: the picture picked earlier must not cover it.
@@ -425,6 +478,7 @@ export function finishAgentEdit(copyId: string) {
 }
 
 export function clearAgentEdit(copyId: string) {
+  refreshScope();
   if (!state.agentEdits[copyId]) return;
   const { [copyId]: _removed, ...rest } = state.agentEdits;
   setState({ ...state, agentEdits: rest });
@@ -432,6 +486,7 @@ export function clearAgentEdit(copyId: string) {
 
 /** The same selection payload creates a new copy and saves later edits. */
 export function buildRemixCustomization(template: GameSkinTemplate, selection: GameSkinSelection, options?: { copyId?: string; agentHero?: boolean }): GameCustomization {
+  refreshScope();
   const look = lookFor(template, selection.skinId, state.aiThemes, options?.copyId);
   const ai = look.ai;
   const params = changedParams(template, selection);

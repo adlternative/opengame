@@ -440,4 +440,19 @@ describe("VideoFrameThumbnail", () => {
     expect(getCachedVideoFrame("/motion-api/assets/mem/versions/v1/file")).not.toBeNull();
     expect(getCachedVideoFrame("/motion-api/assets/mem/versions/v3/file")).not.toBeNull();
   });
+
+  it("isolates cloud-api media and super-agent file-content video routes with ?frame=1 while preserving query params", () => {
+    expect(resolveVideoFrameUrl("/cloud-api/super-agent/file-content?chatId=c1&path=clip.mp4&raw=1")).toBe(
+      "/cloud-api/super-agent/file-content?chatId=c1&path=clip.mp4&raw=1&frame=1",
+    );
+    expect(resolveVideoFrameUrl("/motion-api/super-agent/file-content?chatId=c1&path=clip.mp4&raw=1", 2)).toBe(
+      "/motion-api/super-agent/file-content?chatId=c1&path=clip.mp4&raw=1&frame=1&retry=2",
+    );
+    expect(resolveVideoFrameUrl("/cloud-api/assets/a1/versions/v1/media")).toBe(
+      "/cloud-api/assets/a1/versions/v1/media?frame=1",
+    );
+    expect(resolveVideoFrameUrl("/motion-api/assets/a1/versions/v1/media")).toBe(
+      "/motion-api/assets/a1/versions/v1/media?frame=1",
+    );
+  });
 });

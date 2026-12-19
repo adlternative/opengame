@@ -1,4 +1,5 @@
 import type { ConfirmStep } from '../../../../shared/wechat-publish';
+import { gameFetch } from '../../gameHostBoundary/api';
 
 const BASE = '/motion-api/publish/wechat';
 
@@ -10,7 +11,7 @@ export class WechatPublishError extends Error {
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await gameFetch(`${BASE}${path}`, {
     credentials: 'same-origin',
     ...init,
     headers: { ...(init?.body ? { 'Content-Type': 'application/json' } : {}), ...(init?.headers ?? {}) },

@@ -312,6 +312,23 @@ export async function publishSourceUpdateArtifacts(
   }
 }
 
+/**
+ * Package the prebuilt Studio bundle and the incremental git bundle exactly as
+ * publication would, without credentials or uploads. PR runs use this to prove
+ * the publisher can install, build and package the current source.
+ */
+export async function dryRunSourceUpdateArtifacts(root, { origin = SOURCE_UPDATE_CDN_ORIGIN, run = runFile } = {}) {
+  const commit = (await run('git', ['-C', root, 'rev-parse', 'HEAD'])).trim().toLowerCase();
+  assert(COMMIT_PATTERN.test(commit), 'Require a valid 40-char commit SHA');
+  const packaged = await packagePrebuiltStudioOutputs(root, { origin });
+  const gitBundle = await createRecentGitBundle(root, commit, { origin, run });
+  return {
+    commit,
+    studioBundle: { ...packaged.meta, fileCount: packaged.fileCount },
+    gitBundle: gitBundle?.meta ?? null,
+  };
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = fileURLToPath(new URL('../..', import.meta.url));
   const mode = process.argv[2];
@@ -338,7 +355,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       studioBundleBytes: result.manifest.studioBundle?.bytes ?? null,
       gitBundleBytes: result.manifest.gitBundle?.bytes ?? null,
     }, null, 2));
+  } else if (mode === '--dry-run') {
+    console.log(JSON.stringify(await dryRunSourceUpdateArtifacts(root, { origin }), null, 2));
   } else {
-    throw new Error('Usage: node .github/scripts/publish-source-update.mjs <--check-bundle|--publish>');
+    throw new Error('Usage: node .github/scripts/publish-source-update.mjs <--check-bundle|--publish|--dry-run>');
   }
 }

@@ -123,4 +123,12 @@ describe('ModeResourceShowcase Community tab and Explore news routing', () => {
     act(() => getTab('Templates')!.click());
     expect(communityTab.querySelector(dot)).toBeNull();
   });
+
+  it('shows the unread dot for a returning user when seenIds does not cover newer bundled items', () => {
+    localStorage.setItem('openmotion.game.community.seenIds', JSON.stringify(['legacy-already-seen-post']));
+    expect(hasUnseenCommunityItems()).toBe(true);
+    const { getTab } = renderShowcase(true);
+    const communityTab = getTab('Community')!;
+    expect(communityTab.querySelector('.om-game-community-tab-dot')?.getAttribute('aria-hidden')).toBe('true');
+  });
 });

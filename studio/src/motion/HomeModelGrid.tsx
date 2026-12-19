@@ -5,10 +5,10 @@ import { openDesignModels } from '../../../shared/opendesign-models';
 import { currentProductId } from '../../../shared/product-identity';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
-import { Skeleton } from '../components/ui/Skeleton';
 import { ModelAvatar } from './settingsPrimitives';
-import { modelDestination, type StudioDestination } from './creativeStudios';
+import { mediaEditorDestination, modelDestination, type StudioDestination } from './creativeStudios';
 import { useMediaCatalog } from './useMediaCatalog';
+import { modelFamilyLabel, providerReady } from './imageMenuModels';
 import { modelFields, send } from './reporting';
 import {
   YEAR_END_CAMPAIGN,
@@ -28,14 +28,14 @@ import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
  * Six OpenDesign Cloud media models, in grid order. Each line comes from the Cloud catalogue's own description, so a
  * tile never promises more than the model does; a badge only states a fact (a new model, its top resolution).
  */
-const GRID_MODELS: { modelId: string; label?: string; note: string; badge?: { label: string; tone: 'new' | 'spec' } }[] = [
-  { modelId: 'magi-2', note: 'Native 1080p video with references', badge: { label: 'New', tone: 'new' } },
-  { modelId: 'doubao-seedance-2-5-260628', note: 'Up to 1080p video, 4–30s', badge: { label: '1080P', tone: 'spec' } },
-  { modelId: 'gpt-image-2.6-sunburst', note: 'High-fidelity images, up to 16 references' },
-  { modelId: 'doubao-seedance-2-5-flash-261115', note: 'Fast, budget-friendly 720p video' },
-  { modelId: 'seedream-5.5', note: 'Latest Seedream, low-cost 1K/2K images' },
-  // Not in the official label table yet; the catalogue only carries the raw ID as its label.
-  { modelId: 'nano-banana-2', label: 'Nano Banana 2', note: 'High-detail 1K/2K images and edits, up to 5 references' },
+const GRID_MODELS: { modelId: string; medium: 'image' | 'video'; label?: string; note: string; badge?: { label: string; tone: 'new' | 'spec' } }[] = [
+  { modelId: 'magi-2', medium: 'video', note: 'Native 1080p video with references', badge: { label: 'New', tone: 'new' } },
+  { modelId: 'doubao-seedance-2-5-260628', medium: 'video', note: 'Up to 1080p video, 4–30s', badge: { label: '1080P', tone: 'spec' } },
+  { modelId: 'gpt-image-2.6-sunburst', medium: 'image', note: 'High-fidelity images, up to 16 references' },
+  { modelId: 'doubao-seedance-2-5-flash-261115', medium: 'video', note: 'Fast, budget-friendly 720p video' },
+  { modelId: 'seedream-5.5', medium: 'image', note: 'Latest Seedream, low-cost 1K/2K images' },
+  // Offline fallback label used only before the live catalogue loads.
+  { modelId: 'nano-banana-2', medium: 'image', label: 'Nano Banana 2', note: 'High-detail 1K/2K images and edits, up to 5 references' },
 ];
 
 const officialLabel = (entry: { modelId: string; label?: string }) => entry.label ?? openDesignModels.find(model => model.modelId === entry.modelId)?.label ?? entry.modelId;
@@ -142,48 +142,54 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = true, onExpireCa
   onNavigate: (target: StudioDestination) => void;
 }) {
   const { t } = useI18n();
-  const cloud = useCloudDisklessMode();
   // Resolve a restored sign-in's plan first, so the grid picks account models (billed to credits), not an API key.
-  const { catalog, failed } = useMediaCatalog(active, true);
+  const { catalog } = useMediaCatalog(active, true);
   const availableModels = catalog?.models.filter(model => {
     if (!isModelRunnableOnProvider(model, catalog.status.providers)) return false;
     const capability = catalog.status.capabilities.find(item => item.modality === model.modality);
     return !capability || (capability.available && capability.modelIds.includes(model.id));
   });
-  const tiles = GRID_MODELS.flatMap(entry => {
-    const model = cloudModel(availableModels, entry.modelId);
-    if (!model) return [];
-    try { return [{ entry, model, target: modelDestination(model) }]; } catch { return []; }
-  });
-  // In cloud mode beside the campaign card, wait for runnable models instead of flashing
-  // 6 empty grey skeleton tiles that collapse when the account has no runnable cloud models.
   const showYearEndCard = showCampaign && yearEnd;
-  const hideTiles = failed || (catalog ? !tiles.length : (cloud && showYearEndCard));
-  if (hideTiles && !showYearEndCard) return null;
-  const open = (model: Model, target: StudioDestination, position: number) => {
+  // Every visitor sees all six tiles (guests, accounts without Cloud media, a catalogue that failed to load): the
+  // catalogue only decides where a click lands. A served runnable model opens with that exact entry picked. Otherwise
+  // the tile pins the Cloud model only where the editor can resolve it: a signed-out picker previews the built-in
+  // Cloud placeholders (with its own sign-in prompt). A model it cannot resolve opens the same editor unpinned, so
+  // the editor picks its default model instead of showing nothing selected.
+  const open = (entry: typeof GRID_MODELS[number], position: number) => {
+    const scene = `text-to-${entry.medium}` as const;
+    const served = cloudModel(availableModels, entry.modelId);
+    // Only a loaded catalogue says the account is signed out; while it loads (or failed) the tile does not pin.
+    const previewable = Boolean(catalog) && !providerReady([...(catalog?.status.providers ?? [])], 'account')
+      && openDesignModels.some(model => model.modelId === entry.modelId && model.placeholder !== false);
+    let target: StudioDestination | undefined;
+    if (served) { try { target = modelDestination(served); } catch { /* fall through to the editor scene */ } }
+    target ??= mediaEditorDestination(scene, served?.id ?? (previewable ? `account:${entry.modelId}` : null));
+    const modelId = served?.id ?? `account:${entry.modelId}`;
     trackV2ElementClicked({
       page: 'explore',
       area: 'home_model_rail',
       element: 'open',
       position,
-      option_value: sanitizeSnakeEnum(model.modelId || model.id),
+      option_value: sanitizeSnakeEnum(served?.modelId || entry.modelId),
       nav_target: 'studio',
     });
     send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'select_model', nav_target: 'media-editor',
-      medium: model.modality, position, ...modelFields(model.id) });
+      medium: entry.medium, position, ...modelFields(modelId) });
     onNavigate(target);
   };
   return (
-    <section className="om-home-model-grid" data-campaign={showYearEndCard || undefined} data-tiles={hideTiles ? undefined : true}
-      aria-label={t('Generate with a model')} aria-busy={!catalog && !failed}>
+    <section className="om-home-model-grid" data-campaign={showYearEndCard || undefined} data-tiles
+      aria-label={t('Generate with a model')}>
       {showYearEndCard && <CampaignCard active={active} onExpire={onExpireCampaign} onMarkCheckoutReturn={onMarkCheckoutReturn} />}
-      {!hideTiles && <div className="om-home-model-grid-tiles">
-        {!catalog ? GRID_MODELS.map(entry => <Skeleton key={entry.modelId} className="om-home-model-tile-skeleton" />)
-          : tiles.map(({ entry, model, target }, index) => (
+      <div className="om-home-model-grid-tiles">
+        {GRID_MODELS.map((entry, index) => {
+          const served = cloudModel(availableModels, entry.modelId);
+          const label = served ? modelFamilyLabel(served) : officialLabel(entry);
+          return (
             <Button key={entry.modelId} variant="plain" type="button" className="om-home-model-tile" data-model={entry.modelId}
-              onClick={() => open(model, target, index + 1)}>
+              onClick={() => open(entry, index + 1)}>
               <span className="om-home-model-tile-head">
-                <ModelAvatar name={officialLabel(entry)} modelId={entry.modelId} provider={{ id: model.provider, custom: false }} />
+                <ModelAvatar name={label} modelId={entry.modelId} provider={{ id: served?.provider ?? 'account', custom: false }} />
                 {entry.badge && (
                   <em className="om-home-model-tile-badge" data-tone={entry.badge.tone}>
                     {entry.badge.tone === 'new' ? t(entry.badge.label) : entry.badge.label}
@@ -192,13 +198,14 @@ export function HomeModelGrid({ active, showCampaign, yearEnd = true, onExpireCa
               </span>
               <span className="om-home-model-tile-body">
                 <span className="om-home-model-tile-name">
-                  <strong>{officialLabel(entry)}</strong>
+                  <strong>{label}</strong>
                 </span>
                 <span className="om-home-model-tile-note" title={t(entry.note)}>{t(entry.note)}</span>
               </span>
             </Button>
-          ))}
-      </div>}
+          );
+        })}
+      </div>
     </section>
   );
 }

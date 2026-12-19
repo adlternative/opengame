@@ -341,6 +341,7 @@ export function capabilityRefToAttachment(ref: CapabilityResourceRef): SuperAgen
       return {
         id: ref.id,
         kind: 'workflow',
+        ...(ref.runId ? { runId: ref.runId } : {}),
         title: ref.title,
         subtitle: ref.subtitle || ref.category || 'Workflow',
       };

@@ -177,7 +177,9 @@ export async function scanSource(source, binary) {
       const file = path.join(source, name); assert(lstatSync(file).isFile(), 'Tracked links are forbidden');
       let unit = 'source';
       if (name.startsWith('docs/readme/')) unit = 'gallery';
+      if (name.startsWith('library/skills/')) unit = 'skills';
       if (name.startsWith('library/templates/catalog/')) unit = 'catalog';
+      if (name.startsWith('examples/')) unit = 'examples';
       if (name.startsWith('templates/games/')) unit = 'games-' + name.split('/')[2];
       const data = readFileSync(file);
       totalFiles++; totalBytes += data.length;

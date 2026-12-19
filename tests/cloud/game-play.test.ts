@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { Hono, type MiddlewareHandler } from 'hono';
+import { apiUrl, LEGACY_API_PREFIX } from '../../shared/api-paths.ts';
 import type { AuthEnv } from '../../src/auth/index.ts';
 import {
   GAME_PREVIEW_TOKEN_HEADER,
@@ -13,6 +14,7 @@ import {
 } from '../../src/auth/game-preview-token.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { isCloudError } from '../../src/contracts/errors.ts';
+import { parseConfig } from '../../src/infra/config.ts';
 import { createGamesRouter } from '../../src/routes/games/index.ts';
 import { createGamePlayRoutes } from '../../src/routes/games/play.ts';
 import {
@@ -27,6 +29,8 @@ import type {
   GamePlayResolvedFile,
 } from '../../src/services/game-ports.ts';
 
+const legacyGames = `${LEGACY_API_PREFIX}/games`;
+const gamePrefixes = [legacyGames, apiUrl('games')];
 const SECRET = 'test-game-preview-secret-0123456789abcdef';
 const APP_ORIGIN = 'https://app.opengame.test';
 const PREVIEW_ORIGIN = 'https://preview.opengame.test';
@@ -185,7 +189,7 @@ function mountPlayApp(play: GamePlayService) {
     return c.json({ code: 'INTERNAL_ERROR', error: String(err) }, 500);
   });
   app.route(
-    '/motion-api/games',
+    legacyGames,
     createGamePlayRoutes({
       play,
       optionalAuth,
@@ -194,6 +198,106 @@ function mountPlayApp(play: GamePlayService) {
   );
   return app;
 }
+
+describe('Published template frame ancestors', () => {
+  const pin = '12345678-1234-1234-1234-123456789abc';
+  const shell = 'https://shell.example.test';
+  const template: GamePlayContentSource = {
+    kind: 'template',
+    async resolveEntry(id, options) {
+      if (id !== 'sample-arcade') return null;
+      return { id, kind: 'template', revision: pin, templatePublicationId: options?.templatePublicationId };
+    },
+    async readFile(_id, path) {
+      return { path, data: Buffer.from('<html></html>'), mime: 'text/html', revision: pin };
+    },
+  };
+
+  function createApp(extra?: string) {
+    const config = parseConfig({
+      NODE_ENV: 'test', WORKER_ROLE: 'api', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost/test', REDIS_URL: 'redis://localhost',
+      GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS: extra,
+    });
+    return mountPlayApp(new GamePlayService({
+      sources: [template, new FakeDraftSource(), new FakeShareSource()],
+      tokenSecret: SECRET,
+      appOrigin: APP_ORIGIN,
+      previewOrigin: PREVIEW_ORIGIN,
+      publicTemplateExtraFrameAncestors: config.GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS,
+    }));
+  }
+
+  it('rejects invalid entries at startup even alongside valid origins', () => {
+    for (const value of [
+      '*', 'https://*.example.test', 'http://example.test', 'example.test', 'https://',
+      shell + '/path', shell + '/', shell + '/..', shell + '?x', shell + '#x', shell + ':65536',
+      shell + ':', shell + ':0', 'https://.', 'https://..',
+      'https://user@example.test', shell + ';script-src', shell + ' https://other.test', '',
+    ]) {
+      const invalid = /INVALID_CONFIG: GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS/;
+      assert.throws(() => createApp(shell + ',' + value), invalid);
+      assert.throws(() => new GamePlayService({
+        sources: [template], tokenSecret: SECRET, appOrigin: APP_ORIGIN,
+        publicTemplateExtraFrameAncestors: [shell, value],
+      }), invalid);
+    }
+  });
+
+  it('appends origins only to isolated publication entry HTML after the signed redirect, including warm loads', async () => {
+    const gamePath = `${legacyGames}/sample-arcade`;
+    const path = `${gamePath}/play/.publication/${pin}/index.html`;
+    async function policy(app: ReturnType<typeof createApp>, url: string) {
+      const res = await app.request(url);
+      assert.equal(res.status, 200);
+      const csp = res.headers.get('content-security-policy');
+      assert.ok(csp);
+      return csp;
+    }
+    const baseline = createApp();
+    const original = await policy(baseline, PREVIEW_ORIGIN + path);
+    assert.ok(original.endsWith('frame-ancestors ' + APP_ORIGIN));
+    const unpinned = await baseline.request(`${APP_ORIGIN}${gamePath}/preview-url`);
+    assert.equal(await policy(baseline, (await unpinned.json()).url), original);
+    for (const empty of ['', '   ']) {
+      assert.equal(await policy(createApp(empty), PREVIEW_ORIGIN + path), original);
+    }
+    const configured = createApp([shell, APP_ORIGIN, shell.toUpperCase(), 'https://second.test:8443'].join(', '));
+    for (const warm of ['', '&warm=1']) {
+      const res = await configured.request(`${APP_ORIGIN}${gamePath}/preview-url?kind=template&templatePublicationId=${pin}${warm}`);
+      assert.equal(res.status, 200);
+      const redirect = await configured.request((await res.json()).url);
+      assert.equal(redirect.status, 302);
+      assert.equal(redirect.headers.get('location'), path);
+      assert.equal(await policy(configured, PREVIEW_ORIGIN + path), original + ' ' + shell + ' https://second.test:8443');
+    }
+
+    for (const url of [
+      APP_ORIGIN + path,
+      PREVIEW_ORIGIN + path.replace('index.html', 'nested.html'),
+      PREVIEW_ORIGIN + path.replace('index.html', 'sub/index.html'),
+    ]) {
+      assert.equal(await policy(configured, url), await policy(baseline, url));
+    }
+    for (const id of ['draft-game-a', 'shared-neon', 'sample-arcade']) {
+      const res = await configured.request(`${APP_ORIGIN}${legacyGames}/${id}/preview-url`, {
+        headers: { 'x-test-user': 'user-a' },
+      });
+      assert.equal(res.status, 200);
+      const { url } = await res.json();
+      assert.equal(await policy(configured, url), await policy(baseline, url));
+      const signedPin = new URL(url);
+      signedPin.pathname = signedPin.pathname.replace(/index\.html$/, `.publication/${pin}/index.html`);
+      if (id === 'sample-arcade') {
+        assert.equal(await policy(configured, signedPin.href), original);
+      } else {
+        assert.equal((await configured.request(signedPin.href)).status, 403);
+        const forged = PREVIEW_ORIGIN + path.replace('sample-arcade', id);
+        assert.equal((await configured.request(forged)).status, 404);
+      }
+    }
+  });
+});
 
 describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
   it('TC-SC-05: signs and verifies HS256 preview tokens and blocks tampered, expired, or mismatched tokens', () => {
@@ -529,6 +633,30 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     }
   });
 
+  it('returns only market and trusted preview configuration for a mounted game', async () => {
+    const play = new GamePlayService({ sources: [], tokenSecret: SECRET, appOrigin: APP_ORIGIN });
+    const router = createGamesRouter({ play: new GamePlayService({ sources: [], tokenSecret: SECRET, appOrigin: APP_ORIGIN, previewOrigin: PREVIEW_ORIGIN }) });
+    const res = await router.request('/runtime-config?previewOrigin=https://other.example', { headers: { 'cf-ipcountry': 'CN' } });
+    assert.equal(res.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await res.json(), { publishMarket: 'cn', previewOrigin: PREVIEW_ORIGIN });
+    const fallback = await createGamesRouter({ play }).request('/runtime-config');
+    assert.deepEqual(await fallback.json(), { publishMarket: 'global', previewOrigin: null });
+  });
+
+  it('uses the first valid trusted country hint for the publishing market', async () => {
+    const router = createGamesRouter({ play: new GamePlayService({ sources: [], tokenSecret: SECRET, appOrigin: APP_ORIGIN }) });
+    for (const [headers, publishMarket] of [
+      [{ 'CloudFront-Viewer-Country': ' cn ' }, 'cn'],
+      [{ 'CF-IPCountry': 'XX', 'X-Vercel-IP-Country': 'T1', 'X-Country-Code': 'CN' }, 'cn'],
+      [{ 'CF-IPCountry': 'US', 'CloudFront-Viewer-Country': 'CN' }, 'global'],
+      [{ 'X-Vercel-IP-Country': 'CN', 'X-Country-Code': 'US' }, 'cn'],
+      [{ 'X-Country-Code': 'XX' }, 'global'],
+    ] as const) {
+      const res = await router.request('/runtime-config', { headers });
+      assert.deepEqual(await res.json(), { publishMarket, previewOrigin: null });
+    }
+  });
+
   it('preserves CloudError HTTP statuses (400/401/404) instead of 500 when nested under createGamesRouter', async () => {
     const play = new GamePlayService({
       sources: [
@@ -543,10 +671,10 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     // Mount identically to src/entrypoints/api.ts (parent -> createGamesRouter -> child play sub-router)
     const parent = new Hono<AuthEnv>();
     const gamesRouter = createGamesRouter({ play });
-    parent.route('/motion-api/games', gamesRouter);
+    parent.route(legacyGames, gamesRouter);
     parent.route('/cloud-api/games', gamesRouter);
 
-    for (const prefix of ['/motion-api/games', '/cloud-api/games']) {
+    for (const prefix of gamePrefixes) {
       const missingFile = await parent.request(`${APP_ORIGIN}${prefix}/missing-game/play/assets/cover.png`);
       assert.equal(missingFile.status, 404);
       assert.equal((await missingFile.json()).code, 'NOT_FOUND');
@@ -640,9 +768,9 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
         isIsolatedPreviewRequest: (req) => new URL(req.url).origin === PREVIEW_ORIGIN,
         fallbackToNextOnNotFound: true,
       });
-      app.route('/motion-api/games', gamesRouter);
+      app.route(legacyGames, gamesRouter);
       app.route('/cloud-api/games', gamesRouter);
-      for (const prefix of ['/motion-api/games', '/cloud-api/games']) {
+      for (const prefix of gamePrefixes) {
         app.all(`${prefix}/*`, (c) =>
           c.json({ handledBy: 'cloud-bridge', path: new URL(c.req.url).pathname }, 200),
         );
@@ -650,7 +778,7 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
 
       // Every game prefix keeps identical behavior, including the platform-neutral `/cloud-api/games`
       // mount that falls through to Cloud Bridge exactly like `/motion-api/games`.
-      for (const prefix of ['/motion-api/games', '/cloud-api/games']) {
+      for (const prefix of gamePrefixes) {
         // Workspace/remixed game missing from BuiltinTemplateGameSource falls through on main origin (even with gameStartup=1)
         const remixRes = await app.request(
           `${APP_ORIGIN}${prefix}/workspace-remix-9/play/index.html?gameStartup=1`,
@@ -1025,5 +1153,157 @@ describe('SC-2 Game Play Engine & Isolated Preview Token', () => {
     assert.equal(html.headers.get('cache-control'), 'no-store, no-transform');
     assert.equal(html.headers.get('cdn-cache-control'), 'no-store');
     assert.equal(html.headers.get('cloudflare-cdn-cache-control'), 'no-store');
+  });
+
+  it('browser-caches revision-pinned project subresources while keeping edge no-store and unpinned/entry no-store (OPEND-7591)', async () => {
+    const draftSource: GamePlayContentSource = {
+      kind: 'project',
+      async resolveEntry(gameId: string) {
+        if (gameId !== 'draft-game-a') return null;
+        return {
+          id: 'draft-game-a',
+          kind: 'project',
+          revision: 'rev-42',
+          workspaceId: USER_A.workspaceId,
+          ownerUserId: USER_A.userId,
+          title: 'Private Draft A',
+        };
+      },
+      async readFile(gameId: string, relPath: string, options?: { revision?: string }) {
+        if (gameId !== 'draft-game-a') return null;
+        const revision = options?.revision ?? 'rev-42';
+        if (relPath === 'index.html') {
+          return { path: relPath, data: Buffer.from('<!doctype html><html><body>ok</body></html>'), mime: 'text/html; charset=utf-8', etag: '"html-42"', revision };
+        }
+        if (relPath === 'app.js') {
+          return { path: relPath, data: Buffer.from('window.__game = 1;'), mime: 'text/javascript; charset=utf-8', etag: '"js-42"', revision };
+        }
+        if (relPath === 'icon.svg') {
+          return { path: relPath, data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'), mime: 'image/svg+xml', etag: '"svg-42"', revision };
+        }
+        return null;
+      },
+    };
+    const play = new GamePlayService({
+      sources: [draftSource],
+      tokenSecret: SECRET,
+      appOrigin: APP_ORIGIN,
+      previewOrigin: PREVIEW_ORIGIN,
+    });
+    const app = mountPlayApp(play);
+
+    // 1. Tokenized isolated preview subresource is revision-pinned -> private immutable browser cache, edge no-store, ETag 304.
+    const previewRes = await app.request(`${APP_ORIGIN}/motion-api/games/draft-game-a/preview-url`, {
+      headers: { 'x-test-user': 'user-a' },
+    });
+    assert.equal(previewRes.status, 200);
+    const { url } = await previewRes.json() as { url: string };
+
+    const tokenJsRes = await app.request(new URL('./app.js', url).href);
+    assert.equal(tokenJsRes.status, 200);
+    assert.equal(tokenJsRes.headers.get('cache-control'), 'private, max-age=3600, immutable');
+    assert.equal(tokenJsRes.headers.get('cdn-cache-control'), 'no-store');
+    assert.equal(tokenJsRes.headers.get('cloudflare-cdn-cache-control'), 'no-store');
+    const jsEtag = tokenJsRes.headers.get('etag');
+    assert.ok(jsEtag);
+    const tokenJs304 = await app.request(new URL('./app.js', url).href, {
+      headers: { 'if-none-match': jsEtag },
+    });
+    assert.equal(tokenJs304.status, 304);
+
+    // Entry HTML and executable SVG remain strictly no-store + edge no-store.
+    const tokenHtmlRes = await app.request(url);
+    assert.equal(tokenHtmlRes.status, 200);
+    assert.equal(tokenHtmlRes.headers.get('cache-control'), 'no-store, no-transform');
+    assert.equal(tokenHtmlRes.headers.get('cdn-cache-control'), 'no-store');
+
+    const tokenSvgRes = await app.request(new URL('./icon.svg', url).href);
+    assert.equal(tokenSvgRes.status, 200);
+    assert.equal(tokenSvgRes.headers.get('cache-control'), 'no-store');
+    assert.equal(tokenSvgRes.headers.get('cdn-cache-control'), 'no-store');
+
+    // 2. Path-revision-pinned non-isolated project subresource (`/.revision/<rev>/...`) gets private immutable browser cache
+    // with `Vary: Cookie, Authorization` (preventing cross-session cache reuse) + edge no-store.
+    const pathRevJsRes = await app.request(
+      `${APP_ORIGIN}/motion-api/games/draft-game-a/play/.revision/rev-42/app.js`,
+      { headers: { 'x-test-user': 'user-a' } },
+    );
+    assert.equal(pathRevJsRes.status, 200);
+    assert.equal(pathRevJsRes.headers.get('cache-control'), 'private, max-age=3600, immutable');
+    assert.equal(pathRevJsRes.headers.get('vary'), 'Cookie, Authorization');
+    assert.equal(pathRevJsRes.headers.get('cdn-cache-control'), 'no-store');
+    assert.equal(pathRevJsRes.headers.get('cloudflare-cdn-cache-control'), 'no-store');
+
+    // 3. Mismatched path revision vs preview token revision is rejected with 400 (never cached under a wrong revision URL).
+    const tokenMatch = /\/~t\/([^/]+)\//.exec(url);
+    assert.ok(tokenMatch?.[1]);
+    const signedToken = decodeURIComponent(tokenMatch[1]);
+    const mismatchRes = await app.request(
+      `${APP_ORIGIN}/motion-api/games/draft-game-a/play/.revision/rev-999/app.js?gpt=${encodeURIComponent(signedToken)}`,
+    );
+    assert.equal(mismatchRes.status, 400);
+
+    // 4. Header-only preview token on an unversioned URL remains strictly no-store (URL does not pin revision).
+    const headerTokenJsRes = await app.request(
+      `${APP_ORIGIN}/motion-api/games/draft-game-a/play/app.js`,
+      { headers: { 'x-opengame-preview-token': signedToken } },
+    );
+    assert.equal(headerTokenJsRes.status, 200);
+    assert.equal(headerTokenJsRes.headers.get('cache-control'), 'no-store');
+    assert.equal(headerTokenJsRes.headers.get('cdn-cache-control'), 'no-store');
+
+    // 5. Unpinned mutable project subresource (even with untrusted ?rev= query) remains strictly no-store.
+    const unpinnedJsRes = await app.request(
+      `${APP_ORIGIN}/motion-api/games/draft-game-a/play/app.js?rev=rev-42`,
+      { headers: { 'x-test-user': 'user-a' } },
+    );
+    assert.equal(unpinnedJsRes.status, 200);
+    assert.equal(unpinnedJsRes.headers.get('cache-control'), 'no-store');
+    assert.equal(unpinnedJsRes.headers.get('cdn-cache-control'), 'no-store');
+  });
+
+  it('hot-caches and coalesces isolated-origin publication-pinned template assets (OPEND-7591)', async () => {
+    const pubId = '11111111-1111-4111-8111-111111111111';
+    let readCount = 0;
+    let releaseRead!: () => void;
+    const gate = new Promise<void>(resolve => { releaseRead = resolve; });
+    const templateSource = {
+      kind: 'template' as const,
+      async resolveEntry(gameId: string, opts?: { templatePublicationId?: string }) {
+        if (gameId !== 'dream-kitchen-chef' || opts?.templatePublicationId !== pubId) return null;
+        return { id: gameId, kind: 'template' as const, revision: pubId, templatePublicationId: pubId };
+      },
+      async readFile(_gameId: string, relPath: string) {
+        readCount += 1;
+        await gate;
+        if (relPath === 'engine.js') {
+          return { path: relPath, revision: pubId, data: Buffer.from('window.engine = 1;'), mime: 'text/javascript; charset=utf-8', etag: '"eng-v1"' };
+        }
+        return null;
+      },
+    };
+    const play = new GamePlayService({
+      sources: [templateSource],
+      tokenSecret: SECRET,
+      appOrigin: APP_ORIGIN,
+      previewOrigin: PREVIEW_ORIGIN,
+    });
+    const app = mountPlayApp(play);
+
+    const url = `${PREVIEW_ORIGIN}/motion-api/games/dream-kitchen-chef/play/.publication/${pubId}/engine.js`;
+    const p1 = app.request(url);
+    const p2 = app.request(url);
+    releaseRead();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    assert.equal(readCount, 1, 'concurrent isolated-origin pinned asset requests coalesce into one source read');
+    assert.equal(r1.headers.get('cache-control'), 'public, max-age=86400, s-maxage=604800, immutable');
+    assert.equal(r1.headers.get('cdn-cache-control'), null);
+
+    // Subsequent hit serves directly from the in-memory hot LRU without touching the source.
+    const r3 = await app.request(url);
+    assert.equal(r3.status, 200);
+    assert.equal(readCount, 1);
   });
 });

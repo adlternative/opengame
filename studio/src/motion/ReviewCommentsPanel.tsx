@@ -282,7 +282,7 @@ function ProjectReviewComments() {
       </div>}
       {!review.data ? (review.error ? null : <div role="status" aria-label={t('Loading comments…')}><Skeleton className="mb-2 h-24 w-full" /><Skeleton className="h-24 w-full" /></div>)
         : !shown.length ? (!review.error && <div className="flex flex-col items-center gap-3 px-3 py-8 text-center text-text-3">
-          <RemixIcon name="chat-1-line" size={24} /><p className="text-text-1">{t('No comments here yet')}</p><p>{t('See something to change? Click Comment here below the player.')}</p>
+          <RemixIcon name="chat-1-line" size={24} /><p className="text-text-1">{t('No comments here yet')}</p><p>{t('Open Comments below the player to add a comment.')}</p>
         </div>) : <div className="flex flex-col gap-3">{shown.map(comment => <ReviewCommentCard key={comment.id} comment={comment} stale={comment.sourceRevision !== review.data!.sourceRevision} busy={review.busy} locatingDisabled={Boolean(draft)}
           selecting={selecting} checked={selected.has(comment.id)} onCheck={value => setSelected(previous => { const next = new Set(previous); if (value) next.add(comment.id); else next.delete(comment.id); return next; })}
           onLocate={() => locate(comment)} onComplete={() => run(async () => { await review.change(comment, 'update', comment.status === 'open' ? 'resolved' : 'open'); showToast(t('Comment updated')); })}

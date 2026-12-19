@@ -4,12 +4,15 @@ import {
   CLOUD_V2_CLIENT_EVENTS,
   buildBrowserTracertConfig,
   buildBrowserTrackingRuntimeConfig,
+  isClarityDisabledValue,
   isCloudBrowserEventAllowed as isCloudBrowserEventAllowedShared,
   isCloudFullTrackingEnabled,
   normalizeTracertEnvironment,
+  parseClarityProjectId,
   type BrowserTracertConfig,
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
+import { stripServerOwnedClientFields, v2AttributionContext } from './tracking-client-fields.ts';
 import { APP_COMMIT as BUILD_APP_COMMIT } from '../shared/build-info.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import {
@@ -34,8 +37,6 @@ import {
   deterministicV2EventId,
   generateRandomUuid,
   normalizeHookId,
-  normalizeStudio,
-  normalizeWorkType,
   normalizeWorkspaceType,
   sanitizeAppCommit,
   sanitizeSearchQuery,
@@ -238,6 +239,7 @@ function disabledCloudTracking(
   envValue: V2Env,
   appVersion: string,
   appCommit: string,
+  clarityProjectId: string | null = null,
 ): CloudTrackingHandle {
   const hostGate = new ProdHostAllowlistGate();
   const browserRuntimeConfig = buildBrowserTrackingRuntimeConfig({
@@ -246,6 +248,7 @@ function disabledCloudTracking(
     locked: true,
     reason: reason ?? 'cloud',
     tracert: null,
+    ...(reason === null && clarityProjectId ? { clarityProjectId } : {}),
     protocol: 'v2',
     env: envValue,
     surface: 'cloud_web',
@@ -395,6 +398,11 @@ export function createCloudTracking(
   const posthogRequested =
     (flag === '1' || flag === 'true') && /^phc_[A-Za-z0-9_]+$/.test(token) && isValidPosthogHost(host);
   const tracertRequested = Boolean(vars.raw('tracertSpmA')?.trim());
+  const rawClarityProjectId = env.PUBLIC_CLARITY_PROJECT_ID;
+  const clarityExplicitlyDisabled = isClarityDisabledValue(rawClarityProjectId);
+  const explicitClarityProjectId = clarityExplicitlyDisabled
+    ? null
+    : parseClarityProjectId(rawClarityProjectId);
 
   const prodHostAllowlist = options.prodHostAllowlist ?? parseProdHostList(env.APP_TRACKING_PROD_HOSTS);
 
@@ -403,7 +411,7 @@ export function createCloudTracking(
     nodeEnv: env.NODE_ENV,
     publicOrigin: vars.raw('publicOrigin'),
     prodHostAllowlist,
-    hasAnySinkConfigured: posthogRequested || tracertRequested,
+    hasAnySinkConfigured: posthogRequested || tracertRequested || Boolean(explicitClarityProjectId),
     activeApiKey: posthogRequested ? token : undefined,
     prodApiKey: env.APP_TRACKING_PROD_API_KEY,
     nonProdApiKey: env.APP_TRACKING_NONPROD_API_KEY,
@@ -430,6 +438,7 @@ export function createCloudTracking(
   }
 
   const trackingEnv: V2Env = envGate.env;
+  const clarityProjectId = clarityExplicitlyDisabled ? null : explicitClarityProjectId;
   const effectiveTestRunId = trackingEnv === 'test' ? rawTestRunId : undefined;
 
   const rawScopeId = vars.get('product')?.trim();
@@ -466,7 +475,7 @@ export function createCloudTracking(
 
   const posthogReady = posthogRequested;
   if (!posthogReady && !tracertConfig) {
-    return disabledCloudTracking(null, trackingEnv, appVersion, appCommit);
+    return disabledCloudTracking(null, trackingEnv, appVersion, appCommit, clarityProjectId);
   }
 
   const posthogFetch = options.posthogFetch ?? globalThis.fetch;
@@ -679,8 +688,7 @@ export function createCloudTracking(
       }),
       is_bot: false,
       // Context
-      studio: normalizeStudio(actor.studio),
-      work_type: normalizeWorkType(actor.workType),
+      ...v2AttributionContext(eventName, actor.studio, actor.workType, props),
       // Client context — strictly null on server/offline events!
       device_id: deviceId,
       visit_id: null,
@@ -739,6 +747,7 @@ export function createCloudTracking(
         locked: true,
         reason: 'cloud',
         tracert: tracertConfig,
+        ...(clarityProjectId ? { clarityProjectId } : {}),
         protocol: 'v2',
         env: trackingEnv,
         surface: 'cloud_web',
@@ -779,14 +788,14 @@ export function createCloudTracking(
       let accepted = 0;
       for (const raw of rawItems.slice(0, MAX_BROWSER_BATCH_SIZE)) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
-        const item = raw as Record<string, unknown>;
+        const rawItem = raw as Record<string, unknown>;
 
         // Support flat v2 envelope or `{ event_name, properties }` client packet shape
         const eventName =
-          typeof item.event_name === 'string'
-            ? item.event_name
-            : typeof item.event === 'string'
-              ? item.event
+          typeof rawItem.event_name === 'string'
+            ? rawItem.event_name
+            : typeof rawItem.event === 'string'
+              ? rawItem.event
               : '';
         if (!CLIENT_EVENT_SET.has(eventName)) {
           options.onDroppedEvent?.('non_v2_client_event', { eventName });
@@ -794,10 +803,9 @@ export function createCloudTracking(
         }
         const spec = V2_EVENT_SPECS[eventName as V2ClientEventName];
 
-        const nestedProps =
-          item.properties && typeof item.properties === 'object' && !Array.isArray(item.properties)
-            ? (item.properties as Record<string, unknown>)
-            : null;
+        // `attribution_scope` is server-owned: strip a client-supplied value (so the platform marker
+        // cannot be forged) but keep the event, and record which event and client version sent it.
+        const { item, nestedProps } = stripServerOwnedClientFields(rawItem, eventName);
 
         // Fail-closed privacy & identity anti-spoofing guard: reject any client event
         // claiming server-authoritative identity keys or forbidden/unknown private keys.
@@ -927,8 +935,7 @@ export function createCloudTracking(
             email: context.email ?? null,
           }),
           is_bot: uaInfo.isBot,
-          studio: normalizeStudio(typeof item.studio === 'string' ? item.studio : undefined),
-          work_type: normalizeWorkType(typeof item.work_type === 'string' ? item.work_type : undefined),
+          ...v2AttributionContext(eventName, item.studio, item.work_type, privateProps),
           device_id: deviceId,
           visit_id: visitId,
           locale: rawLocale,
@@ -944,7 +951,7 @@ export function createCloudTracking(
 
         // Guarantee no unexpected common keys were overwritten by client payload
         for (const key of Object.keys(V2_COMMON_FIELD_SPECS)) {
-          if (key === 'test_run_id' || key === 'trace_id') continue;
+          if (key === 'test_run_id' || key === 'trace_id' || key === 'attribution_scope') continue;
           if (!(key in record)) {
             (record as unknown as Record<string, unknown>)[key] = null;
           }

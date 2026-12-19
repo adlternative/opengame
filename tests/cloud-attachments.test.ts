@@ -401,11 +401,41 @@ function startPilot(options: {
       sessionProjects.push(...(body.projects ?? []));
       return reply(res, 200, { sessionId: 's-1' });
     }
-    if (req.method === 'POST' && url.pathname === '/v1/sessions/s-1/inputs') {
+    if (req.method === 'POST' && (url.pathname === '/v1/sessions/s-1/inputs' || url.pathname === '/v1/sessions/s-1/controlled-inputs')) {
       const body = await readBody(req);
       received.push({ text: body.text, ...(body.attachments ? { attachments: body.attachments } : {}) });
       options.onInput?.([...sessionProjects, ...mounts]);
+      if (url.pathname.endsWith('/controlled-inputs')) {
+        return reply(res, 200, {
+          commandId: 'cmd-1',
+          requestId: body.requestId,
+          runId: `run-${body.requestId}`,
+          effectiveMediaPolicy: {
+            version: 1,
+            mode: body.mediaPolicy?.mode ?? 'ask',
+            failFastOnApproval: Boolean(body.mediaPolicy?.failFastOnApproval),
+            approvalTimeoutMs: Number(body.mediaPolicy?.approvalTimeoutMs ?? 300_000),
+          },
+          scopeRevisions: { workspace: 0, actor: 0, session: 0 },
+          approvalsRevision: 0,
+          consentRevision: 0,
+        });
+      }
       return reply(res, 200, { commandId: 'cmd-1' });
+    }
+    const approvalsMatch = /^\/v1\/sessions\/s-1\/inputs\/([^/]+)\/approvals$/.exec(url.pathname);
+    if (req.method === 'GET' && approvalsMatch) {
+      return reply(res, 200, {
+        sessionId: 's-1',
+        requestId: decodeURIComponent(approvalsMatch[1]),
+        runId: `run-${decodeURIComponent(approvalsMatch[1])}`,
+        inputState: 'completed',
+        effectiveMediaPolicy: { version: 1, mode: 'ask', failFastOnApproval: false, approvalTimeoutMs: 300_000 },
+        scopeRevisions: { workspace: 0, actor: 0, session: 0 },
+        approvalsRevision: 0,
+        consentRevision: 0,
+        approvals: [],
+      });
     }
     const mounted = (mount: { name: string; shelfProjectId: string; access: string }) => ({
       name: mount.name,

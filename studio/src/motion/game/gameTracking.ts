@@ -179,10 +179,10 @@ export function reportGameRemixClick(element: RemixElement, game?: GameCard | st
 
 /** A remix-aware game told the Studio it is playable (`remix_ready`, with the time since its frame was asked for) or that a level was cleared. */
 export function reportGameRemixResult(action: 'remix_ready' | 'level_clear' | 'hero_ai_generate' | 'hero_ai_sign_in' | 'theme_ai_generate' | 'theme_ai_sign_in', game?: GameCard | string | null, durationMs?: number, outcome: Outcome = 'success', model?: string) {
-  send('game_action_result', { ...studio, action, outcome, ...(model ? { model_id: model } : {}), ...(game && typeof game !== 'string' ? gameFields(game) : {}), ...(durationMs !== undefined ? { duration_ms: Math.max(0, Math.round(durationMs)) } : {}) });
-  if (action === 'level_clear' || action === 'remix_ready') {
-    trackV2ElementViewed(gameElementProps('game_remix', action, game), v2GameContext);
-  }
+  const view = action === 'level_clear' || action === 'remix_ready' ? gameElementProps('game_remix', action, game) : null;
+  const identity = game && typeof game !== 'string' ? gameFields(game) : view?.work_id ? { game_id: view.work_id } : {};
+  send('game_action_result', { ...studio, action, outcome, ...identity, ...(model ? { model_id: model } : {}), ...(durationMs !== undefined ? { duration_ms: Math.max(0, Math.round(durationMs)) } : {}) });
+  if (view) trackV2ElementViewed(view, v2GameContext);
 }
 
 /** The remix panel became visible beside a template trial or a copy. */

@@ -13,6 +13,38 @@ function promptLocale(locale: string): string {
     ?? 'en';
 }
 
+function promptFieldSeparator(language: string): string {
+  return language === 'zh-CN' || language === 'ja' ? '：' : language === 'fr' ? '\u00a0: ' : ': ';
+}
+
+export function appendScenarioCreativeContext(prompt: string, scenario: ScenarioDefinition, brief: Brief, locale: string): string {
+  const language = promptLocale(locale);
+  const terms = scenarioPromptLocales[language].terms;
+  const separator = promptFieldSeparator(language);
+  const normalizedPrompt = prompt.replaceAll('\u00a0', ' ');
+  const extra: string[] = [];
+  for (const id of ['idea', 'tone', 'visualStyle', 'brandTone', 'commerceGoal', 'aspect', ...(brief.commerceGoal === 'review-shorts' ? ['buyerReviews', 'reviewSourceUrl'] : [])]) {
+    const field = scenario.briefFields.find(item => item.id === id);
+    const raw = brief[id];
+    const value = Array.isArray(raw) ? raw.join(', ') : raw?.trim();
+    if (!field || !value) continue;
+    const option = field.options?.find(item => item.id === value);
+    const label = terms[field.label] ?? field.label;
+    const shown = option ? terms[option.label] ?? option.label : value;
+    const line = `${label}${separator}${shown}`;
+    const normalizedLine = line.replaceAll('\u00a0', ' ');
+    if (
+      !prompt.includes(line)
+      && !normalizedPrompt.includes(normalizedLine)
+      && !normalizedPrompt.includes(`${label}: ${shown}`)
+      && !prompt.includes(`${label}：${shown}`)
+    ) {
+      extra.push(line);
+    }
+  }
+  return [prompt, ...extra].filter(Boolean).join('\n');
+}
+
 export function scenarioStepPrompt(
   scenario: ScenarioDefinition,
   step: ScenarioStepDefinition,
@@ -26,7 +58,7 @@ export function scenarioStepPrompt(
   if (!instruction) return fillScenarioTemplate(step.promptTemplate, brief);
 
   const list = new Intl.ListFormat(language, { style: 'short', type: 'unit' });
-  const separator = language === 'zh-CN' || language === 'ja' ? '：' : language === 'fr' ? '\u00a0: ' : ': ';
+  const separator = promptFieldSeparator(language);
   const fieldIds = [...new Set(Array.from(step.promptTemplate.matchAll(/\{(\w+)\}/g), match => match[1]))];
   const lines = [instruction];
   for (const id of fieldIds) {
@@ -40,7 +72,7 @@ export function scenarioStepPrompt(
     });
     lines.push(`${terms[field.label] ?? field.label}${separator}${list.format(localized)}`);
   }
-  return lines.join('\n');
+  return scenario.id === 'black-friday' ? appendScenarioCreativeContext(lines.join('\n'), scenario, brief, locale) : lines.join('\n');
 }
 
 export function isAutomaticScenarioPrompt(

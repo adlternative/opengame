@@ -110,10 +110,7 @@ export function PluginsPage({
 
           <section className="om-plugins-section" aria-labelledby="plugins-mcp-heading">
             <header className="om-plugins-section-header">
-              <div>
-                <h2 id="plugins-mcp-heading">{t('MCP supported products')}</h2>
-                <p>{t('Select a compatible AI client to copy setup commands, download MCP config, or test your connection.')}</p>
-              </div>
+              <h2 id="plugins-mcp-heading">{t('MCP supported products')}</h2>
               <Button variant="ghost" className="om-button h-auto" onClick={() => onOpenMcp()}>
                 <RemixIcon name="plug-line" size={16} />
                 {t('Full MCP guide')}
@@ -139,18 +136,16 @@ export function PluginsPage({
                       setActiveMcpClient(client.id);
                     }}
                   >
-                    <div className="om-plugins-mcp-card-head">
-                      <McpClientAvatar client={client} />
+                    <McpClientAvatar client={client} />
+                    <div className="om-plugins-mcp-card-body">
                       <div className="om-plugins-mcp-card-title">
                         <strong>{t(client.name)}</strong>
                         <span className="om-badge">{badge}</span>
                       </div>
+                      <p className="om-plugins-mcp-card-desc" title={t(summary)}>{t(summary)}</p>
                     </div>
-                    <p className="om-plugins-mcp-card-desc">{t(summary)}</p>
                     <span className="om-plugins-mcp-card-cta">
-                      <RemixIcon name="plug-line" size={14} />
-                      <span>{t('Connect Agent')}</span>
-                      <RemixIcon name="arrow-right-line" size={14} />
+                      {t('Connect')}
                     </span>
                   </Button>
                 );
@@ -160,10 +155,7 @@ export function PluginsPage({
 
           <section className="om-plugins-section" aria-labelledby="plugins-skills-heading">
             <header className="om-plugins-section-header">
-              <div>
-                <h2 id="plugins-skills-heading">{t('Featured skills')}</h2>
-                <p>{t('Pick a popular Skill to preview its result, customize a brief, or copy the instruction to your Agent.')}</p>
-              </div>
+              <h2 id="plugins-skills-heading">{t('Featured skills')}</h2>
               <Button variant="ghost" className="om-button h-auto" onClick={onOpenAllSkills}>
                 <RemixIcon name="apps-2-line" size={16} />
                 {t('View all skills')}
@@ -171,7 +163,7 @@ export function PluginsPage({
               </Button>
             </header>
 
-            <div className="om-gallery-masonry om-skills-grid">
+            <div className="om-gallery-masonry om-skills-grid om-plugins-skills-grid">
               {featuredSkills.map(skill => (
                 <SkillCard
                   key={skill.id}
@@ -182,6 +174,20 @@ export function PluginsPage({
                   onSelect={() => onSkillChange(skill.id)}
                 />
               ))}
+            </div>
+
+            <div className="om-plugins-skills-footer">
+              <Button
+                variant="plain"
+                type="button"
+                className="om-plugins-all-skills-cta"
+                onClick={onOpenAllSkills}
+              >
+                <span>{t('View all skills')}</span>
+                <span className="om-plugins-all-skills-arrow" aria-hidden="true">
+                  <RemixIcon name="arrow-right-line" size={16} />
+                </span>
+              </Button>
             </div>
           </section>
         </main>

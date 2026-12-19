@@ -49,5 +49,36 @@ describe('Explore performance and media delivery budgets', () => {
     expect(config).toContain('openmotionPreloadMainPlugin');
     expect(config).toContain('rel="modulepreload"');
     expect(config).toContain('rel="preload" as="style"');
+    expect(config).toContain("fileName: 'route-preloads.json'");
+  });
+
+  it('keeps ModeResourceShowcase decoupled from the ~880 KB gameCommunityFeedData bundle', () => {
+    const source = readRepoFile('studio/src/super-agent/ModeResourceShowcase.tsx');
+    expect(source).not.toMatch(/from\s+['"][^'"]*gameCommunityFeedData['"]/);
+    expect(source).not.toMatch(/import\s+\{[^}]*GameCommunityFeed[^}]*\}\s+from\s+['"][^'"]*GameCommunityFeed['"]/);
+    expect(source).toContain('LazyGameCommunityFeed');
+    expect(source).toMatch(/from\s+['"]\.\.\/motion\/game\/gameCommunityNavigation['"]/);
+  });
+
+  it('reserves layout heights eagerly to prevent CLS on Explore, Design Studio, and top navigation', () => {
+    const explore = readRepoFile('studio/src/motion/ExploreStudios.tsx');
+    expect(explore).not.toContain('<Suspense fallback={null}><HomeLanding');
+    expect(explore).toContain('minHeight:');
+
+    const designPage = readRepoFile('studio/src/design/scenes/DesignScenePage.tsx');
+    expect(designPage).toContain('om-design-template-grid-loading');
+    expect(designPage).toContain('fetchPriority="high"');
+
+    const designCss = readRepoFile('studio/src/design/design.css');
+    expect(designCss).toContain('.om-design-template-grid-loading');
+
+    const sidebarCss = readRepoFile('studio/src/motion/appSidebar.css');
+    expect(sidebarCss).toContain('.om-home-topnav-placeholder');
+  });
+
+  it('defers HomeLanding ambient model-card preview videos until after window load and idle', () => {
+    const source = readRepoFile('studio/src/motion/HomeLanding.tsx');
+    expect(source).toContain('requestIdleCallback');
+    expect(source).toContain("document.readyState === 'complete'");
   });
 });

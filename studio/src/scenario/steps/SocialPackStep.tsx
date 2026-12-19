@@ -2,8 +2,7 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useState } from 'react';
 import { assetMediaUrl } from '../../../../shared/asset-library';
-import { designRoutes } from '../../../../shared/design-project';
-import { draftSocialPosts, socialPostsMarkdown } from '../../../../shared/scenario-content';
+import { publicProductUrl, draftSocialPosts, socialPostsMarkdown } from '../../../../shared/scenario-content';
 import { findOutputIteration, type PoolItem, type SocialPost, type StepIteration } from '../../../../shared/scenario-runs';
 import { socialPlatforms, type SocialPlatformId } from '../../../../shared/scenarios';
 import { MenuItem, Select } from '../../components/ui';
@@ -45,16 +44,7 @@ function extractPostsFromIteration(iteration: StepIteration | undefined): Social
 
 function defaultPagePreviewLink(run: StepProps['run']): string {
   if (!run) return '';
-  for (const st of Object.values(run.steps)) {
-    if (st.links.designProjectId) {
-      const raw = designRoutes.raw(st.links.designProjectId, 'index.html');
-      if (typeof window !== 'undefined' && window.location?.origin) {
-        return new URL(raw, window.location.origin).href;
-      }
-      return raw;
-    }
-  }
-  return briefStringValue(run.brief, 'pageUrl');
+  return publicProductUrl(briefStringValue(run.brief, 'pageUrl')) ?? '';
 }
 
 function formatSinglePostText(post: SocialPost): string {
@@ -148,7 +138,7 @@ export function SocialPackStep({
     'bold',
   );
   const [link, setLink] = useState<string>(
-    (typeof state.draft.link === 'string' && state.draft.link) || defaultPagePreviewLink(run),
+    publicProductUrl(state.draft.link) || defaultPagePreviewLink(run),
   );
 
   const activeIteration = findOutputIteration(state, 'social');
@@ -161,6 +151,7 @@ export function SocialPackStep({
 
   const [posts, setPosts] = useState<SocialPost[]>(() => extractPostsFromIteration(activeIteration));
   const [dirty, setDirty] = useState(false);
+  const containsLocalLink = posts.some(post => (post.link && !publicProductUrl(post.link)) || /https?:\/\/(localhost|127\.|\[::1\])/.test(post.text));
   const [hashtagInputs, setHashtagInputs] = useState<Record<string, string>>({});
   const [drafting, setDrafting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -345,6 +336,7 @@ export function SocialPackStep({
 
   return (
     <div className="om-step-body" data-step-body="social-pack">
+      {containsLocalLink && <p className="om-step-inline-error" role="alert">{t('This saved version contains local preview links. Review and save a corrected version before publishing; the original version is retained.')}</p>}
       {renderExportMenu(exportMenuExtras)}
 
       <section className="om-step-card om-social-composer" data-tone="social-pack" aria-label={t('Social pack settings')}>
@@ -354,8 +346,8 @@ export function SocialPackStep({
               <RemixIcon name="chat-1-line" size={16} />
             </span>
             <div>
-              <h3 className="om-step-section-title">{t('Compose social posts')}</h3>
-              <p className="om-step-muted">{t('Pick your channels, attach images or video from Assets, and generate ready-to-post copy.')}</p>
+              <h3 className="om-step-section-title">{scenario.id === 'black-friday' ? t('Local template copy (no AI)') : t('Compose social posts')}</h3>
+              <p className="om-step-muted">{scenario.id === 'black-friday' ? t('Uses manual facts and public product links. Reviews and offers are not fetched or verified. Review before publishing. Tone is saved as a creative requirement; local templates do not perform AI rewriting.') : t('Pick your channels, attach images or video from Assets, and generate ready-to-post copy.')}</p>
             </div>
           </div>
         </div>

@@ -1,0 +1,34 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "extends": [
+    "./node_modules/@opendesignai/harness/presets/base.json",
+    "./node_modules/@opendesignai/harness/presets/platform-boundary.json"
+  ],
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/build/**",
+    "**/vendor/**",
+    "studio/src/i18n/**",
+    "library/**",
+    "templates/**",
+    "template-library/**"
+  ],
+  "rules": {
+    "od/no-shell-imports-product": [
+      "error",
+      {
+        "shell": ["studio/src/"],
+        "product": ["studio/src/motion/game/", "studio/src/super-agent/", "packages/game/"],
+        "aliases": { "@/": "studio/src/" }
+      }
+    ],
+    "od/no-raw-storage": ["error", { "wrapper": "studio/src/utils/safeStorage.ts" }]
+  },
+  "overrides": [
+    { "files": ["studio/src/utils/safeStorage.ts"], "rules": { "od/no-raw-storage": "off" } },
+    {
+      "files": ["gateway/**", "server.ts"],
+      "rules": { "od/no-api-path-literal": "off", "od/no-raw-fetch": "off" }
+    }
+  ]
+}

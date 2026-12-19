@@ -5,7 +5,7 @@ import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { scenarioCover } from './scenarioCovers';
-import './scenario.css';
+import './scenarioStyles';
 
 const cardSummaries: Record<ScenarioId, { description: string; outputSteps: readonly string[] }> = {
   'motion-full-chain': {

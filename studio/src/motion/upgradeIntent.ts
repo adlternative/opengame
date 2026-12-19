@@ -7,6 +7,7 @@ import { gatewayRequest } from './gatewayClient';
 import { reportUpgradeResumeOpen, settingsEntryFrom } from './pageTracking';
 import { refreshEntitlementAfterCheckout } from './entitlementAttribution';
 import { UPGRADE_PLANS_OPENED_EVENT, getMotionSignedIn, type UpgradePlansOpenedDetail } from './trackingContext';
+import { subscribePrivateStorageInvalidation } from './swrCache';
 import { openPlansDialogWith } from './upgradeRouting';
 
 /**
@@ -36,6 +37,14 @@ let memory: StoredIntent | null = null;
 let persisted = true;
 let resuming: Promise<boolean> | null = null;
 let retryAfter = false;
+let accountGeneration = 0;
+subscribePrivateStorageInvalidation(leavingAccount => {
+  if (!leavingAccount) return;
+  accountGeneration++;
+  memory = null;
+  persisted = true;
+  retryAfter = false;
+});
 
 function read(): StoredIntent | null {
   let stored: StoredIntent | null;
@@ -130,13 +139,14 @@ export function resumeUpgradeIntent(): Promise<boolean> {
   if (!read()) return Promise.resolve(false);
   // A sign-in announced while an attempt is still reading the account gets one more attempt afterwards.
   if (resuming) { retryAfter = true; return resuming; }
+  const generation = accountGeneration;
   resuming = (async () => {
     try {
       // Cloud has no local account service; `readCloudUpgradePlan` reads `/motion-api/account/summary` instead.
       const cloud = getCachedCloudDisklessMode()
         || (isCloudDisklessModeProbePending() && await resolvePendingCloudDisklessMode());
       const account = cloud ? await readCloudUpgradePlan() : await readLocalUpgradePlan();
-      if (!account.signedIn) return false;
+      if (!account.signedIn || accountGeneration !== generation) return false;
       const intent = read();
       if (!intent) return false;
       if (account.billingUnavailable) return false; // keep the note: the plan is unknown, a later sign-in event may know it
@@ -144,6 +154,7 @@ export function resumeUpgradeIntent(): Promise<boolean> {
       if (entitlement === 'included') { clearUpgradeIntent(); return false; }
       if (entitlement !== 'not-included') return false; // plan not known yet: keep the note for a later read
       await openPlansDialogWith(intent.attribution);
+      if (accountGeneration !== generation) return false;
       // Consumed only once the dialog opened; a newer note saved meanwhile stays.
       if (read()?.savedAt === intent.savedAt) clearUpgradeIntent();
       reportUpgradeResumeOpen(intent.attribution, intent.reason);

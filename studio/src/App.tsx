@@ -389,7 +389,6 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
   domEditSelectionBridgeRef.current = domEditSession.domEditSelection;
   // Select the freshly saved element only after its preview node exists. Keep
   // the clone's authored position; its outline and inspector expose the copy.
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     const pending = pastedDomElementRef.current;
     if (!pending) return;

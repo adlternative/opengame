@@ -1,6 +1,7 @@
 name: Windows sign-in component
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - gateway/account*.ts
       - scripts/prepare-account.ts
@@ -8,8 +9,12 @@ on:
       - .github/workflows/connector-windows.yml
 permissions:
   contents: read
+concurrency:
+  group: connector-windows-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   connector:
+    if: github.event.pull_request.draft != true
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -21,13 +26,13 @@ jobs:
         with:
           node-version: '26.11.1'
           package-manager-cache: false
-      - if: github.base_ref != 'main' && github.base_ref != 'cloud/main'
+      - if: github.event.pull_request.head.repo.full_name == github.repository && github.base_ref != 'main' && github.base_ref != 'cloud/main' && github.base_ref != 'pilot/mfe'
         shell: bash
         env:
           OPENGAME_NPM_REGISTRY: ${{ vars.OPENGAME_NPM_REGISTRY }}
         run: sh scripts/cloud-npm-ci.sh --include=optional
       - name: Install the locked public connector on the hosted Windows runner
-        if: github.base_ref == 'main' || github.base_ref == 'cloud/main'
+        if: github.event.pull_request.head.repo.full_name != github.repository || github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe'
         shell: pwsh
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP 'sign-in-component'

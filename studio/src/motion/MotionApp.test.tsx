@@ -48,10 +48,10 @@ it.each(['/templates', '/?templates=1&embed=1'])('lets a guest open and navigate
 });
 
 it.each([
-  ['/create/text-to-image', 'GPT Image', 'Generation settings', 'design', 'design'],
+  ['/create/text-to-image', 'GPT Image', 'Parameter settings', 'design', 'design'],
   ['/create/text-to-video', 'Seedance', 'Generation settings', null, 'motion'],
-  ['/audio/music', 'Eleven Music', 'Duration', null, null],
-  ['/audio/speech', 'Eleven v3', 'Voice', null, null],
+  ['/audio/music', 'ElevenLabs Music V2', 'Duration', null, null],
+  ['/audio/speech', 'ElevenLabs V3', 'Voice', null, null],
 ])('signs in directly from the public generation preview at %s', async (path, model, parameter, studio, workType) => {
   setCachedCloudDisklessMode(true);
   history.replaceState(null, '', path);
@@ -70,11 +70,21 @@ it.each([
     const cta = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
     expect(cta).toBeTruthy();
     expect(cta.disabled).toBe(false);
-    expect(container.textContent).toContain(model);
-    expect(
-      container.textContent?.includes(parameter)
-      || Boolean(container.querySelector(`[aria-label^="${parameter}"]`)),
-    ).toBe(true);
+    if (path === '/create/text-to-image') {
+      const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
+      expect(trigger.textContent).toContain(model);
+      await act(async () => trigger.click());
+      const panel = document.querySelector(`[role="dialog"][aria-label="${parameter}"]`)!;
+      expect(panel.querySelector('[role="listbox"][aria-label="Image model"]')).not.toBeNull();
+      expect(panel.querySelector('[role="group"] button[aria-pressed]')).not.toBeNull();
+      await act(async () => trigger.click());
+    } else {
+      expect(container.textContent).toContain(model);
+      expect(
+        container.textContent?.includes(parameter)
+        || Boolean(container.querySelector(`[aria-label^="${parameter}"]`)),
+      ).toBe(true);
+    }
     expect(container.textContent).not.toContain('Retry loading models');
     const prompt = 'A guest generation draft';
     const textarea = container.querySelector('textarea')!;

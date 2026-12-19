@@ -1,0 +1,63 @@
+.om-sa-composer {
+  position: relative;
+  width: 100%;
+  max-width: var(--sa-composer-max-width);
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-10);
+  padding: var(--motion-space-14) var(--motion-space-16) var(--motion-space-10);
+  border-radius: var(--motion-radius-xl);
+  border: 1px solid var(--motion-border-subtle);
+  background: var(--design-card);
+  box-shadow: var(--motion-shadow-sm);
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out),
+    background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-sa-composer-editor-shell {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.om-sa-composer-editor {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  max-height: min(200px, 30dvh);
+  overflow-y: auto;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--motion-text);
+  font: inherit;
+  font-size: var(--motion-text-body);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.om-sa-composer-editor:is(:focus, :focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+.om-sa-composer-paragraph {
+  margin: 0;
+}
+
+.om-sa-composer-placeholder {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--motion-muted);
+  font: inherit;
+  font-size: var(--motion-text-body);
+  line-height: 1.55;
+  user-select: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

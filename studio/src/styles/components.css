@@ -1,102 +1,15 @@
 @import "../../../packages/design-system/studio/timeline-selection.css";
 @import "./shellPrimitives.css";
+@import "./playerControls.css";
 
 /* Rules for Studio's components, for any page that renders them. Reads the tokens in
  * theme.css. The app shell (body, #root, preflight) stays in studio.css. */
-
-.motion-player-responsive {
-  container: motion-player / inline-size;
-}
 
 /* Hold the complete preview (including out-of-frame handles) during a local history paint. */
 [data-preview-pan-surface]::view-transition { pointer-events: none; }
 [data-preview-pan-surface]::view-transition-group(root) { animation-play-state: paused; }
 [data-preview-pan-surface]::view-transition-old(root) { animation: none; opacity: 1; }
 [data-preview-pan-surface]::view-transition-new(root) { animation: none; opacity: 0; }
-
-.motion-player-control-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr);
-  align-items: center;
-  min-height: 28px;
-}
-
-/* A row whose middle column hosts a larger primary action. Its responsive fallbacks stay here
- * beside the base recipe so no consumer has to redeclare the tracks outside these queries. */
-.motion-player-control-row-lg {
-  grid-template-columns: minmax(0, 1fr) var(--motion-space-40) minmax(0, 1fr);
-}
-
-.motion-player-secondary { gap: 6px; }
-
-@container motion-player (max-width: 420px) {
-  .motion-player-secondary { gap: var(--motion-space-2); }
-  .motion-player-control-row {
-    grid-template-columns: minmax(0, 1fr) 32px auto;
-    column-gap: var(--motion-space-4);
-  }
-  .motion-player-control-row-lg { grid-template-columns: minmax(0, 1fr) var(--motion-space-40) auto; }
-}
-
-@container motion-player (max-width: 300px) {
-  .motion-player-control-row { grid-template-columns: minmax(0, 1fr) 32px; }
-  .motion-player-control-row-lg { grid-template-columns: minmax(0, 1fr) var(--motion-space-40); }
-  .motion-player-secondary { grid-column: 1 / -1; }
-}
-
-.hf-volume-vertical-range {
-  writing-mode: vertical-lr;
-  direction: rtl;
-  width: 24px;
-  height: 96px;
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
-}
-
-.hf-volume-vertical-range:disabled { opacity: 0.3; }
-
-.hf-volume-vertical-range::-webkit-slider-runnable-track {
-  width: 2px;
-  height: 100%;
-  border-radius: var(--motion-radius-full);
-  background: linear-gradient(to top, var(--motion-brand, var(--color-accent)) 0 var(--volume-progress, 0%), var(--color-border-strong) var(--volume-progress, 0%) 100%);
-}
-
-.hf-volume-vertical-range::-webkit-slider-thumb {
-  appearance: none;
-  width: 0.5rem;
-  height: 0.5rem;
-  margin-left: -3px;
-  border: 0;
-  border-radius: 50%;
-  background: currentColor;
-  cursor: grab;
-}
-
-.hf-volume-vertical-range::-moz-range-track {
-  width: 2px;
-  height: 100%;
-  border: 0;
-  border-radius: var(--motion-radius-full);
-  background: linear-gradient(to top, var(--motion-brand, var(--color-accent)) 0 var(--volume-progress, 0%), var(--color-border-strong) var(--volume-progress, 0%) 100%);
-}
-
-.hf-volume-vertical-range::-moz-range-thumb {
-  width: 0.5rem;
-  height: 0.5rem;
-  border: 0;
-  border-radius: 50%;
-  background: currentColor;
-  cursor: grab;
-}
-
-.hf-volume-vertical-range:active { cursor: grabbing; }
-.hf-volume-vertical-range:focus-visible {
-  outline: 2px solid var(--color-border-strong);
-  outline-offset: 2px;
-  border-radius: var(--motion-radius-sm);
-}
 
 /* Assets and catalog tiles share column widths and spacing at every panel size. */
 .hf-media-card-grid {

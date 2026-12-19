@@ -13,9 +13,13 @@ function routeName(input: RequestInfo | URL): string | undefined {
   if (/^\/api\/render\/[^/]+(?:\/cancel)?$/.test(path)) return 'native.render-job';
 }
 
+export function browserRequest(...args: Parameters<typeof fetch>): Promise<Response> {
+  return globalThis.fetch(...args);
+}
+
 export function diagnosticFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const route = diagnosticsActive() ? routeName(input) : undefined;
-  if (!route) return globalThis.fetch(input, init);
+  if (!route) return browserRequest(input, init);
   const method = (init?.method ?? 'GET').toUpperCase();
   const write = !['GET', 'HEAD'].includes(method);
   const safeMethod = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? method : 'OTHER';

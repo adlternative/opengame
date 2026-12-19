@@ -1810,7 +1810,6 @@
   "Use the gateway address shown on your Cloud API key page.": "请填写 Cloud 控制台 API 密钥页显示的网关地址。",
   "Save settings": "保存配置",
   "Fit timeline to content": "时间轴适应内容",
-  "Resize track controls": "调整轨道控制区宽度",
   "Track {number}": "轨道 {number}",
   "Lock track": "锁定轨道",
   "Unlock track": "解锁轨道",

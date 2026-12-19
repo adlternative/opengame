@@ -10,7 +10,7 @@ vi.mock('./router/pageImports', () => ({
 
 beforeEach(() => {
   vi.resetModules();
-  document.body.innerHTML = '<div id="root"><div class="motion-loading" role="status"><span class="motion-loading-mark"></span><span class="motion-loading-label">Loading</span></div></div>';
+  document.body.innerHTML = '<div id="root"><div class="motion-loading" role="status"><span class="motion-loading-mark" role="progressbar" aria-label="OpenDesign"></span></div></div>';
   sessionStorage.clear();
   vi.doMock('./main', () => {
     const error = new Error('Required Studio module is unavailable');

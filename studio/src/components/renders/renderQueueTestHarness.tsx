@@ -46,6 +46,7 @@ export function renderPosts(fetchMock: ReturnType<typeof vi.fn>): unknown[] {
 export interface MountedQueue {
   /** The hook's current value. Throws if the harness never mounted. */
   api: () => RenderQueueApi;
+  switchProject: (id: string) => void;
   unmount: () => void;
 }
 
@@ -95,6 +96,10 @@ export function mountRenderQueue(
       if (!current) throw new Error("useRenderQueue harness did not mount");
       return current;
     },
+    switchProject: id => act(() => {
+      projectId = id;
+      root.render(<Harness />);
+    }),
     unmount: () => act(() => root.unmount()),
   };
 }

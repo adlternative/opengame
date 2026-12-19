@@ -38,11 +38,11 @@ const bodyOf = (selector: string) =>
   rules(dockCss).find((rule) => rule.selector === selector)?.body;
 
 describe("dock panel strip contract", () => {
-  it("limits borders to cards and rail separators", () => {
+  it("keeps borders on panel cards and leaves the collapsed rails uninterrupted", () => {
     const bordered = rules(dockCss)
       .filter((rule) => /(^|[\s;{])border(-(top|right|bottom|left))?\s*:/.test(rule.body))
       .map((rule) => rule.selector);
-    expect(bordered).toEqual([".hf-dock .dv-groupview", ".hf-dock-side-rail-divider"]);
+    expect(bordered).toEqual([".hf-dock .dv-groupview"]);
     const dock = bodyOf(".hf-dock");
     expect(dock).toContain("--dv-tab-divider-color: transparent");
     expect(dock).toContain("--dv-separator-border: transparent");

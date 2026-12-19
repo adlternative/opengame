@@ -8,6 +8,7 @@
 //    `parseExternalPlayableCatalog`, rejecting blacklisted sources (GameMonetize, GamePix,
 //    CrazyGames, Poki) even if a remote feed attempts to include them.
 import { useEffect, useSyncExternalStore } from 'react';
+import { getGameFetch } from '../../gameHostBoundary/api';
 import { preconnect } from 'react-dom';
 import {
   emptyExternalPlayableCatalog,
@@ -244,9 +245,9 @@ export function isExternalEmbedRemixBlocked(gameId: string): boolean {
 
 export async function fetchExternalPlayableCatalog(
   endpointUrl = EXTERNAL_PLAYABLE_FEED_ENDPOINT,
-  fetcher: typeof fetch = fetch,
+  fetcher: typeof fetch = getGameFetch()!,
 ): Promise<ExternalPlayableCatalog> {
-  const isDefault = endpointUrl === EXTERNAL_PLAYABLE_FEED_ENDPOINT && fetcher === fetch;
+  const isDefault = endpointUrl === EXTERNAL_PLAYABLE_FEED_ENDPOINT && fetcher === getGameFetch();
   if (isDefault && hasLoadedDefaultEndpoint) return activeCatalog;
   if (isDefault && inflightDefaultFetch) return inflightDefaultFetch;
 

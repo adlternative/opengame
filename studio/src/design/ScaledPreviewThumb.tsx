@@ -6,7 +6,8 @@ import { findScrollContainer, observeScrollActivity } from '../utils/scrollActiv
 
 const VIRTUAL_WIDTH = 960;
 const VIRTUAL_HEIGHT = 600;
-export const MAX_ACTIVE_THUMBS = 12;
+export const MAX_ACTIVE_THUMBS = 16;
+const READY_FALLBACK_MS = 500;
 const STAGGER_BATCH_SIZE = 2;
 const STAGGER_TICK_MS = 32;
 
@@ -220,6 +221,13 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   // of reusing the preserved element whose animation frames and GL contexts stopped.
   const [iframeEpoch, setIframeEpoch] = useState(0);
   const disposedRef = useRef(false);
+  const readyFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearReadyFallback = useCallback(() => {
+    if (readyFallbackTimerRef.current !== null) {
+      clearTimeout(readyFallbackTimerRef.current);
+      readyFallbackTimerRef.current = null;
+    }
+  }, []);
   const pageWidth = viewport?.width ?? VIRTUAL_WIDTH;
   const pageHeight = viewport?.height ?? VIRTUAL_HEIGHT;
   const shownWidth = crop?.width ?? pageWidth;
@@ -232,7 +240,11 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
 
   useEffect(() => subscribePageVisibility(setPageVisible), []);
   // Another page loads in the same frame: it is not shown until it has loaded.
-  useEffect(() => { setLoaded(false); }, [thumbSrc]);
+  useEffect(() => {
+    clearReadyFallback();
+    setLoaded(false);
+    return clearReadyFallback;
+  }, [thumbSrc, clearReadyFallback]);
 
   useEffect(() => {
     const el = hostRef.current;
@@ -281,6 +293,9 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
         }
       });
     });
+    const observerRoot = scrollHost && scrollHost !== document.documentElement && scrollHost !== document.body
+      ? scrollHost
+      : null;
     const io = new IntersectionObserver(entries => {
       const inView = entries.some(e => e.isIntersecting);
       inViewRef.current = inView;
@@ -288,7 +303,7 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
       cancelSettledThumb(instanceId);
       setVisible(inView);
       if (!inView) setLoaded(false);
-    }, { rootMargin: '40px' });
+    }, { root: observerRoot, rootMargin: '0px' });
     io.observe(el);
     return () => {
       cancelSettledThumb(instanceId);
@@ -348,13 +363,22 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   }, [shouldMount, thumbSrc, iframeEpoch]);
 
   useEffect(() => {
-    if (!shouldMount || !waitForReady) return;
+    if (!shouldMount || !waitForReady) {
+      clearReadyFallback();
+      return;
+    }
     const receiveReady = (event: MessageEvent) => {
-      if (event.source === iframeRef.current?.contentWindow && event.data?.type === 'om:thumb-ready') setLoaded(true);
+      if (event.source === iframeRef.current?.contentWindow && event.data?.type === 'om:thumb-ready') {
+        clearReadyFallback();
+        setLoaded(true);
+      }
     };
     window.addEventListener('message', receiveReady);
-    return () => window.removeEventListener('message', receiveReady);
-  }, [shouldMount, waitForReady]);
+    return () => {
+      clearReadyFallback();
+      window.removeEventListener('message', receiveReady);
+    };
+  }, [shouldMount, waitForReady, clearReadyFallback]);
 
   const setPlaying = (play: boolean) => {
     hoveredRef.current = play;
@@ -375,7 +399,15 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   };
 
   const handleIframeLoad = () => {
-    if (!waitForReady) setLoaded(true);
+    if (!waitForReady) {
+      setLoaded(true);
+    } else {
+      clearReadyFallback();
+      readyFallbackTimerRef.current = setTimeout(() => {
+        readyFallbackTimerRef.current = null;
+        setLoaded(true);
+      }, READY_FALLBACK_MS);
+    }
     if (hoveredRef.current && playOnHover) {
       try {
         iframeRef.current?.contentWindow?.postMessage({ type: 'om:thumb-play', play: true }, '*');
@@ -399,7 +431,6 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
             ref={iframeRef}
             title={title}
             src={thumbSrc}
-            loading="lazy"
             sandbox="allow-scripts"
             tabIndex={-1}
             onLoad={handleIframeLoad}

@@ -389,6 +389,7 @@ export const renderExportJobSchemas = {
   render_thumbnail: renderThumbnailPayloadSchema,
   bake_catalog_filmstrips: bakeCatalogFilmstripsPayloadSchema,
   game_trailer_record: gameTrailerRecordPayloadSchema,
+  game_trailer_scoped: z.object({ workspaceId: uuidSchema, runId: uuidSchema, dispatchId: uuidSchema }).strict(),
 } as const;
 
 export type RenderExportJobName = keyof typeof renderExportJobSchemas;

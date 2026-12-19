@@ -3,7 +3,6 @@ import { memo, useEffect } from "react";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { TimelineMediaBar } from '../../motion/TimelineMediaBar';
 import { usePlayerStore } from "../store/playerStore";
-import { TimelineColumnResize } from './TimelineColumnResize';
 import type { TimelineProps } from "./TimelineTypes";
 import { TimelineProvider, useTimelineContext } from "./TimelineProvider";
 import {
@@ -58,7 +57,6 @@ function TimelineView({ onContentHeightChange, showInitialTracks }: Pick<Timelin
         <TimelineRazorGuide />
       </div>
       <TimelineOverlays />
-      <TimelineColumnResize />
     </div>
   );
 }

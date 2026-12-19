@@ -52,6 +52,30 @@ spec:
           env:
             - name: WORKER_ROLE
               value: "media"
+            - name: FEISHU_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: openmotion-secrets
+                  key: FEISHU_APP_ID
+                  optional: true
+            - name: FEISHU_APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: openmotion-secrets
+                  key: FEISHU_APP_SECRET
+                  optional: true
+            - name: FEISHU_FEEDBACK_APP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openmotion-secrets
+                  key: FEISHU_FEEDBACK_APP_TOKEN
+                  optional: true
+            - name: FEISHU_FEEDBACK_TABLE_ID
+              valueFrom:
+                secretKeyRef:
+                  name: openmotion-secrets
+                  key: FEISHU_FEEDBACK_TABLE_ID
+                  optional: true
             - name: NODE_ENV
               valueFrom:
                 configMapKeyRef:

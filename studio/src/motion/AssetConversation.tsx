@@ -6,6 +6,7 @@ import type { GenerationJob } from '../../../shared/gateway';
 import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAvatar } from './settingsPrimitives';
 import { AssetGenerationCard, CreationEmblem, WorkingIndicator, creationKinds } from './AssetCreationVisuals';
+import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import type { AssetReference } from '../../../shared/asset-library';
 import { gatewayRequest } from './gatewayClient';
 import { useLocalAgents, openAgentSettings } from './useLocalAgents';
@@ -69,6 +70,7 @@ export function AssetConversation({ conversationId, onChanged, onStarted, onSend
       {loadState === 'ready' && !chat?.messages.length && <div className="om-creation-agent-intro"><CreationEmblem /><span className="om-creation-kicker">{t('AN IDEA. A CONVERSATION. A CREATION.')}</span><h3>{t('A creative partner,\nfrom the first spark.')}</h3><p className="om-muted">{t('Explore an idea, build on a reference, or create something entirely new.')}</p><div className="om-creation-suggestions">{creationKinds.map(kind => <Button variant="plain" className="om-creation-suggestion" key={kind.id} onClick={() => setText(t('Agent ' + kind.id + ' prompt'))}><span className="om-creation-icon" data-tone={kind.id}><RemixIcon name={kind.icon} size={20} /></span><span><strong>{t('Agent ' + kind.id + ' idea')}</strong><small>{t('Agent ' + kind.id + ' hint')}</small></span><RemixIcon name="arrow-right-up-line" size={16} /></Button>)}</div></div>}
       {chat?.messages.map(message => message.role === 'tool' ? <details className="om-creation-tool" key={message.id}><summary><span className="om-creation-icon" data-tone="agent"><RemixIcon name="stack-line" size={14} /></span><span>{t(toolLabel(message.text))}</span><RemixIcon name="arrow-down-s-line" size={14} /></summary><pre className="om-code-block">{message.text}</pre></details>
         : <div className="om-asset-chat-message om-creation-message" data-role={message.role} key={message.id}>{message.role === 'assistant' && <span className="om-creation-message-avatar om-creation-icon" data-tone="agent"><RemixIcon name="sparkling-fill" size={17} /></span>}<div><span className="om-eyebrow">{t(message.role === 'user' ? 'You' : 'Creative Agent')}</span><p>{message.text}</p></div></div>)}
+      {conversationJobs.length > 0 && <ConcurrencyQueueUpgradeBar jobs={conversationJobs} pageName="assets" />}
       {conversationJobs.map(job => <AssetGenerationCard key={job.id} job={job} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} />)}
       {busy && !chat?.approvals.length && <div className="om-creation-thinking" role="status"><WorkingIndicator /><span>{t('Agent is working…')}</span><span className="om-eyebrow">{t('Exploring the possibilities')}</span></div>}
       {chat?.error && <div className="om-card om-asset-chat-message" role="status"><RemixIcon name="error-warning-line" size={20} /><p>{chat.error}</p><span className="om-muted">{t('Send a new message to continue. Generation jobs keep their own status.')}</span></div>}

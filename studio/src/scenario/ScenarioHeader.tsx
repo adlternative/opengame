@@ -7,6 +7,7 @@ import {
   type ScenarioWorkspaceMode,
 } from '../../../shared/scenarios';
 import type { PoolItem, ScenarioRun, ScenarioRunSummary } from '../../../shared/scenario-runs';
+import { buildScenarioRunProgress, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
 import { FieldInput } from '../components/ui/FormField';
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
@@ -56,6 +57,9 @@ export type ScenarioHeaderProps = {
   onTogglePoolCollapsed?(): void;
   onCopyAgentHandoff(): void;
   onExportBundle(): void;
+  onViewOutputs?(): void;
+  lifecycleStatus?: ScenarioLifecycleStatus;
+  showViewOutputs?: boolean;
   onOpenDesignProject?(id: string): void;
   onOpenMotionProject?(id: string): Promise<boolean>;
   exporting?: boolean;
@@ -78,7 +82,7 @@ export function ScenarioHeader({
   onOpenHub,
   breadcrumb,
   mode,
-  onModeChange,
+  onModeChange: _onModeChange,
   poolOpen,
   poolCollapsed = false,
   poolCount,
@@ -86,6 +90,9 @@ export function ScenarioHeader({
   onTogglePoolCollapsed,
   onCopyAgentHandoff,
   onExportBundle,
+  onViewOutputs,
+  lifecycleStatus,
+  showViewOutputs = false,
   onOpenDesignProject,
   onOpenMotionProject,
   exporting = false,
@@ -97,7 +104,10 @@ export function ScenarioHeader({
   const [previewItem, setPreviewItem] = useState<PoolItem | null>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const skipBlurCommitRef = useRef(false);
-  const generatedOutputs = (run?.pool ?? []).filter(item => item.source !== 'upload' && item.stepId !== null);
+  const generatedOutputs = (run?.pool ?? []).filter(item => item.source !== 'upload' && item.stepId !== null && item.stepId !== 'brief');
+  const computedProgress = buildScenarioRunProgress(run, scenario);
+  const hasDeliverableOutputs = computedProgress.counts.deliverableCount > 0;
+  const showExportAll = mode !== 'studio' || hasDeliverableOutputs;
 
   useEffect(() => {
     if (renaming) {
@@ -128,6 +138,17 @@ export function ScenarioHeader({
     skipBlurCommitRef.current = true;
     setRenaming(false);
   };
+
+  const resolvedLifecycle = lifecycleStatus ?? computedProgress.lifecycle;
+  const lifecycleBadgeLabel = t({
+    draft: 'Draft (Unsaved)',
+    saved: 'Saved',
+    queued: 'Queued',
+    running: 'Running',
+    completed: 'Completed',
+    partial: 'Partial failure / missing',
+    failed: 'Failed',
+  }[resolvedLifecycle]);
 
   const runBusy = busy.has('create-new-run') || busy.has('rename-run') || busy.has('archive-run');
 
@@ -340,49 +361,31 @@ export function ScenarioHeader({
               </MenuGroup>
             </Menu>
           )}
+          <span
+            className="om-scenario-lifecycle-pill"
+            data-lifecycle={resolvedLifecycle}
+            title={run ? `run_id: ${run.id} · rev ${run.revision}` : t('Not yet persisted')}
+          >
+            <i className="om-scenario-lifecycle-dot" aria-hidden="true" />
+            <span>{lifecycleBadgeLabel}</span>
+          </span>
         </div>
       </div>
 
       <div className="om-scenario-header-actions">
-        <div
-          className="om-scenario-mode-switch"
-          role="group"
-          aria-label={t('Workflow mode')}
-        >
+        {showViewOutputs && onViewOutputs && (
           <Button
-            variant={mode === 'studio' ? 'primary' : 'ghost'}
+            variant="secondary"
             size="sm"
             type="button"
-            icon={<RemixIcon name="sparkling-line" size={14} />}
-            aria-pressed={mode === 'studio'}
-            data-scenario-mode-tab="studio"
-            onClick={() => onModeChange('studio')}
+            className="om-scenario-view-outputs-cta"
+            data-scenario-view-outputs=""
+            icon={<RemixIcon name="layout-grid-line" size={14} />}
+            onClick={onViewOutputs}
           >
-            {t('One-click mode')}
+            {t('View outputs')}
           </Button>
-          <Button
-            variant={mode === 'manual' ? 'primary' : 'ghost'}
-            size="sm"
-            type="button"
-            icon={<RemixIcon name="route-line" size={14} />}
-            aria-pressed={mode === 'manual'}
-            data-scenario-mode-tab="manual"
-            onClick={() => onModeChange('manual')}
-          >
-            {t('Step by step')}
-          </Button>
-          <Button
-            variant={mode === 'agent' ? 'primary' : 'ghost'}
-            size="sm"
-            type="button"
-            icon={<RemixIcon name="robot-line" size={14} />}
-            aria-pressed={mode === 'agent'}
-            data-scenario-mode-tab="agent"
-            onClick={() => onModeChange('agent')}
-          >
-            {t('Agent mode')}
-          </Button>
-        </div>
+        )}
 
         {mode === 'manual' && (
           <Button
@@ -399,17 +402,19 @@ export function ScenarioHeader({
           </Button>
         )}
 
-        <Button
-          variant="secondary"
-          size="sm"
-          type="button"
-          className="om-scenario-export-cta"
-          loading={exporting}
-          icon={<RemixIcon name="download-2-line" size={15} />}
-          onClick={onExportBundle}
-        >
-          {t('Export all')}
-        </Button>
+        {showExportAll && (
+          <Button
+            variant="secondary"
+            size="sm"
+            type="button"
+            className="om-scenario-export-cta"
+            loading={exporting}
+            icon={<RemixIcon name="download-2-line" size={15} />}
+            onClick={onExportBundle}
+          >
+            {exporting ? t('Packing…') : t('Export all')}
+          </Button>
+        )}
 
         <div className="om-scenario-narrow-overflow">
           <Menu
@@ -425,40 +430,20 @@ export function ScenarioHeader({
               />
             }
           >
-            <MenuGroup>
-              <MenuGroupLabel>{t('Workflow mode')}</MenuGroupLabel>
-              <MenuItem
-                icon={mode === 'studio' ? <RemixIcon name="check-line" size={14} /> : undefined}
-                onClick={() => onModeChange('studio')}
-              >
-                {t('One-click mode')}
-              </MenuItem>
-              <MenuItem
-                icon={mode === 'manual' ? <RemixIcon name="check-line" size={14} /> : undefined}
-                onClick={() => onModeChange('manual')}
-              >
-                {t('Step by step')}
-              </MenuItem>
-              <MenuItem
-                icon={mode === 'agent' ? <RemixIcon name="check-line" size={14} /> : undefined}
-                onClick={() => onModeChange('agent')}
-              >
-                {t('Agent mode')}
-              </MenuItem>
-            </MenuGroup>
-            <MenuSeparator />
             <MenuItem
               icon={<RemixIcon name="plug-line" size={14} />}
               onClick={onCopyAgentHandoff}
             >
               MCP
             </MenuItem>
-            <MenuItem
-              icon={<RemixIcon name="download-2-line" size={14} />}
-              onClick={onExportBundle}
-            >
-              {t('Export all')}
-            </MenuItem>
+            {showExportAll && (
+              <MenuItem
+                icon={<RemixIcon name="download-2-line" size={14} />}
+                onClick={onExportBundle}
+              >
+                {t('Export all')}
+              </MenuItem>
+            )}
             <MenuSeparator />
             <MenuItem
               icon={<RemixIcon name="add-line" size={14} />}

@@ -3,7 +3,7 @@
  * parsing never pulls the showcase catalogs (`modelHubs.ts`) into the shell chunk;
  * `modelHubRoutes.test.ts` keeps this list in sync with `modelHubs`.
  */
-export const modelHubRouteIds = ['nano-banana-3', 'happywan', 'seedance-2-5', 'gpt-image-2-6', 'fable-5-2', 'gemini-4'] as const;
+export const modelHubRouteIds = ['nano-banana-3', 'happywan', 'seedance-2-5', 'gpt-image-2-6', 'fable-5-2', 'gemini-4', 'seedance-2-6'] as const;
 export type ModelHubRouteId = typeof modelHubRouteIds[number];
 
 /** Category words people type or share (`/model-hub/image`) mapped to the hub that covers them. */

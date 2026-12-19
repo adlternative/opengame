@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, notInArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, notInArray, sql, type SQL } from 'drizzle-orm';
 import {
   CHAT_SAVE_CONFLICT,
   CHAT_TURN_HELD_ELSEWHERE,
@@ -337,6 +337,19 @@ export function createPgConversationStores(db: Database, options: { holder?: str
               .update(agentUploads)
               .set(asUpdate(agentUploads, { data: sql`${agentUploads.data} - 'chatId'`, updatedAt: sql`now()` }))
               .where(and(uploadRow(uploadId), sql`lower(${agentUploads.data}->>'chatId') = lower(${chatId}::text)`));
+          },
+          async listByChat(chatId) {
+            const rows = await db
+              .select({ data: agentUploads.data })
+              .from(agentUploads)
+              .where(and(
+                eq(agentUploads.workspaceId, owner.workspaceId),
+                eq(agentUploads.userId, owner.userId),
+                sql`lower(${agentUploads.data}->>'chatId') = lower(${chatId}::text)`,
+              ))
+              .orderBy(desc(agentUploads.updatedAt))
+              .limit(200);
+            return rows.map(row => row.data as StoredUpload);
           },
         },
       };

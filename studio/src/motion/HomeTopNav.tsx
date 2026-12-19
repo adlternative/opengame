@@ -13,7 +13,8 @@ import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
-import { mediaEditorDestination, studioScenes, type StudioScene } from './creativeStudios';
+import { FeedbackPopover } from './FeedbackPopover';
+import { mediaNavDestination, primaryStudioBadge } from './studioDestinations';
 import { reportCreativeClick } from './exploreTracking';
 import { EXTERNAL_PRODUCT_LINKS, externalProductHref } from './externalProductLinks';
 import { send, slugField } from './reporting';
@@ -98,10 +99,11 @@ export function HomeTopNav({
   const studioById = new Map<string, CreativeStudio>(creativeStudios.map(studio => [studio.id, studio]));
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const designEnabled = useCloudFeatureEnabled('designStudio');
-  const primary = PRIMARY_STUDIOS.filter(id => (gamesEnabled || id !== 'game') && (designEnabled || id !== 'design')).map(id => studioById.get(id)).filter((studio): studio is CreativeStudio => Boolean(studio));
+  const primary = PRIMARY_STUDIOS
+    .filter(id => (gamesEnabled || id !== 'game') && (designEnabled || id !== 'design'))
+    .map(id => studioById.get(id))
+    .filter((studio): studio is CreativeStudio => Boolean(studio));
   const audioStudio = creativeStudios.find((studio): studio is MediaStudio => studio.surface === 'media' && studio.primaryModality === 'audio');
-  const imageScene = studioScenes.find(scene => scene.id === 'text-to-image');
-  const videoScene = studioScenes.find(scene => scene.id === 'text-to-video');
   const activeChatIntent = currentPage === 'agent' && activeChatId
     ? agentTasks?.conversations.find(item => item.id === activeChatId)?.intent ?? null
     : null;
@@ -123,7 +125,6 @@ export function HomeTopNav({
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
     if (studio.id === 'cinema') return Boolean(cinemaActive);
-    if (studio.id === 'ads') return Boolean(scenarioActive);
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
   const onNonNavSurface = Boolean(settings || onSkills);
@@ -210,10 +211,6 @@ export function HomeTopNav({
     return () => observer.disconnect();
   }, []);
 
-  // Like the sidebar: re-entering the current modality keeps its scene and model; another modality starts on its first scene.
-  const openMedia = (scene: StudioScene) => onNavigate(destination?.landing && destination.scene.modality === scene.modality
-    ? mediaEditorDestination(destination.scene, destination.model)
-    : mediaEditorDestination(scene));
   const routeCtx = useV2RouteContext({
     page: currentPage === 'explore' ? 'explore' : currentPage === 'agent' ? 'chat' : currentPage === 'mcp' ? 'settings' : 'studio',
   });
@@ -252,7 +249,7 @@ export function HomeTopNav({
             type="button"
             className="om-home-topnav-link"
             data-studio={studio.id}
-            data-badge={studio.id === 'game' ? 'HOT' : undefined}
+            data-badge={primaryStudioBadge(studio)}
             aria-current={isStudioActive(studio) ? 'page' : undefined}
             onClick={() => chooseStudio(studio)}
           >
@@ -260,16 +257,12 @@ export function HomeTopNav({
           </Button>
         ))}
         <span className="om-home-topnav-divider" aria-hidden="true" />
-        {imageScene && (
-          <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onImage ? 'page' : undefined} onClick={() => { click('nav_media', 'image'); openMedia(imageScene); }}>
-            {t('Image')}
-          </Button>
-        )}
-        {videoScene && (
-          <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onVideo ? 'page' : undefined} onClick={() => { click('nav_media', 'video'); openMedia(videoScene); }}>
-            {t('Video')}
-          </Button>
-        )}
+        <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onImage ? 'page' : undefined} onClick={() => { click('nav_media', 'image'); onNavigate(mediaNavDestination('image', destination)); }}>
+          {t('Image')}
+        </Button>
+        <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onVideo ? 'page' : undefined} onClick={() => { click('nav_media', 'video'); onNavigate(mediaNavDestination('video', destination)); }}>
+          {t('Video')}
+        </Button>
         {audioStudio && (
           <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onAudio ? 'page' : undefined} onClick={() => { click('nav_media', 'audio'); onChooseStudio(audioStudio, 'audio'); }}>
             {t('Audio')}
@@ -361,6 +354,7 @@ export function HomeTopNav({
           onOpenScenarioHub={onOpenScenarioHub}
           onNotify={onNotify}
         />
+        <FeedbackPopover />
         <CommunityLink />
         <PricingEntry trackingPage={trackingPage} layout="header" />
         <GitHubLink />

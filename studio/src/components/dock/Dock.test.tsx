@@ -8,6 +8,9 @@ import * as dockLayout from "./dockLayout";
 import { I18nProvider, useI18n } from "../../i18n/I18n";
 import { Dock, useDockPanelVisible } from "./Dock";
 import { StudioHostContext } from "../../motion/StudioHost";
+import { useDockHeaderSlot } from "./DockHeaderSlots";
+import { PreviewZoomOverlay } from "../nle/PreviewZoomOverlay";
+import { DEFAULT_PREVIEW_ZOOM } from "../nle/previewZoom";
 import { parseDockLayout } from "./dockLayoutSchema";
 import { useDockLayoutStore } from "./dockLayoutStore";
 import { MVP_PANEL_IDS, PANEL_IDS } from "./panelRegistry";
@@ -544,7 +547,36 @@ it("keeps version history outside the MVP dock", () => {
   expect(dockApi!.getPanel("history")).toBeUndefined();
 });
 
-it("expands only the MVP preview and restores layout without remounting the player", () => {
+function PreviewWithZoomMenu() {
+  const header = useDockHeaderSlot("preview");
+  return <>
+    <iframe title="Preview player" />
+    <PreviewZoomOverlay
+      controlsTarget={header}
+      zoom={DEFAULT_PREVIEW_ZOOM}
+      stageSize={{ width: 640, height: 360 }}
+      onFit={() => {}}
+      onZoomPercent={() => {}}
+      navigatorRegionRef={() => {}}
+    />
+  </>;
+}
+
+async function selectPreviewAction(host: HTMLElement, label: string, detail = 0) {
+  const trigger = host.querySelector<HTMLButtonElement>('[data-testid="preview-zoom-menu"]')!;
+  await act(async () => trigger.click());
+  const menu = document.querySelector('[role="menu"][aria-label="Scale"]')!;
+  expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(5);
+  const item = menu.querySelector<HTMLElement>('[role="menuitem"]')!;
+  expect(item.textContent).toContain(label);
+  await act(async () => {
+    item.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(300));
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+}
+
+it("expands only the MVP preview and restores layout without remounting the player", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -552,13 +584,14 @@ it("expands only the MVP preview and restores layout without remounting the play
     <I18nProvider initialLocale="en"><StudioHostContext.Provider value={{ mvpEditor: true }}>
       <Dock.Root projectId="p1" panels={MVP_PANEL_IDS} fixedLayout storageKey="motion.mvp.dock.v1">
         {MVP_PANEL_IDS.map(id => <Dock.Panel key={id} id={id}>
-          {id === "preview" ? <iframe title="Preview player" /> : <div>{id}</div>}
+          {id === "preview" ? <PreviewWithZoomMenu /> : <div>{id}</div>}
         </Dock.Panel>)}
       </Dock.Root>
     </StudioHostContext.Provider></I18nProvider>,
   ));
   const api = dockApi!;
   act(() => {
+    api.layout(1400, 800);
     api.getPanel("compositions")!.api.setSize({ width: 310 });
     api.getPanel("layers")!.api.setActive();
     vi.advanceTimersByTime(1000);
@@ -568,20 +601,19 @@ it("expands only the MVP preview and restores layout without remounting the play
   const animation = { cancel: vi.fn(), onfinish: null };
   const animate = vi.fn(() => animation);
   Object.defineProperty(api.getPanel("preview")!.view.content.element, "animate", { value: animate, configurable: true });
-  const click = (label: string) => act(() => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
-    .dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
-  click("Immersive preview");
+  expect(host.querySelector('button[aria-label="Immersive preview"]')).toBeNull();
+  await selectPreviewAction(host, "Immersive preview", 1);
   expect(animate).toHaveBeenCalledWith(expect.any(Array), { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
   expect(api.getPanel("preview")!.group.api.isMaximized()).toBe(true);
   expect(host.querySelector("iframe")).toBe(player);
   expect(document.fullscreenElement).toBeFalsy();
   act(() => vi.advanceTimersByTime(1000));
   expect(readStudioUiPreferences(undefined, "p1", "motion.mvp.dock.v1").dockLayout?.grid).toEqual(grid);
-  click("Exit immersive preview");
+  await selectPreviewAction(host, "Exit immersive preview", 1);
   expect(api.hasMaximizedGroup()).toBe(false);
   expect(api.toJSON().grid).toEqual(grid);
   expect(host.querySelector("iframe")).toBe(player);
-  click("Immersive preview");
+  await selectPreviewAction(host, "Immersive preview", 1);
   const exitComposition = vi.fn();
   window.addEventListener("keydown", exitComposition);
   act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
@@ -590,15 +622,15 @@ it("expands only the MVP preview and restores layout without remounting the play
   expect(api.hasMaximizedGroup()).toBe(false);
   expect(api.toJSON().grid).toEqual(grid);
   expect(host.querySelector("iframe")).toBe(player);
-  expect(document.activeElement).toBe(host.querySelector('[aria-label="Immersive preview"]'));
+  expect(document.activeElement).toBe(host.querySelector('[data-testid="preview-zoom-menu"]'));
   expect(animation.cancel).toHaveBeenCalled();
   const calls = animate.mock.calls.length;
   const reduced = vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
   try {
-    click("Immersive preview");
+    await selectPreviewAction(host, "Immersive preview", 1);
     expect(api.hasMaximizedGroup()).toBe(true);
     expect(animate).toHaveBeenCalledTimes(calls);
-    click("Exit immersive preview");
+    await selectPreviewAction(host, "Exit immersive preview", 1);
     expect(api.toJSON().grid).toEqual(grid);
   } finally {
     reduced.mockRestore();
@@ -613,7 +645,7 @@ it("collapses both MVP sides into rails, restores their tabs and widths, and pre
     <I18nProvider initialLocale="en"><StudioHostContext.Provider value={{ mvpEditor: true }}>
       <Dock.Root projectId="p1" panels={MVP_PANEL_IDS} fixedLayout dockWidth={() => 1400} storageKey="motion.mvp.dock.v1">
         {MVP_PANEL_IDS.map(id => <Dock.Panel key={id} id={id}>
-          {id === "preview" ? <iframe title="Preview player" /> : <textarea aria-label={`${id} draft`} defaultValue="Keep draft" />}
+          {id === "preview" ? <PreviewWithZoomMenu /> : <textarea aria-label={`${id} draft`} defaultValue="Keep draft" />}
         </Dock.Panel>)}
       </Dock.Root>
     </StudioHostContext.Provider></I18nProvider>,
@@ -650,8 +682,8 @@ it("collapses both MVP sides into rails, restores their tabs and widths, and pre
   });
   expect(left.width).toBe(48);
   expect(readStudioUiPreferences(undefined, "p1", "motion.mvp.dock.v1").dockLayout).toEqual(saved);
-  await click("Immersive preview");
-  await click("Exit immersive preview");
+  await selectPreviewAction(host, "Immersive preview");
+  await selectPreviewAction(host, "Exit immersive preview");
   expect(left.width).toBe(48);
   expect(right.width).toBe(48);
   expect(host.querySelector("iframe")).toBe(player);
@@ -664,7 +696,7 @@ it("collapses both MVP sides into rails, restores their tabs and widths, and pre
   expect(host.querySelectorAll(".hf-dock-side-rail")).toHaveLength(0);
   expect(host.querySelector("iframe")).toBe(player);
   await click("Collapse right panel");
-  await click("Immersive preview");
+  await selectPreviewAction(host, "Immersive preview");
   await act(async () => useDockLayoutStore.getState().activatePanel("layers"));
   expect(api.hasMaximizedGroup()).toBe(false);
   expect(right.width).toBe(widths[1]);

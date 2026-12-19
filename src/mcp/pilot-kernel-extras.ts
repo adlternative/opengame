@@ -21,8 +21,8 @@ import {
   type PatScope,
 } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2 } from '../contracts/errors.ts';
-import { pilotTurnToolsByName } from './pilot-game-kernel.ts';
-import type { McpDispatchContext, McpDomainPorts } from './tool-dispatcher.ts';
+import { pilotDesignReadSchema, pilotTurnToolsByName } from './pilot-game-kernel.ts';
+import type { CloudAssetIndexCall, McpDispatchContext, McpDomainPorts } from './tool-dispatcher.ts';
 
 type Args = Record<string, unknown>;
 
@@ -572,6 +572,20 @@ export async function handlePilotAssetWrite(
           ? params.sourceUrl.trim()
           : undefined;
 
+    if (typeof params.gameId === 'string' && params.gameId.trim() && params.gameId.trim() !== projectId) {
+      throw new ToolInputError('Conflicting projectId and gameId.', 'params', 'invalid_format');
+    }
+    const outputs = params.source === 'conversation_outputs';
+    const checkJobId = params.checkJobId;
+    if (checkJobId !== undefined && (
+      typeof checkJobId !== 'string' || !/^shelfidx__[a-f0-9]{64}$/.test(checkJobId)
+      || (!outputs && !projectId) || publicUrl || assetId || !params.path || params.paths !== undefined
+    )) {
+      throw new ToolInputError('Receipt checks require one mounted asset path and a Shelf index job ID.', 'params', 'invalid_format');
+    }
+    if (outputs && (projectId || assetId || publicUrl || !params.path || params.paths !== undefined)) {
+      throw new ToolInputError('Conversation outputs require a single params.path without a project ID.', 'params', 'invalid_format');
+    }
     // Import an existing workspace library asset (e.g. a saved rendered video) into a Motion project.
     if (assetId && projectId) {
       requireScopes(ctx.auth, ['assets:read', 'projects:write']);
@@ -623,29 +637,40 @@ export async function handlePilotAssetWrite(
       return { result: imported as unknown as Args, workId: projectId };
     }
 
-    if (projectId) {
-      requireScopes(ctx.auth, ['assets:write', 'projects:read']);
+    if (outputs || projectId) {
+      requireScopes(ctx.auth, ['assets:read', 'assets:write', 'projects:read']);
       assertPilotWritable(ctx.auth);
-      let paths: string[] | undefined;
-      if (params.paths !== undefined) {
-        if (!Array.isArray(params.paths) || params.paths.length === 0 || params.paths.length > 100) {
-          throw new ToolInputError('params.paths must be a non-empty array of 1–100 game-relative assets/ paths.', 'params', 'invalid_format');
+      const revisions = ctx.shelfRevisions ?? {};
+      let call: CloudAssetIndexCall;
+      if (!projectId) {
+        const outputPath = normalizeGameAssetPath(params.path);
+        if (outputPath.split('/').some(part => part.startsWith('.'))) {
+          throw new ToolInputError('Conversation outputs must use a visible assets/ path.', 'params', 'invalid_format');
         }
-        paths = params.paths.map(normalizeGameAssetPath);
-      } else if (params.path !== undefined) {
-        paths = [normalizeGameAssetPath(params.path)];
+        call = { outputPath, revisions };
+      } else {
+        if (projectId === '_outputs') {
+          throw new ToolInputError('Use source="conversation_outputs" with an assets/ path and no project ID.', 'params', 'invalid_format');
+        }
+        let paths: string[] | undefined;
+        if (params.paths !== undefined) {
+          if (!Array.isArray(params.paths) || params.paths.length === 0 || params.paths.length > 100) {
+            throw new ToolInputError('params.paths must be a non-empty array of 1–100 game-relative assets/ paths.', 'params', 'invalid_format');
+          }
+          paths = params.paths.map(normalizeGameAssetPath);
+        } else if (params.path !== undefined) {
+          paths = [normalizeGameAssetPath(params.path)];
+        }
+        call = { gameId: projectId, ...(paths ? { paths } : {}), revisions };
       }
+      if (typeof checkJobId === 'string') call.checkJobId = checkJobId;
       const indexGameAssets = ports.pilotGames?.indexGameAssets;
       if (!indexGameAssets) {
         throw new CloudError('SERVICE_UNAVAILABLE', 'Workspace asset indexing is unavailable.', { status: 503, applied: false });
       }
       try {
-        const result = await indexGameAssets(claims, {
-          gameId: projectId,
-          ...(paths ? { paths } : {}),
-          revisions: ctx.shelfRevisions ?? {},
-        });
-        return { result, workId: projectId };
+        const result = await indexGameAssets(claims, call);
+        return { result, ...(projectId ? { workId: projectId } : {}) };
       } catch (error) {
         throw mapGameError(error);
       }
@@ -878,7 +903,7 @@ export async function handlePilotAssetWrite(
   );
 }
 
-export async function handlePilotGameProjectReadExtra(
+export async function handlePilotProjectReadExtra(
   ctx: McpDispatchContext,
   ports: McpDomainPorts,
   rawArgs: Args,
@@ -886,9 +911,25 @@ export async function handlePilotGameProjectReadExtra(
   mapGameError: (error: unknown) => unknown,
 ): Promise<{ result: Args; workId?: string }> {
   const def = pilotTurnToolsByName.get('opendesign_project_read')!;
-  const input = normalizeGameKernelArgs('opendesign_project_read', rawArgs) as Args;
-  validateInput(def.inputSchema, input);
+  const design = rawArgs.studio === 'design';
+  const input = design ? rawArgs : normalizeGameKernelArgs('opendesign_project_read', rawArgs) as Args;
+  validateInput(design ? pilotDesignReadSchema : def.inputSchema, input);
   requireScopes(ctx.auth, ['projects:read']);
+
+  if (design) {
+    const id = String(input.projectId).trim();
+    if (!id) throw new ToolInputError('A mounted design projectId is required.', 'projectId', 'missing');
+    const getDesign = ports.pilotGames?.getDesign;
+    if (!getDesign) {
+      throw new CloudError('SERVICE_UNAVAILABLE', 'Design storage is unavailable.', { status: 503, applied: false });
+    }
+    try {
+      const { studio, projectId, access, mount } = await getDesign(claims, id);
+      return { result: { studio, projectId, access, mount }, workId: id };
+    } catch (error) {
+      throw mapGameError(error);
+    }
+  }
 
   const action = String(input.action);
   if (action === 'list') {

@@ -9,6 +9,8 @@ import type {
 } from '../shared/agent-runtimes.ts';
 import type { LocalAgent } from '../shared/local-agents.ts';
 import { normalizeAgentModels } from './agent-discovery.ts';
+import { fetchService } from './agent-service-network.ts';
+import { readCappedText } from './network.ts';
 import {
   buildServiceHeaders,
   sanitizeServiceError,
@@ -20,6 +22,8 @@ export const QODER_CLOUD_PROTOCOL = 'qoder-cloud-v1';
 
 const PROBE_TIMEOUT_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_PROBE_BYTES = 1024 * 1024;
+const MAX_RUN_BYTES = 64 * 1024 * 1024;
 const MAX_SSE_RESUMES = 15;
 const MAX_TOOL_RESULT_POST_ATTEMPTS = 3;
 const MAX_SSE_BUFFER_BYTES = 8 * 1024 * 1024;
@@ -85,26 +89,20 @@ function truncateRunes(text: string, maxRunes: number): string {
 
 async function qcaJson<T = any>(
   url: string,
-  init: { method?: string; headers: Record<string, string>; body?: unknown; signal?: AbortSignal },
+  init: { method?: 'POST'; headers: Record<string, string>; body?: unknown; signal?: AbortSignal },
+  maxBytes = MAX_RUN_BYTES,
 ): Promise<T> {
-  const response = await fetch(url, {
+  const response = await fetchService(url, {
     method: init.method ?? 'GET',
     headers: init.headers,
     ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
     signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  const text = await response.text();
   if (!response.ok) {
-    let message = `Qoder Cloud API HTTP ${response.status}`;
-    try {
-      const parsed = JSON.parse(text);
-      const errMsg = parsed?.error?.message || parsed?.error || parsed?.message;
-      if (typeof errMsg === 'string' && errMsg.trim()) message = errMsg.trim();
-    } catch {
-      if (text.trim()) message = `${message}: ${text.trim().slice(0, 200)}`;
-    }
-    throw Object.assign(new Error(message), { status: response.status });
+    await response.body?.cancel().catch(() => {});
+    throw Object.assign(new Error(`Qoder Cloud API HTTP ${response.status}`), { status: response.status });
   }
+  const text = await readCappedText(response, maxBytes);
   return (text ? JSON.parse(text) : {}) as T;
 }
 
@@ -120,7 +118,7 @@ export async function probeQoderCloudService(
     const res = await qcaJson<any>(`${endpoint}/models`, {
       headers,
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    });
+    }, MAX_PROBE_BYTES);
     const rawModels: any[] = Array.isArray(res?.data)
       ? res.data
       : Array.isArray(res?.models)
@@ -370,6 +368,7 @@ function buildPromptText(dispatch: AgentRunDispatch, isFresh: boolean, historyDi
 
 async function consumeResumableQcaSse(
   stream: ReadableStream<Uint8Array>,
+  budget: { remaining: number },
   onEvent: (id: string | null, eventType: string, dataText: string) => Promise<boolean> | boolean,
 ): Promise<{ stop: boolean }> {
   const reader = stream.getReader();
@@ -400,6 +399,8 @@ async function consumeResumableQcaSse(
     while (!stop) {
       const { value, done } = await reader.read();
       if (done) break;
+      budget.remaining -= value.byteLength;
+      if (budget.remaining < 0) throw new FatalRunError('Qoder Cloud event stream exceeded response limit');
       buffer += decoder.decode(value, { stream: true });
       if (buffer.length > MAX_SSE_BUFFER_BYTES) {
         throw new Error('Qoder Cloud event stream exceeded buffer limit');
@@ -451,11 +452,11 @@ export async function executeQoderCloudRun(
   const sendBestEffortCancel = () => {
     if (cancelRequested || !sessionId) return;
     cancelRequested = true;
-    void fetch(`${endpoint}/sessions/${encodeURIComponent(sessionId)}/cancel`, {
+    void fetchService(`${endpoint}/sessions/${encodeURIComponent(sessionId)}/cancel`, {
       method: 'POST',
       headers: jsonHeaders,
       signal: AbortSignal.timeout(5_000),
-    }).catch(() => {});
+    }).then(response => response.body?.cancel()).catch(() => {});
   };
 
   const onAbort = () => {
@@ -551,13 +552,14 @@ export async function executeQoderCloudRun(
 
     let sawTerminal = false;
     let resumes = 0;
+    const budget = { remaining: MAX_RUN_BYTES };
 
     while (!sawTerminal && !handlers.signal.aborted) {
       const reqHeaders: Record<string, string> = { ...sseHeaders };
       if (lastEventId) reqHeaders['Last-Event-ID'] = lastEventId;
 
       try {
-        const streamRes = await fetch(
+        const streamRes = await fetchService(
           `${endpoint}/sessions/${encodeURIComponent(sessionId)}/events`,
           {
             method: 'GET',
@@ -566,15 +568,15 @@ export async function executeQoderCloudRun(
           },
         );
         if (!streamRes.ok || !streamRes.body) {
-          const detail = await streamRes.text().catch(() => '');
-          const message = detail || `Qoder Cloud SSE failed (${streamRes.status})`;
+          await streamRes.body?.cancel().catch(() => {});
+          const message = `Qoder Cloud SSE failed (${streamRes.status})`;
           if (!isRetryableStatus(streamRes.status)) {
             throw new FatalRunError(message);
           }
           throw Object.assign(new Error(message), { status: streamRes.status });
         }
 
-        await consumeResumableQcaSse(streamRes.body, async (sseId, _eventType, dataText) => {
+        await consumeResumableQcaSse(streamRes.body, budget, async (sseId, _eventType, dataText) => {
           let ev: any;
           try {
             ev = JSON.parse(dataText);

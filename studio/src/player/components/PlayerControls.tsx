@@ -19,6 +19,7 @@ import { keyHint, useStudioKeys, type ShortcutSection } from "./studioShortcuts"
 import { SpeedMenu } from "./SpeedMenu";
 import { VolumeControl } from "./VolumeControl";
 import { PreviewSeekBar } from "./PreviewSeekBar";
+import "../../styles/playerControls.css";
 
 /* ── Icon sub-components ─────────────────────────────────────────── */
 
@@ -251,7 +252,7 @@ export const PlayerControls = memo(function PlayerControls({
           paddingBottom: "env(safe-area-inset-bottom)",
         }}
       >
-        {mvp ? <div className="flex min-w-0 items-center gap-2">{reviewControls}<span className="min-w-0 justify-self-start whitespace-nowrap font-mono text-[11px] tabular-nums text-neutral-400">
+        {mvp ? <div className="motion-player-info min-w-0">{reviewControls}<span className="motion-player-time whitespace-nowrap font-mono text-[11px] tabular-nums text-neutral-400">
           <span ref={timeDisplayRef}>{formatTime(0)}</span><span className="mx-0.5">/</span><span>{formatTime(duration)}</span>
         </span>{statusPill}</div> : <div className="flex min-w-0 items-center gap-2 justify-self-start"><Tooltip
           label={timeDisplayMode === "time" ? t("Switch to frame display") : t("Switch to time display")}

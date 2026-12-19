@@ -172,7 +172,7 @@ async function main() {
     backendOrigin = parseRemoteOrigin(targetArg).origin;
   }
 
-  console.log(`[dev] Studio HMR:   http://127.0.0.1:${port}/explore`);
+  console.log(`[dev] Studio HMR:   http://127.0.0.1:${port}/`);
   console.log(`[dev] Cloud API:    ${backendOrigin}`);
   if (!localBackend) {
     console.log(`[dev] Auth helper:  http://127.0.0.1:${port}/__dev-auth`);

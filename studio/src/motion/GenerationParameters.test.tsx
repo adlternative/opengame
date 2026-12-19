@@ -119,6 +119,10 @@ it('builds clean duration ticks and applies shotPreferences to bounded number du
     values: { ratio: '9:16' },
     advanced: '{}',
   });
+  expect(shotParameters(seedance, { duration: 10 })).toEqual({
+    values: { duration: 10 },
+    advanced: '{}',
+  });
 });
 
 it('prefixes non-numeric parameter summary choices with their field label while keeping ratios and resolutions compact', async () => {

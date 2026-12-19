@@ -146,7 +146,6 @@ export function useAskAgentModal({
   // ── Effects ──
 
   // Clear agent-prompt state when selection changes
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     setAgentPromptTagSnippet(undefined);
     setAgentPromptSelectionContext(undefined);
@@ -155,7 +154,6 @@ export function useAskAgentModal({
   }, [domEditSelection]);
 
   // Cleanup copiedAgentTimerRef
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(
     () => () => {
       if (copiedAgentTimerRef.current) clearTimeout(copiedAgentTimerRef.current);

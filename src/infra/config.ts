@@ -1,20 +1,26 @@
+import { gameTestConfig, type GameTestConfig } from './game-test-config.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { prismPublicOrigin } from '../../shared/prism-publication.ts';
 import { RuntimeEnv } from '../../shared/runtime-env.ts';
 import { shelfAddress } from '../../gateway/cloud/shelf/client.ts';
+import { assertCloudInternalSdks } from '../../gateway/cloud/internal-sdk.ts';
 import { resolveNodeProductId } from '../../shared/product-identity.ts';
 import {
   DEFAULT_TRACES_SAMPLE_RATE,
   parseSentryDsn,
 } from '../../packages/observability/config.ts';
 import {
+  CREATOR_TRACERT_SPM_A,
+  isClarityDisabledValue,
+  parseClarityProjectId,
   parseTracertEndpoint,
   parseTracertSpmA,
 } from '../../shared/tracking-runtime-config.ts';
 import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
+import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
 import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
 
 const booleanEnv = z.preprocess((value) => {
@@ -39,6 +45,9 @@ const optionalUrl = z.preprocess((value) => {
   }
   return value;
 }, z.string().url().optional());
+
+const templateFrameAncestors = z.string().trim().transform(raw =>
+  normalizeTemplateFrameAncestors(raw ? raw.split(',') : []));
 
 const renderCaptureWorkersEnv = z.preprocess((value) => {
   if (typeof value === 'string') {
@@ -67,6 +76,8 @@ const rawConfigSchema = z.object({
   APP_DEPLOYMENT_MODE: z.enum(['local', 'hybrid', 'cloud']).default('local'),
   APP_PUBLIC_ORIGIN: z.string().url().default('http://127.0.0.1:4173'),
   PREVIEW_PUBLIC_ORIGIN: optionalUrl,
+  GAME_MODEL_PREVIEW_ORIGIN: optionalUrl,
+  GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS: templateFrameAncestors.optional(),
   WEB_PUBLISH_PUBLIC_ORIGIN: optionalUrl,
   APP_GAME_PREVIEW_ORIGIN: optionalUrl,
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.
@@ -84,6 +95,11 @@ const rawConfigSchema = z.object({
   BIND_HOST: z.string().min(1).default('0.0.0.0'),
   WORKER_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9090),
   METRICS_AUTH_TOKEN: optionalNonEmptyString,
+  // Optional outbound feedback delivery. Supply only to media workers.
+  FEISHU_APP_ID: optionalNonEmptyString,
+  FEISHU_APP_SECRET: optionalNonEmptyString,
+  FEISHU_FEEDBACK_APP_TOKEN: optionalNonEmptyString,
+  FEISHU_FEEDBACK_TABLE_ID: optionalNonEmptyString,
   NODE_ENV: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.enum(['development', 'test', 'production']).default('development'),
@@ -163,6 +179,7 @@ const rawConfigSchema = z.object({
   // OpenDesign web console that account/plan links open; non-production environments point at their own console.
   OPENDESIGN_CONSOLE_URL: z.string().url().default('https://open-design.ai/cloud'),
   OPENDESIGN_PRICING_URL: optionalUrl,
+  OPENDESIGN_BILLING_RETURN_ENABLED: booleanEnv.default(false),
   OPENDESIGN_ONE_TAP_INTERNAL_URL: optionalUrl,
   OPENDESIGN_ONE_TAP_INTERNAL_TOKEN: optionalNonEmptyString,
   OPENDESIGN_INTERNAL_API_TOKEN: optionalNonEmptyString,
@@ -175,12 +192,16 @@ const rawConfigSchema = z.object({
   APP_DATA_DIR: optionalNonEmptyString,
   PAT_AUTH_ENABLED: booleanEnv.default(false),
   APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: booleanEnv.default(false),
+  // Hand Game routes to the shell. On OpenGame this also enables the Motion mount and shared account flow.
+  APP_GAME_SHELL_ENABLED: booleanEnv.default(false),
   APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
   ALLOW_DOH_FAKEIP_FALLBACK: booleanEnv.default(false),
 
   // Worker tuning, history coalescing & GC
   MEDIA_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
   RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
+  TRAILER_RECORDING_MODE: z.enum(['legacy', 'drain', 'scoped']).optional(),
+  TRAILER_BROKER_ORIGIN: optionalNonEmptyString,
   RENDER_CAPTURE_WORKERS: renderCaptureWorkersEnv.default('auto'),
   BLOB_GC_GRACE_SECONDS: z.coerce.number().int().min(0).default(604_800),
   HISTORY_COALESCE_WINDOW_MS: z.coerce.number().int().min(0).default(4000),
@@ -201,6 +222,7 @@ const rawConfigSchema = z.object({
   // Cloud web analytics (Tracert spmA injected into Studio HTML at runtime; empty = disabled)
   APP_TRACERT_SPM_A: optionalNonEmptyString,
   APP_TRACERT_ENDPOINT: optionalNonEmptyString,
+  PUBLIC_CLARITY_PROJECT_ID: optionalNonEmptyString,
 
   // OpenDesign Tracking v2 governance & environment leak gates
   APP_TRACKING_ENV: optionalNonEmptyString,
@@ -226,6 +248,7 @@ const rawConfigSchema = z.object({
 });
 
 export type AppConfig = z.infer<typeof rawConfigSchema> & {
+  readonly gameTestVerifier?: GameTestConfig;
   readonly objectStorageConfigured?: boolean;
   /** Shelf, where cloud games and their media are kept, is configured; it enables the cloud game routes. */
   readonly gameShelfConfigured?: boolean;
@@ -309,6 +332,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       normalizedTrackingEnv === 'prod' ||
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
+  const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
   if (isProductionCloud) {
     if (config.ALLOW_INSECURE_DEV_AUTH === true) {
       throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');
@@ -403,6 +427,16 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     );
   }
 
+  if (
+    config.PUBLIC_CLARITY_PROJECT_ID &&
+    !isClarityDisabledValue(config.PUBLIC_CLARITY_PROJECT_ID) &&
+    parseClarityProjectId(config.PUBLIC_CLARITY_PROJECT_ID) === null
+  ) {
+    throw new Error(
+      'INVALID_CONFIG: PUBLIC_CLARITY_PROJECT_ID must be 6-32 ASCII alphanumeric characters (or "off" to disable).',
+    );
+  }
+
   // Tracking v2 Gate 1 & Gate 2: strict 3-state env, container fail-fast, key isolation.
   const runtimeVars = new RuntimeEnv(env);
   const trackingFlag = (runtimeVars.get('trackingEnabled') ?? '').toLowerCase();
@@ -410,7 +444,10 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const trackingLockedOff = cloudTrackingLockReason(env) !== null;
   const posthogRequested =
     !trackingLockedOff && (trackingFlag === '1' || trackingFlag === 'true') && Boolean(posthogToken);
-  const hasTrackingSink = !trackingLockedOff && (Boolean(config.APP_TRACERT_SPM_A) || posthogRequested);
+  const explicitClarityConfigured = Boolean(parseClarityProjectId(config.PUBLIC_CLARITY_PROJECT_ID));
+  const hasTrackingSink =
+    !trackingLockedOff &&
+    (Boolean(config.APP_TRACERT_SPM_A) || explicitClarityConfigured || posthogRequested);
   const envGate = resolveTrackingEnvironmentGate({
     rawTrackingEnv: config.APP_TRACKING_ENV ?? runtimeVars.raw('trackingEnv'),
     nodeEnv: config.NODE_ENV,
@@ -432,6 +469,17 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         'INVALID_CONFIG: GAME_RUNTIME_TRACERT_SPM_A must be a positive safe integer.',
       );
     }
+    // Player-runtime events (opengame-sdk) must stay on their own Tracert site. Reusing the creator
+    // site mixes player and creator traffic so neither can be counted by site.
+    const creatorSites = new Set<string>([String(CREATOR_TRACERT_SPM_A)]);
+    const configuredCreatorSite = config.APP_TRACERT_SPM_A ? parseTracertSpmA(config.APP_TRACERT_SPM_A) : null;
+    if (configuredCreatorSite !== null) creatorSites.add(String(configuredCreatorSite));
+    if (creatorSites.has(String(parsedGameSpmA))) {
+      throw new Error(
+        'INVALID_CONFIG: GAME_RUNTIME_TRACERT_SPM_A must differ from the creator Tracert site '
+          + `(APP_TRACERT_SPM_A or the built-in creator site ${CREATOR_TRACERT_SPM_A}).`,
+      );
+    }
   }
 
   if (config.GAME_RUNTIME_TRACERT_ENDPOINT) {
@@ -443,11 +491,26 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     }
   }
 
+  const gameShelfConfigured = Boolean(shelfAddress(env));
+  assertCloudInternalSdks({
+    cloud: config.APP_DEPLOYMENT_MODE === 'cloud',
+    required: isProductionCloud || gameShelfConfigured || Boolean(config.PILOT_URLS?.split(',').some(entry => entry.trim())),
+  });
+
   return Object.freeze({
     ...config,
+    ...(gameTestVerifier && { gameTestVerifier }),
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
-    gameShelfConfigured: Boolean(shelfAddress(env)),
+    gameShelfConfigured,
   });
+}
+
+export function gamePlayOrigins(config: AppConfig) {
+  return {
+    appOrigin: config.APP_PUBLIC_ORIGIN,
+    previewOrigin: config.PREVIEW_PUBLIC_ORIGIN,
+    publicTemplateExtraFrameAncestors: config.GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS,
+  };
 }
 
 /** A credential-bearing app must not share its cookie hostname with executable user content. */

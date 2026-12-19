@@ -70,7 +70,6 @@ it('reports Super Agent game market open, filter, search, and remix events match
           onApplyTemplate={onApplyTemplate}
           onPickPrompt={() => {}}
           onOpenAllResources={() => {}}
-          onClose={() => {}}
         />
       </I18nProvider>,
     );

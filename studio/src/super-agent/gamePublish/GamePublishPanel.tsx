@@ -1,4 +1,6 @@
+import { usePublishMarket } from './usePublishMarket';
 import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { getGameFetch } from '../../gameHostBoundary/api';
 import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
 import { downloadPackage } from './gamePackage';
 import { Button } from 'open-design-ui/button';
@@ -15,7 +17,7 @@ import { normalizeHookId, sanitizeV2EntityId } from '../../../../tracking/v2/con
 import { gamePublishActions, useGamePublishSession, type GamePublishSession } from './gamePublishStore';
 import { GAME_PUBLISH_PLATFORMS, sessionPublishPlatform, type GamePublishPlatformId } from './platforms';
 import { PLAYABLE_NETWORKS, type PlayableNetworkId } from './playableNetworks';
-import { chinaPublishPlatformIds, resolvePublishMarket, visiblePublishPlatformIds } from './publishAudience';
+import { chinaPublishPlatformIds, visiblePublishPlatformIds } from './publishAudience';
 import { ChoiceTiles } from '../../components/ui/ChoiceTiles';
 import { PlatformIcon } from '../../../../packages/design-system/react/PlatformIcon';
 import { CompactLink, OpenDesignProgress, WechatProgress } from './WechatProgress';
@@ -59,6 +61,7 @@ export function GamePublishPanel({
   onNotify?: Notify;
 }) {
   const { t, locale, localeExplicit } = useI18n();
+  const market = usePublishMarket(locale, localeExplicit);
   const { account, error: accountError } = useAccountSummary();
   const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const session = useGamePublishSession(artifactId);
@@ -191,7 +194,6 @@ export function GamePublishPanel({
     </section>
   );
 
-  const market = resolvePublishMarket(locale, { localeExplicit });
   const visibleIds = new Set(visiblePublishPlatformIds(market));
   const enabled = GAME_PUBLISH_PLATFORMS.filter(item => visibleIds.has(item.id));
   const chinaIds = market === 'global' ? new Set(chinaPublishPlatformIds()) : null;
@@ -388,7 +390,8 @@ function GameComplianceBanner({
       window.clearTimeout(sentResetRef.current);
       sentResetRef.current = null;
     }
-    if (!gameId || typeof fetch !== 'function') {
+    const fetchImpl = getGameFetch();
+    if (!gameId || !fetchImpl) {
       setPhase('idle');
       return;
     }
@@ -402,7 +405,7 @@ function GameComplianceBanner({
     const query = params.toString();
     const url = `/motion-api/games/${encodeURIComponent(gameId)}/compliance-audit${query ? `?${query}` : ''}`;
 
-    void fetch(url, { signal: controller.signal })
+    void fetchImpl(url, { signal: controller.signal })
       .then(async res => {
         if (!res.ok) return null;
         try {

@@ -468,13 +468,11 @@ export function useDomSelection({
   }, [refreshDomEditGroupSelectionsFromPreview]);
 
   // Clear hover unconditionally on composition/project/preview change
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     updateDomEditHoverSelection(null);
   }, [activeCompPath, projectId, previewIframe, refreshKey, updateDomEditHoverSelection]);
 
   // Clear committed selection only when the composition identity actually changes.
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     const previous = compositionIdentityRef.current;
     if (previous.activeCompPath === activeCompPath && previous.projectId === projectId) return;
@@ -485,7 +483,6 @@ export function useDomSelection({
   }, [activeCompPath, projectId, applyDomSelection]);
 
   // Clear hover conditionally (caption mode, matches selection, disconnected element)
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     if (!domEditHoverSelection) return;
     const shouldClear =
@@ -503,7 +500,6 @@ export function useDomSelection({
   ]);
 
   // Clear selection on caption mode change
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     if (!captionEditMode) return;
     applyDomSelection(null, { revealPanel: false });

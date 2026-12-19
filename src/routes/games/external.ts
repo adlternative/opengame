@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { readGameLocale } from '../../../gateway/game-locales.ts';
 import type { AuthEnv } from '../../auth/index.ts';
 import {
   loadExternalPlayableCover,
@@ -9,15 +10,24 @@ import {
 } from '../../../shared/external-playable-loader.ts';
 
 /**
- * Public read-only external H5 playable feed and allowlisted cover proxy routes
+ * Public read-only Game locale, external H5 playable feed and cover proxy routes
  * mounted under both `/motion-api/games` and `/cloud-api/games`.
  *
  * No login authentication is required so unauthenticated guests browsing the game
  * hub receive 200 responses while preserving the allowlist and SSRF validation in
  * `shared/external-playable-feed.ts` and `shared/external-playable-loader.ts`.
  */
-export function createGameExternalRoutes(): Hono<AuthEnv> {
+export function createGameExternalRoutes(localeRoot?: string): Hono<AuthEnv> {
   const router = new Hono<AuthEnv>();
+
+  router.get('/locales/:file', async c => {
+    const asset = await readGameLocale(c.req.param('file'), localeRoot);
+    if (!asset) {
+      c.header('Cache-Control', 'no-store');
+      return c.notFound();
+    }
+    return new Response(new Uint8Array(asset.data), { headers: asset.headers });
+  });
 
   router.get('/external-feed', async (c) => {
     const feed = await loadExternalPlayableFeed();

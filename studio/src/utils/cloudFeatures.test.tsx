@@ -42,9 +42,10 @@ describe('cloudFeatures', () => {
       expect(isCloudFeatureEnabled(key)).toBe(CLOUD_P1_FEATURES[key]);
     }
     expect(isCloudFeatureEnabled('openAds')).toBe(true);
+    expect(isCloudFeatureEnabled('workflows')).toBe(true);
     expect(isCloudFeatureEnabled('soundEffects')).toBe(true);
     expect(isCloudFeatureEnabled('customVoiceId')).toBe(true);
-    expect(isCloudFeatureEnabled('workflows')).toBe(false);
+    expect(isCloudFeatureEnabled('brandKit')).toBe(false);
     expect(isCloudFeatureEnabled('asr')).toBe(false);
   });
 
@@ -54,7 +55,7 @@ describe('cloudFeatures', () => {
     meta.content = 'cloud-diskless';
     document.head.append(meta);
     expect(isCloudFeatureEnabled('gameStudio')).toBe(false);
-    expect(isCloudFeatureEnabled('workflows')).toBe(false);
+    expect(isCloudFeatureEnabled('workflows')).toBe(true);
     expect(isCloudFeatureEnabled('modelProviders')).toBe(false);
     expect(isCloudFeatureEnabled('openAds')).toBe(true);
     expect(isCloudFeatureEnabled('soundEffects')).toBe(true);
@@ -68,20 +69,20 @@ describe('cloudFeatures', () => {
     meta.content = 'gameStudio';
     document.head.append(meta);
     expect(isCloudFeatureEnabled('gameStudio')).toBe(true);
-    expect(isCloudFeatureEnabled('workflows')).toBe(false);
+    expect(isCloudFeatureEnabled('brandKit')).toBe(false);
     expect(isCloudFeatureEnabled('localAgents')).toBe(false);
   });
 
   it('reacts to cloud-diskless updates and test overrides in React hooks', async () => {
     let asr = true;
     let transcriptAvailable = true;
-    let workflows = true;
+    let brandKit = true;
 
     function Probe() {
       asr = useCloudFeatureEnabled('asr');
       transcriptAvailable = useTranscriptServiceAvailable();
-      workflows = useCloudFeatureEnabled('workflows');
-      return <div data-asr={String(asr)} data-workflows={String(workflows)} />;
+      brandKit = useCloudFeatureEnabled('brandKit');
+      return <div data-asr={String(asr)} data-brand-kit={String(brandKit)} />;
     }
 
     const host = document.createElement('div');
@@ -92,18 +93,18 @@ describe('cloudFeatures', () => {
     await act(async () => root!.render(<Probe />));
     expect(asr).toBe(true);
     expect(transcriptAvailable).toBe(true);
-    expect(workflows).toBe(true);
+    expect(brandKit).toBe(true);
 
     await act(async () => {
       setCachedCloudDisklessMode(true);
     });
     expect(asr).toBe(false);
     expect(transcriptAvailable).toBe(false);
-    expect(workflows).toBe(false);
+    expect(brandKit).toBe(false);
 
-    setCloudFeatureOverridesForTest({ workflows: true });
+    setCloudFeatureOverridesForTest({ brandKit: true });
     await act(async () => root!.render(<Probe />));
     expect(asr).toBe(false);
-    expect(workflows).toBe(true);
+    expect(brandKit).toBe(true);
   });
 });

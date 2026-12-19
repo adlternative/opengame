@@ -3,7 +3,7 @@
   --studio-form-fill: light-dark(var(--motion-neutral-n2), var(--motion-neutral-n9));
   --studio-form-hover: light-dark(
     color-mix(in srgb, var(--motion-neutral-n2) 98%, var(--motion-neutral-n11) 2%),
-    var(--motion-neutral-n8)
+    var(--motion-hover)
   );
   --studio-form-focus: light-dark(var(--motion-neutral-n11), var(--motion-neutral-n2));
   --studio-form-ink: light-dark(var(--motion-neutral-n9), var(--motion-neutral-n3));
@@ -48,7 +48,6 @@
 
 /* Dark media workspace fields use a lower emphasis fill over the subtle surface. */
 :root[data-motion-ui][data-motion-studio]:not([data-theme="paper"]) :is(.om-asset-composer[data-form-surface="subtle"], .om-media-form-popup) {
-  --studio-form-hover: var(--motion-neutral-n10);
   --studio-form-focus: var(--motion-focus);
 }
 

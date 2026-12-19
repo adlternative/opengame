@@ -159,7 +159,7 @@ let activePageScene: V2PageScene | undefined;
 let activeStudio: V2Studio | undefined;
 let activeWorkType: V2WorkType | undefined;
 let flushInFlight: Promise<V2FlushStatus> | null = null;
-let flushAbortController: AbortController | null = null;
+let activeRequest: { controller: AbortController; guestHome: boolean } | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let queueGeneration = 0;
 let documentHydrationAttempted = false;
@@ -663,13 +663,17 @@ export function appendV2AuthHandoffParams(
 ): void {
   params.set('surface', 'cloud_web');
   const suppressed = Boolean(options?.suppressDeviceId) || isBrowserDnt() || userOptedOut;
-  const deviceId =
-    sanitizeV2Uuid(options?.deviceId) ??
-    (!suppressed && typeof window !== 'undefined' ? getOrCreateV2DeviceId() : undefined);
+  if (suppressed) {
+    // The same-origin login route would otherwise recover a stale device cookie.
+    params.set('tracking', 'off');
+    return;
+  }
+  const deviceId = sanitizeV2Uuid(options?.deviceId) ??
+    (typeof window !== 'undefined' ? getOrCreateV2DeviceId() : undefined);
   if (deviceId) params.set('device_id', deviceId);
 
   const hookId = normalizeHookId(options?.hookId);
-  const entryId = sanitizeV2EntityId(options?.entryId);
+  const entryId = hookId ? sanitizeV2EntityId(options?.entryId) ?? generateRandomUuid() : undefined;
   if (hookId) params.set('hook_id', hookId);
   if (entryId) params.set('entry_id', entryId);
 
@@ -694,16 +698,14 @@ export function appendV2AuthHandoffParams(
   const testRunId = resolveActiveTestRunId();
   if (testRunId) params.set('test_run_id', testRunId);
 
-  if (!suppressed) {
-    writeV2AuthContext({
-      device_id: deviceId,
-      studio,
-      work_type: workType,
-      hook_id: hookId,
-      entry_id: entryId,
-      test_run_id: testRunId,
-    });
-  }
+  writeV2AuthContext({
+    device_id: deviceId,
+    studio,
+    work_type: workType,
+    hook_id: hookId,
+    entry_id: entryId,
+    test_run_id: testRunId,
+  });
 }
 
 export function appendV2CheckoutParams(
@@ -813,8 +815,7 @@ export function configureTrackingV2(
   sinkEnabled = protocolActive && config.enabled && !userOptedOut;
   if (options?.endpoint) endpointUrl = options.endpoint;
   if (!sinkEnabled) {
-    clearFlushTimer();
-    queue.length = 0;
+    clearTrackingV2Queue();
   } else if (!wasActive && !isBrowserDnt()) {
     notifyTrackingV2Activated();
   }
@@ -825,8 +826,7 @@ export function setTrackingV2Enabled(enabled: boolean): void {
   userOptedOut = !enabled;
   if (!enabled) {
     sinkEnabled = false;
-    clearFlushTimer();
-    queue.length = 0;
+    clearTrackingV2Queue();
   } else if (protocolActive && runtimeConfigState?.enabled) {
     sinkEnabled = true;
     if (!wasActive && !isBrowserDnt()) {
@@ -904,7 +904,7 @@ function enqueueV2Event(
     app_commit: sanitizeAppCommit(runtimeConfigState?.appCommit),
     ...(testRunId ? { test_run_id: testRunId } : {}),
     ...(traceId ? { trace_id: traceId } : {}),
-    studio: normalizeStudio(options?.ctx?.studio),
+    studio: options?.ctx?.studio || !activePage || !activeStudio || (properties.page !== undefined && properties.page !== activePage) ? normalizeStudio(options?.ctx?.studio) : activeStudio,
     work_type: normalizeWorkType(options?.ctx?.workType),
     device_id: deviceId,
     visit_id: visitId,
@@ -918,19 +918,40 @@ function enqueueV2Event(
     queuedSessionIdentity = { ...currentSessionIdentity };
   }
   queue.push(packet);
-  if (identityPending) {
-    return 'queued';
-  }
-  if (queue.length >= FLUSH_BATCH_SIZE) {
-    clearFlushTimer();
+  if (!identityPending) scheduleFlush(isGuestHomeArrival(packet));
+  return 'queued';
+}
+
+function isGuestHomeArrival(packet: V2ClientPacket): boolean {
+  return queuedSessionIdentity?.known === true && !queuedSessionIdentity.signedIn &&
+    packet.event_name === 'page_viewed' && packet.properties.page === 'explore' &&
+    packet.properties.scene === 'gallery' && !hasIdentitySensitiveEntityProps(packet.properties);
+}
+
+function scheduleFlush(immediate: boolean): void {
+  if (immediate) {
+    // A transient failure on a quiet landing page would otherwise wait for the next interaction.
+    const generation = queueGeneration;
+    void flushTrackingV2().then(status => {
+      if (status === 'retry' && generation === queueGeneration && !identityPending &&
+          queue.some(isGuestHomeArrival) && isTrackingV2Active()) {
+        scheduleDelayedFlush();
+      }
+    });
+  } else if (queue.length >= FLUSH_BATCH_SIZE) {
     void flushTrackingV2();
-  } else if (flushTimer === null && typeof setTimeout === 'function') {
+  } else {
+    scheduleDelayedFlush();
+  }
+}
+
+function scheduleDelayedFlush(): void {
+  if (flushTimer === null && typeof setTimeout === 'function') {
     flushTimer = setTimeout(() => {
       flushTimer = null;
       void flushTrackingV2();
     }, FLUSH_DEBOUNCE_MS);
   }
-  return 'queued';
 }
 
 /**
@@ -1222,23 +1243,18 @@ export async function submitV2Feedback(payload: {
 }
 
 async function flushOnce(): Promise<V2FlushStatus> {
-  clearFlushTimer();
-  if (!isTrackingV2Active()) return 'disabled';
-  if (identityPending) return 'empty';
-  if (queue.length === 0) return 'empty';
-  if (typeof fetch !== 'function') return 'drop';
-
   const generation = queueGeneration;
   let lastStatus: V2FlushStatus = 'empty';
   while (queue.length > 0 && isTrackingV2Active() && !identityPending && generation === queueGeneration) {
-    const batch = queue.slice(0, FLUSH_BATCH_SIZE);
+    // Send only the public arrival ahead of unrelated queued actions. Its identity guard
+    // stays attached even if a login completes before this request returns.
+    const homeIndex = queue.findIndex(isGuestHomeArrival);
+    const offset = Math.max(0, homeIndex);
+    const batch = homeIndex >= 0 ? [queue[homeIndex]!] : queue.slice(0, FLUSH_BATCH_SIZE);
     const batchIdentity = queuedSessionIdentity;
-    if (identityPending && batchIdentity && !batchIdentity.known) {
-      return 'empty';
-    }
     const deviceId = getOrCreateV2DeviceId();
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    flushAbortController = controller;
+    activeRequest = controller ? { controller, guestHome: homeIndex >= 0 } : null;
     const requestPayload: Record<string, unknown> = {
       device_id: deviceId,
       events: batch,
@@ -1269,12 +1285,14 @@ async function flushOnce(): Promise<V2FlushStatus> {
         return 'drop';
       }
       if (response.ok) {
-        queue.splice(0, batch.length);
+        queue.splice(offset, batch.length);
         if (queue.length === 0) {
           queuedSessionIdentity = null;
         }
         try {
-          const body = (await response.clone().json()) as { enabled?: unknown } | null;
+          const body = (await response.clone().json()) as {
+            enabled?: boolean; accepted?: boolean; acceptedCount?: number;
+          } | null;
           if (generation !== queueGeneration) {
             return 'drop';
           }
@@ -1284,16 +1302,21 @@ async function flushOnce(): Promise<V2FlushStatus> {
             queuedSessionIdentity = null;
             return 'disabled';
           }
+          // The collector returns HTTP 202 even when it rejects a stale identity.
+          if (body?.accepted === false || body?.acceptedCount === 0) {
+            lastStatus = 'drop';
+            continue;
+          }
         } catch {
           // Non-JSON or empty 200 receipt is still accepted.
         }
-        lastStatus = 'accepted';
+        if (lastStatus !== 'drop') lastStatus = 'accepted';
         continue;
       }
       if (response.status >= 500 || response.status === 429) {
         return 'retry';
       }
-      queue.splice(0, batch.length);
+      queue.splice(offset, batch.length);
       if (queue.length === 0) {
         queuedSessionIdentity = null;
       }
@@ -1304,8 +1327,8 @@ async function flushOnce(): Promise<V2FlushStatus> {
       }
       return 'retry';
     } finally {
-      if (flushAbortController === controller) {
-        flushAbortController = null;
+      if (activeRequest?.controller === controller) {
+        activeRequest = null;
       }
     }
   }
@@ -1334,6 +1357,7 @@ export function setTrackingV2SessionIdentity(identity: {
   readonly accountId?: string | null;
   readonly workspaceId?: string | null;
 }): void {
+  const resumeQueue = identityPending || !queuedSessionIdentity?.known;
   identityPending = false;
   const accountId =
     identity.signedIn && typeof identity.accountId === 'string' && identity.accountId.trim()
@@ -1362,36 +1386,37 @@ export function setTrackingV2SessionIdentity(identity: {
       queuedSessionIdentity = null;
     } else {
       queuedSessionIdentity = { ...currentSessionIdentity };
-      if (flushTimer === null && typeof setTimeout === 'function' && isTrackingV2Active()) {
-        flushTimer = setTimeout(() => {
-          flushTimer = null;
-          void flushTrackingV2();
-        }, FLUSH_DEBOUNCE_MS);
-      }
     }
   }
+  // The route can mount before account hydration. Do not wait another 1.5s after it resolves.
+  if (resumeQueue && queue.length && isTrackingV2Active()) scheduleFlush(queue.some(isGuestHomeArrival));
 }
 
 /**
- * Drops queued v2 events and aborts any in-flight flush without rotating `od_device_id`.
- * Used on identity transitions (sign-in, sign-out, account switch) so queued events from
- * a prior session cannot be sent under a different account's session cookie.
+ * Drop queued events without rotating `od_device_id`. Never replay a guest event as a user.
  */
-export function clearTrackingV2Queue(): void {
+export function clearTrackingV2Queue(options?: { guestSignIn: boolean }): void {
   queueGeneration += 1;
   clearFlushTimer();
-  flushAbortController?.abort();
-  flushAbortController = null;
+  if (!options?.guestSignIn || !activeRequest?.guestHome) activeRequest?.controller.abort();
+  activeRequest = null;
+  flushInFlight = null;
   queue.length = 0;
   queuedSessionIdentity = null;
 }
 
 export async function flushTrackingV2(): Promise<V2FlushStatus> {
   if (flushInFlight) return flushInFlight;
-  flushInFlight = flushOnce().finally(() => {
-    flushInFlight = null;
+  // A no-op must not block an immediate send when identity resolves in this same tick.
+  clearFlushTimer();
+  if (!isTrackingV2Active()) return 'disabled';
+  if (identityPending || !queue.length) return 'empty';
+  if (typeof fetch !== 'function') return 'drop';
+  const flight = flushOnce().finally(() => {
+    if (flushInFlight === flight) flushInFlight = null;
   });
-  return flushInFlight;
+  flushInFlight = flight;
+  return flight;
 }
 
 export function resetTrackingV2ForTests(): void {

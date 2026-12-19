@@ -77,7 +77,6 @@
   background: var(--panel-card-bg);
   border-radius: inherit;
 }
-.hf-dock-side-rail-divider { flex-shrink: 0; width: 26px; border-top: 1px solid var(--panel-card-border); }
 .hf-dock-side-rail-items { display: flex; flex-direction: column; gap: 6px; }
 
 .hf-dock .dv-tabs-and-actions-container {

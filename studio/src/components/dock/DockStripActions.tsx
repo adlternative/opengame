@@ -2,10 +2,10 @@ import { DockHeaderSlot } from "./DockHeaderSlots";
 import { DockSideActions } from "./DockSideActions";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n } from "../../i18n/I18n";
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type MouseEvent } from "react";
 import { CornersIn, CornersOut, DotsThree, X } from "../../icons/RemixIcons";
 import type { IDockviewHeaderActionsProps } from "dockview-react";
-import { IconButton, Menu, MenuCheckboxItem, MenuItem, MenuSeparator, Tooltip } from "../ui";
+import { IconButton, Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from "../ui";
 import { useDockLayoutStore } from "./dockLayoutStore";
 import { PANEL_DEFINITIONS, isPanelId, panelsInZone } from "./panelRegistry";
 import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
@@ -33,7 +33,7 @@ export function DockStripActions({
   const togglePanel = useDockLayoutStore((state) => state.togglePanel);
   const resetLayout = useDockLayoutStore((state) => state.resetLayout);
   const previewGroup = panels.some((panel) => panel.id === "preview");
-  const expandButton = useRef<HTMLButtonElement>(null);
+  const zoomTrigger = useRef<HTMLButtonElement>(null);
   const previewMotion = useRef<Animation | null>(null);
   useEffect(() => {
     const preference = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -42,16 +42,17 @@ export function DockStripActions({
     preference?.addEventListener("change", onChange);
     return () => { stop(); preference?.removeEventListener("change", onChange); };
   }, []);
-  const togglePreview = (animate: boolean) => {
+  const togglePreview = useCallback((event: MouseEvent<HTMLElement>) => {
     const element = containerApi.getPanel("preview")?.view.content.element;
     const previous = previewMotion.current && element ? getComputedStyle(element) : null;
     const from = previous ? { opacity: previous.opacity, transform: previous.transform } : null;
     previewMotion.current?.cancel();
     previewMotion.current = null;
     const restoring = api.isMaximized();
+    trackStudioClick("preview", restoring ? "restore_preview" : "expand_preview", undefined, clickMethod(event));
     if (restoring) api.exitMaximized();
     else api.maximize();
-    if (!animate || !element?.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (event.detail === 0 || !element?.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     // Animate the live content, not Dockview's measured overlay or a cloned player.
     const animation = element.animate([
       from ?? { opacity: 0.86, transform: restoring ? "scale(1.01)" : "scale(0.985)" },
@@ -59,7 +60,10 @@ export function DockStripActions({
     ], { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
     previewMotion.current = animation;
     animation.onfinish = () => { if (previewMotion.current === animation) previewMotion.current = null; };
-  };
+  }, [api, containerApi]);
+  const expansion = useMemo(() => ({
+    maximized, triggerRef: zoomTrigger, toggle: togglePreview,
+  }), [maximized, togglePreview]);
   useEffect(() => {
     if (!mvp || !previewGroup || !maximized) return;
     const restore = (event: KeyboardEvent) => {
@@ -70,30 +74,14 @@ export function DockStripActions({
       previewMotion.current?.cancel();
       previewMotion.current = null;
       api.exitMaximized();
-      expandButton.current?.focus({ preventScroll: true });
+      zoomTrigger.current?.focus({ preventScroll: true });
     };
     window.addEventListener("keydown", restore, true);
     return () => window.removeEventListener("keydown", restore, true);
   }, [api, mvp, previewGroup, maximized]);
   if (mvp) return previewGroup ? (
     <div className="motion-preview-header-actions flex items-center h-full">
-      <DockHeaderSlot id="preview" />
-      <Tooltip
-        label={t(maximized ? "Exit immersive preview" : "Immersive preview")}
-        description={t(maximized ? "Return to the editor layout. You can also press Esc." : "Focus on a larger preview. Press Esc to return to editing.")}
-      >
-        <IconButton
-          ref={expandButton}
-          size="sm"
-          aria-label={t(maximized ? "Exit immersive preview" : "Immersive preview")}
-          aria-expanded={maximized}
-          icon={maximized ? <CornersIn size={16} /> : <CornersOut size={16} />}
-          onClick={(event) => {
-            trackStudioClick("preview", maximized ? "restore_preview" : "expand_preview", undefined, clickMethod(event));
-            togglePreview(event.detail > 0);
-          }}
-        />
-      </Tooltip>
+      <DockHeaderSlot id="preview" expansion={expansion} />
     </div>
   ) : <DockSideActions group={group} panels={panels} activePanel={activePanel} />;
   const first = panels.find((panel) => isPanelId(panel.id))?.id;

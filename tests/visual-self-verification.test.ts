@@ -18,6 +18,7 @@ import {
 } from '../game-projects.ts';
 import { renderStandaloneBridgeScript } from '../gateway/agent-bridge-script.ts';
 import { mcpHttpFor } from '../gateway/mcp-http.ts';
+import { TurnTiming } from '../gateway/super-agent-timing.ts';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import { pluginRoot } from '../hyperframes.ts';
 import { rpc } from '../mcp.ts';
@@ -101,7 +102,7 @@ async function withTempWorkspace<T>(fn: (ctx: { dir: string; store: WorkspaceSto
   try {
     return await fn({ dir, store, phase1 });
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
@@ -395,6 +396,7 @@ test('All 4 tool return channels emit prefix-immutable bounded visual payloads (
       const chat = await superAgent.create({ title: 'Visual Verify Codex Test', engine: 'codex' });
       const active = (superAgent as any).active.get(chat.id) ?? {
         chat: await superAgent.get(chat.id),
+        timing: new TurnTiming(),
         stopped: false,
         deleted: false,
         writes: Promise.resolve(),
@@ -478,80 +480,85 @@ test('All 4 tool return channels emit prefix-immutable bounded visual payloads (
 
       // Channel 2b: Remote Bridge (agent-bridge.ts toMcpContentBlocks + agent-bridge-script.ts runMcpRelay)
       const bridgeActive = { ...active, runtimeId: 'bridge:remote-mac' };
-      const bridgeOutcome = await (superAgent as any).executeAndRecordToolCall(
-        bridgeActive,
-        'opendesign_verify',
-        { studio: 'game', projectId: 'demo-game', verifier: 'playtest' },
-        'call-bridge-verify',
-        runtimeCtx,
-      );
-      assert.equal(bridgeOutcome.contentItems.filter((i: any) => i.type === 'inputImage').length, 1);
-      const bridgeMcpBlocks = toMcpContentBlocks(
-        {
-          contentItems: [
-            ...bridgeOutcome.contentItems,
-            // Duplicate image injected to prove maxImages: 1 enforcement in bridge MCP relay
-            bridgeOutcome.contentItems.find((i: any) => i.type === 'inputImage'),
-          ],
-          structuredContent: bridgeOutcome.storedValue,
-        },
-        { maxImages: 1 },
-      );
-      assert.equal(bridgeMcpBlocks.filter(b => b.type === 'image').length, 1);
-
-      // Verify rendered standalone bridge script (--mcp-relay) forwards bounded image block end-to-end.
-      const bridgeScriptPath = path.join(dir, 'openmotion-agent-bridge.mjs');
-      await writeFile(bridgeScriptPath, renderStandaloneBridgeScript('http://127.0.0.1:1'), 'utf8');
-      const mockBridgeServer = createServer((req, res) => {
-        const chunks: Buffer[] = [];
-        req.on('data', c => chunks.push(Buffer.from(c)));
-        req.on('end', () => {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
-            ok: true,
+      try {
+        const bridgeOutcome = await (superAgent as any).executeAndRecordToolCall(
+          bridgeActive,
+          'opendesign_verify',
+          { studio: 'game', projectId: 'demo-game', verifier: 'playtest' },
+          'call-bridge-verify',
+          runtimeCtx,
+        );
+        assert.equal(bridgeOutcome.contentItems.filter((i: any) => i.type === 'inputImage').length, 1);
+        const bridgeMcpBlocks = toMcpContentBlocks(
+          {
             contentItems: [
               ...bridgeOutcome.contentItems,
+              // Duplicate image injected to prove maxImages: 1 enforcement in bridge MCP relay
               bridgeOutcome.contentItems.find((i: any) => i.type === 'inputImage'),
             ],
             structuredContent: bridgeOutcome.storedValue,
-          }));
-        });
-      });
-      await new Promise<void>(resolve => mockBridgeServer.listen(0, '127.0.0.1', resolve));
-      const bridgePort = (mockBridgeServer.address() as { port: number }).port;
-      try {
-        const relayOut = await new Promise<string>((resolve, reject) => {
-          const child = spawn(process.execPath, [bridgeScriptPath, '--mcp-relay'], {
-            env: {
-              ...process.env,
-              APP_BRIDGE_SERVER: `http://127.0.0.1:${bridgePort}`,
-              APP_BRIDGE_TOKEN: 'test-token',
-              APP_BRIDGE_RUN_ID: 'run-1',
-              APP_BRIDGE_TOOLS_B64: Buffer.from('[]').toString('base64'),
-            },
-            stdio: ['pipe', 'pipe', 'pipe'],
+          },
+          { maxImages: 1 },
+        );
+        assert.equal(bridgeMcpBlocks.filter(b => b.type === 'image').length, 1);
+
+        // Verify rendered standalone bridge script (--mcp-relay) forwards bounded image block end-to-end.
+        const bridgeScriptPath = path.join(dir, 'openmotion-agent-bridge.mjs');
+        await writeFile(bridgeScriptPath, renderStandaloneBridgeScript('http://127.0.0.1:1'), 'utf8');
+        const mockBridgeServer = createServer((req, res) => {
+          const chunks: Buffer[] = [];
+          req.on('data', c => chunks.push(Buffer.from(c)));
+          req.on('end', () => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              ok: true,
+              contentItems: [
+                ...bridgeOutcome.contentItems,
+                bridgeOutcome.contentItems.find((i: any) => i.type === 'inputImage'),
+              ],
+              structuredContent: bridgeOutcome.storedValue,
+            }));
           });
-          let out = '';
-          let err = '';
-          child.stdout.on('data', d => { out += d; });
-          child.stderr.on('data', d => { err += d; });
-          child.once('error', reject);
-          child.once('close', code => code === 0 ? resolve(out) : reject(new Error(`Bridge relay exited ${code}: ${err}`)));
-          child.stdin.end(JSON.stringify({
-            jsonrpc: '2.0',
-            id: 77,
-            method: 'tools/call',
-            params: { name: 'opendesign_verify', arguments: { studio: 'game', projectId: 'demo-game', verifier: 'playtest' } },
-          }) + '\n');
         });
-        const relayReply = JSON.parse(relayOut.trim());
-        const relayImgs = relayReply.result.content.filter((b: any) => b.type === 'image');
-        assert.equal(relayImgs.length, 1, 'Standalone bridge script MCP relay must emit exactly 1 bounded image block');
-        assert.equal(relayImgs[0].mimeType, 'image/jpeg');
-        assert.ok(Buffer.from(relayImgs[0].data, 'base64').length <= VISUAL_CONTACT_SHEET_MAX_BYTES);
+        await new Promise<void>(resolve => mockBridgeServer.listen(0, '127.0.0.1', resolve));
+        const bridgePort = (mockBridgeServer.address() as { port: number }).port;
+        try {
+          const relayOut = await new Promise<string>((resolve, reject) => {
+            const child = spawn(process.execPath, [bridgeScriptPath, '--mcp-relay'], {
+              env: {
+                ...process.env,
+                APP_BRIDGE_SERVER: `http://127.0.0.1:${bridgePort}`,
+                APP_BRIDGE_TOKEN: 'test-token',
+                APP_BRIDGE_RUN_ID: 'run-1',
+                APP_BRIDGE_TOOLS_B64: Buffer.from('[]').toString('base64'),
+              },
+              stdio: ['pipe', 'pipe', 'pipe'],
+            });
+            let out = '';
+            let err = '';
+            child.stdout.on('data', d => { out += d; });
+            child.stderr.on('data', d => { err += d; });
+            child.once('error', reject);
+            child.once('close', code => code === 0 ? resolve(out) : reject(new Error(`Bridge relay exited ${code}: ${err}`)));
+            child.stdin.end(JSON.stringify({
+              jsonrpc: '2.0',
+              id: 77,
+              method: 'tools/call',
+              params: { name: 'opendesign_verify', arguments: { studio: 'game', projectId: 'demo-game', verifier: 'playtest' } },
+            }) + '\n');
+          });
+          const relayReply = JSON.parse(relayOut.trim());
+          const relayImgs = relayReply.result.content.filter((b: any) => b.type === 'image');
+          assert.equal(relayImgs.length, 1, 'Standalone bridge script MCP relay must emit exactly 1 bounded image block');
+          assert.equal(relayImgs[0].mimeType, 'image/jpeg');
+          assert.ok(Buffer.from(relayImgs[0].data, 'base64').length <= VISUAL_CONTACT_SHEET_MAX_BYTES);
+        } finally {
+          mockBridgeServer.closeAllConnections();
+          await new Promise<void>(resolve => mockBridgeServer.close(() => resolve()));
+        }
       } finally {
-        mockBridgeServer.closeAllConnections();
-        await new Promise<void>(resolve => mockBridgeServer.close(() => resolve()));
+        await bridgeActive.writes;
+        await active.writes;
       }
     } finally {
       await superAgent.close();

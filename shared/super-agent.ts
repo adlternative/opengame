@@ -347,7 +347,7 @@ export function isHostedPackageTarget(value: unknown): value is HostedPackageTar
 }
 
 export type SuperAgentResourceAttachment = {
-  id: string;
+  id: string; runId?: string;
   kind: SuperAgentResourceKind;
   /** Publish panel selection. versionId identifies the selected game revision. */
   publishTarget?: 'taptap' | 'compliance' | HostedPackageTarget;
@@ -376,11 +376,7 @@ export type SuperAgentResourceAttachment = {
   annotation?: SuperAgentBrowserAnnotation;
 };
 
-export function resourceAttachmentKey(
-  item: Pick<SuperAgentResourceAttachment, 'kind' | 'id' | 'versionId'>,
-): string {
-  return `${item.kind}:${item.id}:${item.versionId ?? ''}`;
-}
+export { resourceAttachmentKey } from './resourceAttachmentKey.ts';
 
 export function formatAttachmentBytes(bytes?: number): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
@@ -452,8 +448,12 @@ export type SuperAgentLiveMediaJob = {
   title: string;
   capabilityId?: string;
   state: SuperAgentLiveMediaState;
-  /** Real backend stage identifier (e.g. queued, generating, uploading, base, rig, retarget, postprocess, downloading, saving, completed, failed). */
+  /** Real backend stage identifier (e.g. queued, queued_busy, queued_concurrency, generating, uploading, base, rig, retarget, postprocess, downloading, saving, completed, failed). */
   stage?: string;
+  /** Structured reason why this job is queued (plan/video concurrency slot cap vs transient upstream busy). */
+  queueReason?: 'concurrency_limit' | 'server_busy';
+  /** Effective concurrent task limit on the user's plan when reported by the media runtime. */
+  concurrencyLimit?: number;
   /** Optional real upstream numeric progress (0..100); omitted when upstream does not report one. */
   progress?: number;
   startedAt: number;
@@ -557,8 +557,10 @@ export type SuperAgentPlanEntry = {
 };
 
 export type SuperAgentUsage = {
+  /** Inclusive of both cache reads and writes when reported. */
   inputTokens?: number;
   cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
   outputTokens?: number;
   reasoningOutputTokens?: number;
   thoughtTokens?: number;
@@ -838,6 +840,8 @@ export const SUPER_AGENT_MODE_IDS: readonly SuperAgentModeId[] = [
   'coding', 'design', 'research', 'visualization', 'website', 'motion', 'deck', 'document', 'game', 'image', 'media', 'audio',
 ];
 
+export const APPROVAL_CONNECTION_MESSAGE = 'Could not check paid media approvals. Try again in a moment.';
+
 export type SuperAgentApproval = {
   id: string;
   kind: 'generation' | 'command' | 'file' | 'tool';
@@ -845,6 +849,9 @@ export type SuperAgentApproval = {
   detail: string;
   summary?: string;
   target?: string;
+  /** Remote paid-media approval permits a single operation, never a session-wide grant. */
+  singleUse?: boolean;
+  estimatedCredits?: number;
 };
 
 export type SuperAgentApprovalDisplay = {
@@ -969,6 +976,12 @@ export type SuperAgentPilotInput = {
   startedAt: number;
   /** The immutable policy sent with this input. Absent on records created before policy forwarding. */
   mediaPolicy?: PilotMediaPolicy;
+  /** Local approval UI eligibility at admission, not a Pilot wire field. */
+  approvalUiEnabled?: true;
+  /** Fail-fast setting captured at admission so retries keep the same controlled policy. */
+  failFastOnApproval?: boolean;
+  /** Approval wait timeout (ms) captured at admission so retries keep the same controlled policy. */
+  approvalTimeoutMs?: number;
   /** A newly created session still needs the preceding conversation summary on its first input. */
   needsSessionSummary?: boolean;
   /** When the gateway confirmed Pilot holds the input, after sending or reconciling the send. */
@@ -1064,6 +1077,12 @@ export type SuperAgentChat = {
   queuedMessages?: SuperAgentQueuedMessage[];
   turnActivity?: SuperAgentTurnActivity;
   lastTurnDurationMs?: number;
+  /** Last turn's provider API time, or measured request time excluding tools and approvals. */
+  modelDurationMs?: number;
+  /** Queued message creation to turn start, only for dequeued messages. */
+  queueDurationMs?: number;
+  /** Turn start through gateway prompt assembly, before runtime dispatch. */
+  prepareDurationMs?: number;
   lastTurnUsage?: SuperAgentUsage;
   /** Cumulative token usage across the active Agent thread, used to compute per-turn deltas. */
   threadUsage?: SuperAgentUsage;
@@ -3277,7 +3296,7 @@ function extractApprovalFilePaths(parsed: Record<string, unknown> | null): strin
  * any Super Agent approval request (both structured approvals and raw RPC JSON).
  */
 export function describeSuperAgentApproval(
-  approval: Pick<SuperAgentApproval, 'kind' | 'title' | 'detail' | 'summary' | 'target'>,
+  approval: Pick<SuperAgentApproval, 'kind' | 'title' | 'detail' | 'summary' | 'target' | 'estimatedCredits'>,
 ): SuperAgentApprovalDisplay {
   const rawDetail = typeof approval.detail === 'string' ? approval.detail.trim() : '';
   const parsed = tryParseApprovalJson(rawDetail);
@@ -3302,11 +3321,19 @@ export function describeSuperAgentApproval(
         ? 'Generate video'
         : modality === 'audio'
           ? 'Generate audio'
-          : 'Generate media';
+          : approval.title === 'Generate image'
+            || approval.title === 'Generate video'
+            || approval.title === 'Generate audio'
+            ? approval.title
+            : 'Generate media';
     return {
       headingKey,
-      summaryKey: 'Generate a media asset using your configured model.',
-      ...(prompt ? { summaryText: prompt } : approval.summary ? { summaryText: approval.summary } : {}),
+      summaryKey: approval.estimatedCredits === undefined
+        ? 'Generate a media asset using your configured model.'
+        : 'Estimated cost: {credits} credits',
+      ...(approval.estimatedCredits === undefined
+        ? (prompt ? { summaryText: prompt } : approval.summary ? { summaryText: approval.summary } : {})
+        : { summaryVars: { credits: approval.estimatedCredits } }),
       ...(model ? { target: model } : modality ? { target: modality } : {}),
       technicalDetail: rawDetail,
     };

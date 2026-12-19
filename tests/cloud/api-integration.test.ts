@@ -887,6 +887,21 @@ function createApiFixture(overrides: {
   };
 }
 
+it('returns an uncacheable 413 for oversized user feedback without an unhandled API error', async () => {
+  const lines: string[] = [];
+  const logger = createLogger({ sink: (_, line) => lines.push(line) });
+  const { app } = createApiFixture({ deps: { logger } });
+  const response = await app.request('/motion-api/user-feedback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'x'.repeat(16 * 1024) }),
+  });
+  assert.equal(response.status, 413);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await response.json(), { code: 'PAYLOAD_TOO_LARGE' });
+  assert.ok(!lines.some(line => JSON.parse(line).msg === 'Unhandled API error'));
+});
+
 describe('Cloud read ownership', () => {
   async function connectMcp(app: ReturnType<typeof createApiFixture>['app'], headers: Record<string, string>) {
     let id = 0;
@@ -2423,6 +2438,125 @@ describe('Cloud media generation and library save', () => {
     assert.equal(pgClient.rows('jobs').filter((row) => row.kind === 'media_generate').length, 1);
   });
 
+  it('OPEND-7004 rejects unknown model and invalid seedream-5.0 / elevenlabs-music-v2 parameters pre-flight with 400 without queueing', async (t) => {
+    const { app, queues, pgClient } = createApiFixture();
+    let enqueued = 0;
+    t.mock.method(queues, 'enqueueMediaGenerate', async () => {
+      enqueued += 1;
+    });
+    const call = (args: Record<string, unknown>) => app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'openmotion_assets_use', arguments: args }),
+    });
+
+    const cases: Array<{ args: Record<string, unknown>; expected: RegExp }> = [
+      {
+        args: { action: 'generate', requestId: 'preflight-unknown-1', model: 'unknown', modality: 'image', prompt: 'Hero sprite' },
+        expected: /valid model ID|unknown/i,
+      },
+      {
+        args: {
+          action: 'generate',
+          requestId: 'preflight-seedream-1',
+          model: 'opendesign:seedream-5.0',
+          modality: 'image',
+          prompt: 'Hero sprite',
+          parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        },
+        expected: /does not support aspect_ratio, resolution/i,
+      },
+      {
+        args: {
+          action: 'generate',
+          requestId: 'preflight-music-1',
+          model: 'opendesign:elevenlabs-music-v2',
+          modality: 'audio',
+          mode: 'text-to-audio',
+          prompt: 'Upbeat arcade loop',
+          parameters: { duration_seconds: 15 },
+        },
+        expected: /duration_seconds/i,
+      },
+      {
+        args: {
+          action: 'generate',
+          requestId: 'preflight-music-2',
+          model: 'opendesign:elevenlabs-music-v2',
+          modality: 'audio',
+          mode: 'text-to-audio',
+          prompt: 'Upbeat arcade loop',
+          parameters: { music_length_ms: 1000 },
+        },
+        expected: /between 3000 and 300000/i,
+      },
+    ];
+
+    for (const item of cases) {
+      const res = await call(item.args);
+      assert.equal(res.status, 400, `Expected 400 for ${JSON.stringify(item.args)}`);
+      const body = (await res.json()) as { code?: string; message?: string; applied?: unknown };
+      assert.equal(body.code, 'INVALID_ARGUMENT');
+      assert.equal(body.applied, false);
+      assert.match(body.message ?? '', item.expected);
+    }
+
+    assert.equal(enqueued, 0);
+    assert.equal(pgClient.rows('jobs').filter((row) => row.kind === 'media_generate').length, 0);
+
+    // When catalog lookup is temporarily unavailable, profile-dependent image requests like lone
+    // aspect_ratio must not be falsely rejected as 400 against a profile-less synthetic model.
+    const outageFixture = createApiFixture();
+    let outageEnqueued = 0;
+    t.mock.method(outageFixture.gateway, 'listMediaModels', async () => {
+      throw new Error('catalog temporarily unavailable');
+    });
+    t.mock.method(outageFixture.queues, 'enqueueMediaGenerate', async () => {
+      outageEnqueued += 1;
+    });
+    const outageRes = await outageFixture.app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'openmotion_assets_use',
+        arguments: {
+          action: 'generate',
+          requestId: 'preflight-catalog-outage-1',
+          model: 'opendesign:nano-banana-3',
+          modality: 'image',
+          prompt: 'Wide scenic horizon',
+          parameters: { aspect_ratio: '16:9' },
+        },
+      }),
+    });
+    assert.equal(outageRes.status, 200, await outageRes.clone().text());
+    assert.equal(outageEnqueued, 1);
+
+    // Static fixed-shape checks (e.g. seedream-5.0) must STILL reject invalid parameters with 400
+    // even when catalog lookup is unavailable.
+    const outageFixedInvalidRes = await outageFixture.app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'openmotion_assets_use',
+        arguments: {
+          action: 'generate',
+          requestId: 'preflight-catalog-outage-fixed-invalid-1',
+          model: 'opendesign:seedream-5.0',
+          modality: 'image',
+          prompt: 'Hero sprite',
+          parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        },
+      }),
+    });
+    assert.equal(outageFixedInvalidRes.status, 400);
+    const outageFixedBody = (await outageFixedInvalidRes.json()) as { code?: string; message?: string; applied?: unknown };
+    assert.equal(outageFixedBody.code, 'INVALID_ARGUMENT');
+    assert.equal(outageFixedBody.applied, false);
+    assert.match(outageFixedBody.message ?? '', /does not support aspect_ratio, resolution/i);
+    assert.equal(outageEnqueued, 1);
+  });
+
   it('returns 400 INVALID_ARGUMENT with applied=false when openmotion_media_use retry_save omits requestId', async () => {
     const { app } = createApiFixture();
     const res = await app.request('/motion-api/phase1/call', {
@@ -3548,10 +3682,12 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
   it('wires /motion-api/models, /motion-api/account, /motion-api/integration, catalog & P2 501 routes', async () => {
     const { app } = createApiFixture({ config: { AUTH_MODE: 'dev' } });
 
-    // Models & account
-    const modelsRes = await app.request('/motion-api/models');
-    assert.equal(modelsRes.status, 200);
-    const modelsBody = (await modelsRes.json()) as { provider: string; mode: string; models: unknown[] };
+    const readModels = async (api: typeof app) => {
+      const response = await api.request('/motion-api/models');
+      assert.equal(response.status, 200);
+      return await response.json() as { provider: string; mode: string; models: Array<{ id: string }> };
+    };
+    const modelsBody = await readModels(app);
     assert.equal(modelsBody.provider, 'opendesign');
     assert.equal(modelsBody.mode, 'mock');
     assert.ok(modelsBody.models.length > 0);
@@ -3636,17 +3772,9 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
         authCache: cachedAuthCache,
       },
     });
-    const cachedModelsRes = await liveGwFixture.app.request('/motion-api/models');
-    assert.equal(cachedModelsRes.status, 200);
-    const cachedModelsBody = (await cachedModelsRes.json()) as {
-      mode: string;
-      models: Array<{ id: string }>;
-    };
+    const cachedModelsBody = await readModels(liveGwFixture.app);
     assert.equal(cachedModelsBody.mode, 'opendesign');
-    assert.deepEqual(
-      cachedModelsBody.models.map((m) => m.id),
-      ['opendesign:cached-image-1'],
-    );
+    assert.deepEqual(cachedModelsBody.models.map((m) => m.id), ['opendesign:cached-image-1']);
 
     const desktopGet = await app.request('/api/open-in-desktop');
     assert.equal(desktopGet.status, 200);
@@ -3658,7 +3786,6 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
     // Explicit P2 501 FEATURE_DEFERRED_P2 HTTP routes
     for (const [method, url] of [
       ['GET', '/motion-api/design/projects'],
-      ['GET', '/motion-api/scenarios/bundles/test/file'],
       ['POST', '/motion-api/brand-kits'],
       ['GET', '/motion-api/transcripts'],
       ['GET', '/motion-api/review-comments'],
@@ -3668,6 +3795,11 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
       const body = (await res.json()) as { code: string };
       assert.equal(body.code, 'FEATURE_DEFERRED_P2');
     }
+
+    // Cloud scenario bundle route validates UUID and returns 404 (not 501) for unknown bundle IDs.
+    const missingBundleRes = await app.request('/motion-api/scenarios/bundles/test/file');
+    assert.equal(missingBundleRes.status, 404);
+    assert.deepEqual(await missingBundleRes.json(), { error: 'BUNDLE_NOT_FOUND' });
 
     // Conversations, games and Agent runtime directories need a data disk and the
     // native Node request, which app.request() does not provide (OPEND-5989).
@@ -3786,11 +3918,11 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
       assert.match(descriptions[0][1], /^AI 游戏与视频创作工作室/);
       assert.doesNotMatch(spaHtml, /open.source|开源/i);
       assert.match(spaHtml, /<link rel="preconnect" href="https:\/\/r\.open-design\.ai" crossorigin>/);
-      // Without a data disk the game studio stays hidden (OPEND-5989).
-      assert.doesNotMatch(spaHtml, /cloud-features/);
-      const withGames = createApiFixture({ config: { APP_DATA_DIR: '/tmp/workspace-data' } });
+      assert.doesNotMatch(spaHtml, /cloud-features|data-game-shell/);
+      const withGames = createApiFixture({ config: { APP_DATA_DIR: '/tmp/workspace-data', APP_GAME_SHELL_ENABLED: 'true' } });
       const withGamesHtml = await (await withGames.app.request('/editor/client-route')).text();
       assert.match(withGamesHtml, /<meta name="cloud-features" content="gameStudio">/);
+      assert.match(withGamesHtml, /<meta name="openmotion-runtime" [^>]*data-game-shell="1">/);
       const spaEtag = spaRes.headers.get('etag') ?? '';
       assert.match(spaEtag, /^"sha256:[a-f0-9]{64}"$/);
       const spaNotModified = await app.request('/editor/client-route', {

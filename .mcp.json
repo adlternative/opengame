@@ -13,6 +13,7 @@
       },
       "env_vars": [
         "APP_DATA_DIR",
+        "MOTION_DATA_DIR",
         "PORT",
         "FFMPEG_PATH",
         "FFPROBE_PATH",

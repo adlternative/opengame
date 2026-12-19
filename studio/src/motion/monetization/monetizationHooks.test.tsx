@@ -525,6 +525,49 @@ describe('OpenGame monetization attribution & gate hooks', () => {
     expect(new URL(cta().href).searchParams.get('od_entry_source')).toBe('failure_card_tier_upgrade');
   });
 
+  it('routes hosted cloud media top-up through workspace-bound /auth/upgrade-handoff instead of unbound dashboard (OPEND-6830)', async () => {
+    const { setCachedCloudDisklessMode } = await import('../../utils/cloudRuntime');
+    const { resetAccountSummaryCacheForTest } = await import('../AccountSettings');
+    const { setHostedSubscriptionAccount } = await import('../accountOffer');
+    const { gatewayRequest } = await import('../gatewayClient');
+    const mockGateway = vi.mocked(gatewayRequest);
+    const prevImpl = mockGateway.getMockImplementation();
+    setCachedCloudDisklessMode(true);
+    resetAccountSummaryCacheForTest();
+    mockGateway.mockImplementation(async (route: string) => {
+      if (route.startsWith('account/summary')) {
+        return {
+          authenticated: true,
+          authMode: 'oidc',
+          user: { id: 'u_6830', appUserId: 'usr_qa_6830' },
+          activeWorkspace: { id: 'local_ws_6830', externalWorkspaceId: 'ws_qa_6830' },
+          billing: { plan: 'free', availableBalanceUsd: '0.00' },
+        };
+      }
+      return { state: 'signed-in', plan: 'free', balance: '0.00' };
+    });
+    try {
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
+      });
+      await act(async () => openBalanceGate({ reason: 'insufficient_balance', mediaFailure: true }));
+      const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
+      expect(cta.textContent).toBe('Top up credits');
+      const url = new URL(cta.href, window.location.origin);
+      expect(url.pathname).toBe('/auth/upgrade-handoff');
+      expect(url.searchParams.get('targetPath')).toBe('/dashboard');
+      expect(url.searchParams.get('billing')).toBe('recharge');
+      expect(url.searchParams.get('requireAuth')).toBe('1');
+      expect(url.searchParams.get('expectedAppUserId')).toBe('usr_qa_6830');
+      expect(url.searchParams.get('expectedExternalWorkspaceId')).toBe('ws_qa_6830');
+    } finally {
+      if (prevImpl) mockGateway.mockImplementation(prevImpl);
+      resetAccountSummaryCacheForTest();
+      setHostedSubscriptionAccount(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
   it('opens subscription usage for an Ultra media quota failure', async () => {
     const { gatewayRequest } = await import('../gatewayClient');
     vi.mocked(gatewayRequest).mockResolvedValueOnce({

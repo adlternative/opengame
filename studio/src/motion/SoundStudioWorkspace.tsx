@@ -24,6 +24,7 @@ import { emptyParameters, type ParameterDraft } from './GenerationParameters';
 import { ResizablePane } from './ResizablePane';
 import { assetRequest } from './assetClient';
 import { FailureCardGateButton, resolveFailureCardGate } from './monetization/FailureCardGateButton';
+import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { SoundComposer, resolveSoundModels } from './SoundComposer';
 import { SoundPlayerDock, useSoundPlayer, type SoundPlayableTrack } from './SoundPlayerDock';
 import {
@@ -150,6 +151,7 @@ function SoundGeneratingRow({
   const working = job.state === 'queued' || job.state === 'running';
   const saving = job.phase === 'downloading' || job.phase === 'saving';
   const reconnecting = working && job.phase === 'reconnecting';
+  const queuedConcurrency = job.state === 'queued' && job.queueReason === 'concurrency_limit';
   const queuedBusy = job.state === 'queued' && job.phase === 'queued_busy';
   const voiceName = resolveSavedVoiceName(job.parameters?.voice, job.model.id, models, true);
   const tabKind = classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`, job.model.audioKind);
@@ -171,9 +173,9 @@ function SoundGeneratingRow({
       <div className="om-sound-row-info">
         <div className="om-sound-row-title-line">
           <strong className="om-sound-row-title">{primaryTitle}</strong>
-          {(saving || reconnecting || queuedBusy) && (
+          {(saving || reconnecting || queuedConcurrency || queuedBusy) && (
             <span className="om-badge" role="status">
-              {t(saving ? 'Saving to assets' : reconnecting ? 'Reconnecting…' : 'Service busy · retrying automatically…')}
+              {t(saving ? 'Saving to assets' : reconnecting ? 'Reconnecting…' : queuedConcurrency ? 'Queued · waiting for slot…' : 'Service busy · retrying automatically…')}
             </span>
           )}
         </div>
@@ -1351,6 +1353,13 @@ export function SoundStudioWorkspace({
                     </div>
                   ) : streamEntries.length > 0 ? (
                     <>
+                      {streamJobs.length > 0 && (
+                        <ConcurrencyQueueUpgradeBar
+                          jobs={streamJobs}
+                          pageName="creative_studio"
+                          studioId={studio.destination.studio.id}
+                        />
+                      )}
                       <div className="om-sound-day-stream" aria-busy={browser.loading} inert={browser.stale && !browser.error}>
                         {groupedStream.map(group => (
                           <div key={group.key} className="om-sound-day-group">

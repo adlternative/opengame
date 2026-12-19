@@ -1,3 +1,4 @@
+import { normalizeSuperAgentUsage as normalizeUsage } from './super-agent-usage.ts';
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -85,6 +86,7 @@ function acpResponseError(value: { message?: unknown; code?: unknown; data?: unk
 export type ProviderAdapterCallbacks = {
   onThreadId: (threadId: string) => Promise<void> | void;
   onModelResolved?: (modelId: string) => Promise<void> | void;
+  onPromptTiming?: (startedAt: number, finishedAt: number) => void;
   onStage?: (stage: SuperAgentFailedStage) => Promise<void> | void;
   onStaleResume?: () => Promise<void> | void;
   onStatus: (
@@ -142,37 +144,6 @@ function previewText(value: unknown, max = 2400): string | undefined {
   } catch {
     return String(value).slice(0, max);
   }
-}
-
-function normalizeUsage(raw: any): SuperAgentUsage | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : undefined);
-  const inputTokens = num(raw.inputTokens ?? raw.input_tokens);
-  const cachedInputTokens = num(
-    raw.cachedInputTokens ?? raw.cached_input_tokens ?? raw.cacheReadInputTokens ?? raw.cache_read_input_tokens,
-  );
-  const outputTokens = num(raw.outputTokens ?? raw.output_tokens);
-  const reasoningOutputTokens = num(raw.reasoningOutputTokens ?? raw.reasoning_output_tokens);
-  const thoughtTokens = num(raw.thoughtTokens ?? raw.thought_tokens ?? reasoningOutputTokens);
-  const totalTokens = num(raw.totalTokens ?? raw.total_tokens ?? raw.used);
-  if (
-    inputTokens === undefined
-    && cachedInputTokens === undefined
-    && outputTokens === undefined
-    && reasoningOutputTokens === undefined
-    && thoughtTokens === undefined
-    && totalTokens === undefined
-  ) {
-    return undefined;
-  }
-  return {
-    ...(inputTokens !== undefined ? { inputTokens } : {}),
-    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
-    ...(outputTokens !== undefined ? { outputTokens } : {}),
-    ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
-    ...(thoughtTokens !== undefined ? { thoughtTokens } : {}),
-    ...(totalTokens !== undefined ? { totalTokens } : {}),
-  };
 }
 
 function extractAcpDiffs(content: unknown): Array<{ path?: string; oldText?: string; newText?: string }> {
@@ -981,6 +952,7 @@ async function runSingleAcpAttempt(
         : prompt;
       const promptIdleTimeoutMs = opts.promptIdleTimeoutMs ?? ACP_PROMPT_IDLE_TIMEOUT_MS;
       const promptMaxTimeoutMs = opts.promptMaxTimeoutMs ?? ACP_PROMPT_MAX_TIMEOUT_MS;
+      const promptStartedAt = Date.now();
       const promptResult = await request('session/prompt', {
         sessionId: acpSessionId,
         prompt: [{ type: 'text', text: fullText }],
@@ -989,6 +961,7 @@ async function runSingleAcpAttempt(
         maxTimeoutMs: promptMaxTimeoutMs,
       });
 
+      callbacks.onPromptTiming?.(promptStartedAt, Date.now());
       await queue;
       await flushThought();
       await flushAssistantText();

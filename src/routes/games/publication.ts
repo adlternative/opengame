@@ -1,3 +1,5 @@
+import { CLOUD_API_PREFIX } from '../../../shared/api-paths.ts';
+import { gameExportReport, type GameExportStorage } from '../../services/game-export-download.ts';
 import { randomUUID } from 'node:crypto';
 import type { PublishApprovals } from '../../../shared/publish-approval.ts';
 import { isCloudPublishBrowserActor, requireCloudPublishApproval } from '../../services/publish-approval.ts';
@@ -282,7 +284,7 @@ export function mapGameChannelExportFormat(rawFormat: string | null | undefined)
 export function gameFileRoutes(
   service: GameWebPublishService,
   auth?: MiddlewareHandler<AuthEnv>,
-  options?: { cloudTracking?: CloudTrackingHandle },
+  options?: { cloudTracking?: CloudTrackingHandle; exportStorage?: GameExportStorage },
 ) {
   const router = publicationRouter();
   if (auth) router.use('/:id/files', auth).use('/:id/export', auth).use('/:id/compliance-audit', auth).use('/:id/playtests/:file', auth);
@@ -324,15 +326,12 @@ export function gameFileRoutes(
         ? normalizeClientApp(resolveAuthClientAppRaw(actor)).clientApp
         : undefined;
     const isReportOnly = url.searchParams.get('report') === '1';
+    const signedReport = isReportOnly && url.pathname.startsWith(CLOUD_API_PREFIX + '/');
     const emitGameExport = (
       outcome: 'success' | 'failure',
-      failure?: {
-        stage: 'validation' | 'package';
-        code: 'invalid_project' | 'package_failed';
-        category: 'user' | 'infra';
-      },
+      failure?: { stage: 'validation' | 'package'; code: 'invalid_project' | 'package_failed'; category: 'user' | 'infra' },
     ) => {
-      if (isReportOnly) return;
+      if (isReportOnly && !signedReport) return;
       options?.cloudTracking?.trackExportFinished(
         {
           accountId: actor.appUserId ?? actor.userId,
@@ -364,6 +363,11 @@ export function gameFileRoutes(
       );
     };
     try {
+      if (signedReport) {
+        const report = await gameExportReport(options?.exportStorage, service.files, actor, game, url, c.req.raw.signal);
+        emitGameExport(report.passed ? 'success' : 'failure');
+        return c.json(report, 200, { 'Cache-Control': 'private, no-store' });
+      }
       if (url.searchParams.has('format') && url.searchParams.get('format') !== 'zip') {
         const optionsExport = channelExportOptions(url.searchParams, game.title || game.id);
         const { data, ...report } = await exportGameChannel(service.files, actor, game, c.req.query('revision'), optionsExport);
@@ -396,14 +400,9 @@ export function gameFileRoutes(
         'ETag': etag,
         'Vary': 'Authorization, Cookie',
       };
-      const ifNoneMatch = c.req.header('if-none-match');
-      if (ifNoneMatch) {
-        const candidates = ifNoneMatch.split(',').map(tag => tag.trim().replace(/^W\//i, ''));
-        const normalizedEtag = etag.replace(/^W\//i, '');
-        if (candidates.includes('*') || candidates.includes(normalizedEtag)) {
-          emitGameExport('success');
-          return new Response(null, { status: 304, headers: cacheHeaders });
-        }
+      if (ifNoneMatchMatches(c.req.header('if-none-match'), etag)) {
+        emitGameExport('success');
+        return new Response(null, { status: 304, headers: cacheHeaders });
       }
       emitGameExport('success');
       return new Response(new Uint8Array(data), { headers: {

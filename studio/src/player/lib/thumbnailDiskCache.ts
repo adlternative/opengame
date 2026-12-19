@@ -115,7 +115,6 @@ export const storedVersion = (source: string) =>
   quietly(async (): Promise<StoredSource | undefined> => {
     const etag = loadIndex().etags[await digest(source)];
     if (!etag) return undefined;
-    // oxlint-disable-next-line no-restricted-globals -- one validation read, on the media's own route like mediabunny's
     const response = await fetch(source, {
       headers: { Range: "bytes=0-0", "If-None-Match": etag },
     });

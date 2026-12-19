@@ -1,3 +1,4 @@
+import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { readTrackingRuntimeConfigFromDocument } from '../../../shared/tracking-runtime-config';
@@ -26,7 +27,7 @@ import { gatewayRequest } from './gatewayClient';
 import { SettingsError, SettingsLoading, Toggle } from './settingsPrimitives';
 import { AgentSettings, DefaultAgentCard } from './AgentSettings';
 import { DiagnosticExport } from './DiagnosticExport';
-import { discord } from './CommunityLink';
+import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY, repositorySupportLinks } from './githubRepository';
 import { SettingsSurfaceBoundary } from './SettingsSurfaceBoundary';
 import { StudioToastViewport } from '../components/StudioToastViewport';
@@ -91,7 +92,7 @@ function CloudDefaultModels({ openProviders, openAccount, openSignIn }: { openPr
   return (
     <div className="om-settings-page">
       <h1 className="om-title">{t('Default models')}</h1>
-      <p className="om-muted">{t('Choose the workspace default model for each media capability on the OpenDesign Model Gateway.')}</p>
+      <p className="om-muted">{t('Choose the workspace default model for each media capability.')}</p>
       {signedOut ? <ModelSettingsSignInGuide openAccount={openSignIn} /> : directory.error ? <SettingsError retry={directory.refresh} /> : !directory.data ? <SettingsLoading /> : (
         <>
           {!hasModels && (
@@ -133,7 +134,7 @@ function CloudDefaultModels({ openProviders, openAccount, openSignIn }: { openPr
                     );
                     openProviders();
                   }}>
-                    {t('Model gateway')}
+                    {t('Model settings')}
                   </Button>
                 )}
               </div>
@@ -168,7 +169,7 @@ function CloudDefaultModels({ openProviders, openAccount, openSignIn }: { openPr
 function DefaultModels({ openProviders }: { openProviders?: () => void }) {
   const { t, locale } = useI18n(), directory = useProviderDirectory();
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
-  return <div className="om-settings-page"><h1 className="om-title">{t('Default Agent & models')}</h1><p className="om-muted">{t(modelProvidersEnabled ? 'Choose a provider and model for each capability. Account models and BYOK work together.' : 'Choose the workspace default model for each media capability on the OpenDesign Model Gateway.')}</p><DefaultAgentCard />
+  return <div className="om-settings-page"><h1 className="om-title">{t('Default Agent & models')}</h1><p className="om-muted">{t(modelProvidersEnabled ? 'Choose a provider and model for each capability. Account models and BYOK work together.' : 'Choose the workspace default model for each media capability.')}</p><DefaultAgentCard />
     {directory.error ? <SettingsError retry={directory.refresh} /> : !directory.data ? <SettingsLoading /> : <div className="om-card">{modelKinds.map(kind => {
       const model = directory.data?.models.find(model => model.id === directory.data?.defaults[kind]);
       const provider = directory.data?.providers.find(provider => provider.id === model?.provider);
@@ -238,7 +239,7 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
   const desktopApp = isDesktopApp();
   const cloud = useCloudDisklessMode();
   const updater = useDesktopUpdateState();
-  const communityLinks = [discord];
+  const communityLinks = locale === 'zh-CN' ? [feishu, discord] : [discord, feishu];
   const [version, setVersion] = useState<string | undefined>(() => readBootstrapAppVersion());
   const [versionLoaded, setVersionLoaded] = useState<boolean>(() => Boolean(readBootstrapAppVersion()));
   useEffect(() => {
@@ -294,7 +295,19 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
                 : updater.state?.status === 'error'
                   ? updater.state.message || t('Update check failed')
                   : t('Desktop updates keep OpenMotion and local MCP tools current.');
-  return <div className="om-settings-page"><h1 className="om-title">{t(about ? 'About OpenMotion' : 'Help')}</h1>{about && <section className="om-card om-about-identity"><h2 className="om-product-brand" aria-label="OpenMotion" /><p className="om-muted">{t('An editable workspace for AI video and motion.')}</p>{version ? <span className="om-badge">{`${t('Version')} ${version}`}</span> : !cloud && versionLoaded ? <span className="om-badge">{t('Version unavailable')}</span> : null}</section>}
+  return <div className="om-settings-page">
+    <h1 className="om-title">{t(settingsSectionLabel(about ? 'about' : 'help', undefined, undefined, cloud))}</h1>
+    {about && (
+      <section className="om-card om-about-identity">
+        {cloud ? <BrandLogo variant="editor" /> : (
+          <>
+            <h2 className="om-product-brand" aria-label="OpenMotion" />
+            <p className="om-muted">{t('An editable workspace for AI video and motion.')}</p>
+          </>
+        )}
+        {version ? <span className="om-badge">{`${t('Version')} ${version}`}</span> : !cloud && versionLoaded ? <span className="om-badge">{t('Version unavailable')}</span> : null}
+      </section>
+    )}
     {about && desktopApp && (
       <section className="om-card om-card-stack">
         <div className="om-runtime-card-head">
@@ -322,7 +335,7 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
     {!about && <section className="om-card om-resource-links" aria-labelledby="om-community-heading">
       <h2 id="om-community-heading" className="om-subtitle">{t('Community')}</h2>
       {communityLinks.map((link, index) => <a key={link.href} className="om-nav-item om-resource-link" href={link.href} target="_blank" rel="noopener noreferrer" onClick={() => tracking.reportSettingsClick('help_resources', 'community', { position: index + 1 })}>
-        <span>{link.platform}</span><RemixIcon name="external-link-line" size={16} />
+        <span>{link === feishu ? t('Feishu group') : link.platform}</span><RemixIcon name="external-link-line" size={16} />
       </a>)}
     </section>}
     {!about && (

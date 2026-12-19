@@ -247,6 +247,35 @@ describe('AMR Identity Lookup, 60s Multi-Workspace Cache, Ban/503 Handling, DCR 
     assert.deepEqual(warnings, [{ diagnosticId: bodyDown.details.diagnosticId, reason: 'transport', upstreamStatus: undefined }]);
   });
 
+  for (const [hops, suffix] of [[1, ''], [2, ', 192.0.2.1'], [3, ', 192.0.2.1, 10.0.0.1']] as const) {
+    it(`keys DCR by the trusted client despite changing XFF prefixes with TRUST_PROXY_HOPS=${hops}`, async () => {
+      const config = oidcConfig({ TRUST_PROXY_HOPS: String(hops), OAUTH_DCR_RATE_LIMIT_PER_MIN: '1' });
+      const app = createAuthRoutes({ config, store: new InMemoryAuthStore() });
+      const register = (prefix: string, client: string) => app.request('/oauth/register', {
+        method: 'POST',
+        headers: { 'x-forwarded-for': `${prefix}, ${client}${suffix}` },
+        body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:51234/callback'] }),
+      });
+
+      assert.equal((await register('198.51.100.1', '203.0.113.10')).status, 201);
+      assert.equal((await register('198.51.100.2', '203.0.113.10')).status, 429);
+      assert.equal((await register('198.51.100.1', '203.0.113.11')).status, 201);
+    });
+  }
+
+  it('ignores both forwarded headers for DCR when no proxy is trusted', async () => {
+    const config = oidcConfig({ TRUST_PROXY_HOPS: '0', OAUTH_DCR_RATE_LIMIT_PER_MIN: '1' });
+    const app = createAuthRoutes({ config, store: new InMemoryAuthStore() });
+    const register = (ip: string) => app.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': ip, 'x-real-ip': ip },
+      body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:51234/callback'] }),
+    });
+
+    assert.equal((await register('203.0.113.10')).status, 201);
+    assert.equal((await register('203.0.113.11')).status, 429);
+  });
+
   it('enforces DCR redirect_uri allowlist, per-IP rate limiting, unused client cleanup, and connected-app revocation independent of web logout', async () => {
     const config = oidcConfig({ OAUTH_DCR_RATE_LIMIT_PER_MIN: '3' });
     const store = new InMemoryAuthStore();

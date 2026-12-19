@@ -17,19 +17,18 @@
  * The OpenGame api pod also needs the `od.powerformer.net/amr-client: "true"` label to pass Shelf's network policy.
  */
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import type { ShelfClient } from '@powerformer-internal/shelf-sdk';
+import { loadShelfSdkModule } from '../internal-sdk.ts';
 import { runtimeEnv } from '../../../shared/runtime-env.ts';
 import { gameServiceFetch } from './request-context.ts';
 
 export type { ShelfClient };
 
-// Source-only template checks also import this module before npm dependencies are installed.
-// Resolve the SDK's ESM import entry only when a caller actually needs Shelf.
-const require = createRequire(import.meta.url);
+// Source-only template checks and public source installations import this module without the optional SDK.
+// Resolve the SDK's ESM import entry only when a caller actually needs Shelf; a missing SDK throws
+// InternalSdkMissingError with installation guidance.
 export function loadShelfSdk(): typeof import('@powerformer-internal/shelf-sdk') {
-  return require(fileURLToPath(import.meta.resolve('@powerformer-internal/shelf-sdk')));
+  return loadShelfSdkModule();
 }
 
 /** The game page every Shelf project must contain at its root; play starts here. */

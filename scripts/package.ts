@@ -34,6 +34,34 @@ export async function packageModernMcpSdk() {
   ];
 }
 
+// Standalone ZIPs need the QuickJS WASM sandbox and its license notices without node_modules.
+export async function packageQuickJsSandbox() {
+  const { build } = await import('esbuild');
+  const { outputFiles: [bundle], metafile } = await build({
+    absWorkingDir: root,
+    entryPoints: ['gateway/quickjs-sandbox-entry.ts'],
+    bundle: true, platform: 'node', format: 'esm', target: 'node26', minify: true, write: false, metafile: true,
+  });
+  const inputs = Object.values(metafile.outputs).flatMap(output =>
+    Object.keys(output.inputs).filter(file => output.inputs[file].bytesInOutput > 0));
+  const packageDirs = new Set(inputs.flatMap(file =>
+    file.match(/^((?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+)\//)?.[1] ?? []));
+  const licenses = await Promise.all([...packageDirs].sort().map(async directory => {
+    const packageRoot = path.join(root, directory);
+    const { name, version } = JSON.parse(await readFile(path.join(packageRoot, 'package.json'), 'utf8'));
+    const licenseFile = (await readdir(packageRoot)).find(file => /^LICENSE(?:\.\w+)?$/i.test(file));
+    const notices = (await readdir(packageRoot)).filter(file => /^NOTICE(?:\.\w+)?$/i.test(file)).sort();
+    const texts = await Promise.all([...(licenseFile ? [licenseFile] : []), ...notices].map(file => readFile(path.join(packageRoot, file), 'utf8')));
+    return [`${name}@${version}`, ...texts].join('\n');
+  }));
+  const wasmBytes = await readFile(path.join(root, 'node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm'));
+  return [
+    { name: 'gateway/quickjs-sandbox.mjs', data: Buffer.from(bundle.contents) },
+    { name: 'gateway/quickjs-sandbox.wasm', data: wasmBytes },
+    { name: 'gateway/quickjs-sandbox.LICENSE.txt', data: Buffer.from(licenses.join('\n\n')) },
+  ];
+}
+
 async function main() {
   const { packageTemplateConfig } = await import('../shared/template-config.ts');
   const { releaseProfile } = await import('../shared/mcp-registry.ts');
@@ -83,6 +111,7 @@ async function main() {
   const entries = await Promise.all(files.sort().map(async file => ({ name: manifest.name + '/' + file,
     data: overrides[file] ? Buffer.from(JSON.stringify(overrides[file], null, 2) + '\n') : await readFile(path.join(root, file)) })));
   for (const entry of await packageModernMcpSdk()) entries.push({ ...entry, name: manifest.name + '/' + entry.name });
+  for (const entry of await packageQuickJsSandbox()) entries.push({ ...entry, name: manifest.name + '/' + entry.name });
   if (!files.includes('templates/game-downloads.json')) {
     entries.push({ name: manifest.name + '/templates/game-downloads.json', data: Buffer.from(JSON.stringify({ schemaVersion: 1, games }, null, 2) + '\n') });
   }

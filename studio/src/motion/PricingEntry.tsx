@@ -35,7 +35,7 @@ export function PricingEntry({
   const cloudWeb = useCloudWebMode();
   const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
   const signedIn = account?.state === 'signed-in';
-  const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+  const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const href = campaignPricingHref(locale, productCampaignSource('header_pricing'), entryId, handoff, binding);
   const activePlan = signedIn && !account.billingUnavailable ? account.plan : undefined;
   const isUltra = isUltraPlanTier(activePlan);

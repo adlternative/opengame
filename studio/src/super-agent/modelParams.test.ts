@@ -494,4 +494,53 @@ describe('Super Agent SSOT modelParams', () => {
       resolveEffectiveMediaModel([codexImage, accountFlare], {}, 'image', 'auto', undefined, goProviders)?.id,
     ).toBe(codexImage.id);
   });
+
+  it('converts music duration <-> music_length_ms across providers and warns when edit scene lacks attached references (OPEND-7004)', () => {
+    const accountMusic: Model = {
+      id: 'account:elevenlabs-music-v2',
+      provider: 'account',
+      modelId: 'elevenlabs-music-v2',
+      label: 'ElevenLabs Music',
+      modality: 'audio',
+      mode: 'text-to-audio',
+      source: 'builtin',
+    };
+    const cloudMusic: Model = {
+      id: 'opendesign:elevenlabs-music-v2',
+      provider: 'opendesign',
+      modelId: 'elevenlabs-music-v2',
+      label: 'ElevenLabs Music',
+      modality: 'audio',
+      mode: 'text-to-audio',
+      source: 'builtin',
+    };
+    expect(migrateModelParameters(accountMusic, cloudMusic, { duration: 15 }, 'audio', false, 'music')).toEqual({
+      music_length_ms: 15_000,
+    });
+    expect(migrateModelParameters(cloudMusic, accountMusic, { music_length_ms: 20_000 }, 'audio', false, 'music')).toEqual({
+      duration: 20,
+    });
+    const cloudSubmitted = resolveSubmittedMediaParameters(cloudMusic, { music_length_ms: 15_000 }, 'audio', false, 'music');
+    expect(cloudSubmitted.entries.find(e => e.key === 'music_length_ms')?.displayValue).toBe('15s');
+
+    const editWithoutRef = buildMediaHiddenDirective({
+      modality: 'image',
+      effectiveModel: {
+        id: 'opendesign:seedream-5.0',
+        provider: 'opendesign',
+        modelId: 'seedream-5.0',
+        label: 'Seedream 5.0',
+        modality: 'image',
+        mode: 'text-to-image',
+        source: 'live',
+        supportsImageReference: true,
+        maxInputImages: 5,
+      },
+      selectedModelId: 'opendesign:seedream-5.0',
+      wireParameters: { size: '1K' },
+      hasInputImage: false,
+      sceneNote: 'scene="image-edit"',
+    });
+    expect(editWithoutRef).toContain('never guess reference_images paths');
+  });
 });

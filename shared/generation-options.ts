@@ -263,6 +263,10 @@ function supportsAutoVideoDuration(model: Model): boolean {
   return model.modality === 'video' && model.nativeOptions?.supports_auto_duration === true;
 }
 
+function isFixedSeedreamModel(modelId: string): boolean {
+  return /^seedream-5\.(?:0(?:-(?:flash|pro))?|5)$/.test(modelId);
+}
+
 /** Shared AMR-aligned check for OpenDesign image `size`, using the exact operation's profile envelope without cross-operation fallback. */
 function openDesignImageSizeError(
   model: Model,
@@ -290,7 +294,7 @@ function openDesignImageSizeError(
     if (model.modelId === 'seedream-5.0-flash' && !['1K', '1.5K', '2K'].includes(size)) {
       return `Size ${size} is not supported for ${model.id}. Supported sizes: 1K, 1.5K, 2K.`;
     }
-    if (model.modelId === 'seedream-5.5' && !['1K', '2K'].includes(size)) {
+    if (isFixedSeedreamModel(model.modelId) && model.modelId !== 'seedream-5.0-flash' && !['1K', '2K'].includes(size)) {
       return `Size ${size} is not supported for ${model.id}. Supported sizes: 1K, 2K.`;
     }
   }
@@ -501,7 +505,7 @@ function assertUnsupportedFixedOpenDesignImageParameters(
     }
     return true;
   }
-  if (model.modelId === 'seedream-5.0-flash' || model.modelId === 'seedream-5.5') {
+  if (isFixedSeedreamModel(model.modelId)) {
     const allowsBackground = publishedBackgroundValues(model, hasInputImage) !== undefined;
     const unsupportedKeys = allowsBackground
       ? ['output', 'aspect_ratio', 'resolution', 'image_size', 'ratio']
@@ -579,10 +583,17 @@ export function resolveGenerationParameters(model: Model, parameters: Record<str
       }
     }
     const durations = publishedDurations(model.nativeOptions?.durations);
+    const optionDurations = !durations
+      ? model.generationOptions?.fields
+          .find(field => field.key === 'duration' && field.kind === 'choice')
+          ?.choices?.map(choice => choice.value)
+          .filter((value): value is number => typeof value === 'number')
+      : undefined;
+    const allowedDurations = durations?.values ?? (optionDurations?.length ? optionDurations : undefined);
     const autoAllowed = resolved.duration === -1 && supportsAutoVideoDuration(model);
     if (resolved.duration !== undefined && parameters.duration === undefined && !autoAllowed) {
       const validBasic = typeof resolved.duration === 'number' && Number.isInteger(resolved.duration) && resolved.duration > 0;
-      if (!validBasic || (durations && !durations.values.includes(resolved.duration as number))) {
+      if (!validBasic || (allowedDurations && !allowedDurations.includes(resolved.duration as number))) {
         delete resolved.duration;
       }
     }
@@ -802,7 +813,7 @@ function openDesignImageFields(model: Model, hasInputImage = false): GenerationO
       { ...choice('background', 'Background', []), choices: [{ value: 'transparent', label: 'Transparent' }] },
     ];
   }
-  if (model.modelId === 'seedream-5.0-flash' || model.modelId === 'seedream-5.5') {
+  if (isFixedSeedreamModel(model.modelId)) {
     const sizes = seedreamSizes(model);
     const fixed: GenerationOption[] = [choice('size', 'Resolution', sizes.values, sizes.default)];
     if (supportsPublishedTransparentBackground(model, hasInputImage)) {

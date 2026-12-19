@@ -405,6 +405,7 @@ const unavailablePins = new Map<string, number>();
 const inFlightRestores = new Map<string, Promise<ParsedCloudPublication | undefined>>();
 const inFlightUnpacks = new Map<string, Promise<PrismGameBundleManifest>>();
 const inFlightInternalCovers = new Map<string, Promise<Buffer>>();
+const inFlightBlobs = new Map<string, Promise<Buffer | null>>();
 const manifestCache = new Map<string, PrismGameBundleManifest>();
 const smallBlobCache = new ByteBoundedLru<Buffer>(MAX_SMALL_BLOB_CACHE_BYTES);
 const internalCoverCache = new ByteBoundedLru<{ data: Buffer; mime: string; byteLength: number }>(MAX_INTERNAL_COVER_CACHE_BYTES);
@@ -415,6 +416,7 @@ export function resetPrismGameCloudStateForTests(): void {
   inFlightRestores.clear();
   inFlightUnpacks.clear();
   inFlightInternalCovers.clear();
+  inFlightBlobs.clear();
   manifestCache.clear();
   smallBlobCache.clear();
   internalCoverCache.clear();
@@ -804,13 +806,24 @@ async function loadOrUnpackBundleManifest(
 async function readBlobBytes(sha256: string): Promise<Buffer | null> {
   const cached = smallBlobCache.get(sha256);
   if (cached) return cached;
-  const store = requireObjectStore();
-  const bytes = await store.getObjectBuffer(prismGameBlobKey(sha256));
-  if (!bytes) return null;
-  if (bytes.byteLength <= MAX_SMALL_BLOB_BYTES) {
-    smallBlobCache.set(sha256, bytes);
+  let pending = inFlightBlobs.get(sha256);
+  if (!pending) {
+    const store = requireObjectStore();
+    pending = store.getObjectBuffer(prismGameBlobKey(sha256))
+      .then(bytes => {
+        if (bytes && bytes.byteLength <= MAX_SMALL_BLOB_BYTES) {
+          smallBlobCache.set(sha256, bytes);
+        }
+        return bytes;
+      })
+      .finally(() => {
+        if (inFlightBlobs.get(sha256) === pending) {
+          inFlightBlobs.delete(sha256);
+        }
+      });
+    inFlightBlobs.set(sha256, pending);
   }
-  return bytes;
+  return pending;
 }
 
 function buildSynthesizedGameJson(

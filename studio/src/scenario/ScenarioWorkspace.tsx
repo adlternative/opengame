@@ -1,3 +1,5 @@
+import { buildScenarioRunProgress, type ScenarioLifecycleStatus } from '../../../shared/scenario-delivery';
+import { peekAdsStudioSeed } from './adsStudioSeed';
 import {
   useCallback,
   useEffect,
@@ -23,7 +25,6 @@ import {
 import type {
   PoolItem,
   PoolRef,
-  ScenarioBundleReceipt,
   ScenarioRun,
   ScenarioRunSummary,
   ScenarioStepState,
@@ -37,14 +38,16 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { getCachedCloudDisklessMode, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
 import { ScenarioStudioView } from './ScenarioStudioView';
 import { ScenarioAgentModeView } from './ScenarioAgentModeView';
 import { AssetPoolPanel, type PoolPickRequest } from './AssetPoolPanel';
 import { IterationHistory } from './IterationHistory';
-import { bundleDownloadUrl, scenarioClient } from './scenarioClient';
+import { scenarioClient } from './scenarioClient';
 import { scenarioCover } from './scenarioCovers';
+import { ScenarioDeliveryIssuesBanner } from './ScenarioDeliveryIssuesBanner';
 import { ScenarioHeader } from './ScenarioHeader';
 import { ScenarioRunHistoryDialog } from './ScenarioRunHistoryDialog';
 import { ScenarioStage } from './ScenarioStage';
@@ -53,82 +56,18 @@ import type { BriefSaveRef, ScenarioWorkspaceProps, StepOutputPanelMeta, StepPro
 import { resolveStepPrompt } from './StepExportMenu';
 import { StepRouter } from './steps/StepRouter';
 import { isScenarioConflictError } from './steps/stepUtils';
+import { useScenarioBundleExport } from './useScenarioBundleExport';
 import { countStepPendingJobs, emptyStepState, useScenarioRun } from './useScenarioRun';
-import './scenario.css';
+import {
+  clampPoolWidth, clampWorkbenchWidth, DEFAULT_POOL_WIDTH, DEFAULT_WORKBENCH_WIDTH,
+  HIGHLIGHT_DURATION_MS, maxPoolWidthFor, maxWorkbenchWidthFor, MIN_POOL_WIDTH, MIN_WORKBENCH_WIDTH,
+  POOL_COLLAPSED_STORAGE_KEY, POOL_KEYBOARD_STEP, POOL_WIDTH_STORAGE_KEY,
+  readStoredPoolCollapsed, readStoredPoolWidth, readStoredWorkbenchWidth,
+  WORKBENCH_KEYBOARD_STEP, WORKBENCH_WIDTH_STORAGE_KEY,
+} from './scenarioWorkspacePrefs';
+import './scenarioStyles';
 
 export type { ScenarioWorkspaceProps };
-
-const HIGHLIGHT_DURATION_MS = 1500;
-const POOL_WIDTH_STORAGE_KEY = 'opendesign.scenario.poolWidth';
-const POOL_COLLAPSED_STORAGE_KEY = 'opendesign.scenario.poolCollapsed';
-const WORKBENCH_WIDTH_STORAGE_KEY = 'opendesign.scenario.workbenchWidth';
-const DEFAULT_POOL_WIDTH = 320;
-const MIN_POOL_WIDTH = 240;
-const MAX_POOL_WIDTH = 520;
-const POOL_KEYBOARD_STEP = 20;
-const DEFAULT_WORKBENCH_WIDTH = 620;
-const MIN_WORKBENCH_WIDTH = 380;
-const MAX_WORKBENCH_WIDTH = 860;
-const WORKBENCH_KEYBOARD_STEP = 24;
-
-function maxPoolWidthFor(containerWidth: number): number {
-  if (!Number.isFinite(containerWidth) || containerWidth <= 0) {
-    return MAX_POOL_WIDTH;
-  }
-  return Math.max(MIN_POOL_WIDTH, Math.min(MAX_POOL_WIDTH, Math.floor(containerWidth * 0.45)));
-}
-
-function clampPoolWidth(width: number, maxWidth: number): number {
-  if (!Number.isFinite(width)) return DEFAULT_POOL_WIDTH;
-  return Math.max(MIN_POOL_WIDTH, Math.min(maxWidth, Math.round(width)));
-}
-
-function readStoredPoolWidth(): number {
-  try {
-    const raw = localStorage.getItem(POOL_WIDTH_STORAGE_KEY);
-    if (!raw) return DEFAULT_POOL_WIDTH;
-    const parsed = Number.parseInt(raw, 10);
-    return Number.isFinite(parsed)
-      ? clampPoolWidth(parsed, MAX_POOL_WIDTH)
-      : DEFAULT_POOL_WIDTH;
-  } catch {
-    return DEFAULT_POOL_WIDTH;
-  }
-}
-
-function maxWorkbenchWidthFor(containerWidth: number, reservedPoolWidth: number): number {
-  if (!Number.isFinite(containerWidth) || containerWidth <= 0) {
-    return MAX_WORKBENCH_WIDTH;
-  }
-  const available = containerWidth - reservedPoolWidth - 280;
-  return Math.max(MIN_WORKBENCH_WIDTH, Math.min(MAX_WORKBENCH_WIDTH, Math.floor(available)));
-}
-
-function clampWorkbenchWidth(width: number, maxWidth: number): number {
-  if (!Number.isFinite(width)) return DEFAULT_WORKBENCH_WIDTH;
-  return Math.max(MIN_WORKBENCH_WIDTH, Math.min(maxWidth, Math.round(width)));
-}
-
-function readStoredWorkbenchWidth(): number {
-  try {
-    const raw = localStorage.getItem(WORKBENCH_WIDTH_STORAGE_KEY);
-    if (!raw) return DEFAULT_WORKBENCH_WIDTH;
-    const parsed = Number.parseInt(raw, 10);
-    return Number.isFinite(parsed)
-      ? clampWorkbenchWidth(parsed, MAX_WORKBENCH_WIDTH)
-      : DEFAULT_WORKBENCH_WIDTH;
-  } catch {
-    return DEFAULT_WORKBENCH_WIDTH;
-  }
-}
-
-function readStoredPoolCollapsed(): boolean {
-  try {
-    return localStorage.getItem(POOL_COLLAPSED_STORAGE_KEY) === 'true';
-  } catch {
-    return false;
-  }
-}
 
 function primarySlotForStep(step: ScenarioStepDefinition, kind: PoolKind): string {
   switch (step.type) {
@@ -210,7 +149,8 @@ export function ScenarioWorkspace({
 }: ScenarioWorkspaceProps) {
   const { t, locale } = useI18n();
   const toast = useToast();
-  const { info: integration } = useIntegrationInfo();
+  const { info: integration, failed: integrationFailed } = useIntegrationInfo();
+  const isCloudDiskless = useCloudDisklessMode();
 
   const [activeMode, setActiveMode] = useState<ScenarioWorkspaceMode>(routedMode ?? (stepId ? 'manual' : 'studio'));
   const [poolOpen, setPoolOpen] = useState(false);
@@ -219,7 +159,12 @@ export function ScenarioWorkspace({
     // The visual studio is the default; a step link or an explicit mode opens the workflow views.
     setActiveMode(routedMode ?? (stepId ? 'manual' : 'studio'));
   }, [routedMode, stepId]);
-  const [exportingBundle, setExportingBundle] = useState(false);
+  const [outputsFocusSignal, setOutputsFocusSignal] = useState(0);
+  const [studioProgressOverride, setStudioProgressOverride] = useState<{
+    runId: string;
+    lifecycle: ScenarioLifecycleStatus;
+    hasActivity: boolean;
+  } | null>(null);
   const [poolWidth, setPoolWidth] = useState<number>(readStoredPoolWidth);
   const [poolCollapsed, setPoolCollapsed] = useState<boolean>(readStoredPoolCollapsed);
   const [resizingPool, setResizingPool] = useState(false);
@@ -421,8 +366,21 @@ export function ScenarioWorkspace({
     [onRoute],
   );
 
+  const seededEntry = useMemo(() => {
+    const seed = peekAdsStudioSeed(scenarioId);
+    return Boolean(seed && !seed.isGameSeed);
+  }, [scenarioId]);
   const briefSaveRef: BriefSaveRef = useRef(null);
   const validateNextRef = useRef<(() => boolean) | null>(null);
+  const handleRunToast = useCallback<typeof toast.showToast>(
+    (message, tone, layer, action) => {
+      if (activeMode === 'studio' && action?.key?.startsWith('scenario-resumed-')) {
+        return 0;
+      }
+      return toast.showToast(message, tone, layer, action);
+    },
+    [activeMode, toast],
+  );
   const runState = useScenarioRun({
     scenarioId,
     runId,
@@ -430,10 +388,10 @@ export function ScenarioWorkspace({
     locale,
     t,
     onRunCreated: handleRunCreated,
-    onToast: toast.showToast,
+    onToast: handleRunToast,
     onNewPoolItems: highlight,
     briefSaveRef,
-    resumeLatest: !designEntry,
+    resumeLatest: !designEntry && !seededEntry,
   });
 
   const { scenario, run, loading, deferred, error, busy, ensureRun, mutate, refresh, startNewRun, reload } = runState;
@@ -647,13 +605,25 @@ export function ScenarioWorkspace({
    * Resolves the chat and run ids, or null when nothing started in the background (no local
    * Agent can run, so Super Agent opens to set one up, or the start failed).
    */
+  const isCloudRuntime = isCloudDiskless || integration?.deployment?.type === 'cloud';
+  const cloudAgentBlocked = isCloudRuntime || !integration || integrationFailed;
+  const cloudAgentUnavailableReason = isCloudRuntime
+    ? t('One-click Agent kit generation is coming to Cloud soon. You can continue step-by-step and export deliverables.')
+    : integrationFailed
+      ? t('Could not verify task or read workflow results. Retry or open the task.')
+      : !integration
+        ? t('Checking task and workflow status…')
+        : null;
+
   const handleRunInSuperAgent = useCallback(
     async (idea?: string): Promise<{ chatId: string; runId: string | null } | null> => {
-      let ensuredRun: ScenarioRun | null = null;
+      if (cloudAgentBlocked || getCachedCloudDisklessMode()) return null;
+      let ensuredRun: ScenarioRun;
       try {
         ensuredRun = await ensureRun();
-      } catch {
-        ensuredRun = run;
+      } catch (error) {
+        toast.showToast(error instanceof Error ? error.message : t('Could not save or read the workflow. Super Agent was not started.'), 'error', 'feedback');
+        return null;
       }
       const instructions = scenarioConcisePrompt(scenario, ensuredRun, { locale, integration });
       const visible = (idea ?? '').trim();
@@ -669,8 +639,12 @@ export function ScenarioWorkspace({
           newChat: true,
         },
       );
+      const briefName = [ensuredRun.brief.productName, ensuredRun.brief.brandName, ensuredRun.brief.gameTitle]
+        .find((value): value is string => typeof value === 'string' && value.trim().length > 0)?.trim()
+        || visible;
+      const taskTitle = briefName ? briefName.slice(0, 60) : t(scenario.title);
       try {
-        const started = await startBackgroundSuperAgentTask({ ...payload, title: t(scenario.title) });
+        const started = await startBackgroundSuperAgentTask({ ...payload, title: taskTitle });
         if (started.ok) return { chatId: started.chat.id, runId: ensuredRun?.id ?? null };
         chrome?.openInSuperAgent?.(payload);
         return null;
@@ -679,7 +653,7 @@ export function ScenarioWorkspace({
         return null;
       }
     },
-    [chrome, ensureRun, integration, locale, run, scenario, t, toast],
+    [chrome, cloudAgentBlocked, ensureRun, integration, locale, scenario, t, toast],
   );
 
   const handleCopyAgentHandoff = useCallback(
@@ -687,65 +661,60 @@ export function ScenarioWorkspace({
     [handleCopyAgentPrompt],
   );
 
-  const handleExportBundle = useCallback(
-    async (options?: {
-      poolItemIds?: string[];
-      stepIds?: string[];
-      activeOnly?: boolean;
-      includeStandaloneHtml?: boolean;
-      includeMotionSource?: boolean;
-    }): Promise<ScenarioBundleReceipt | null> => {
-      if (exportingBundle) return null;
-      setExportingBundle(true);
+  const {
+    exportingBundle,
+    exportReport,
+    scopedExportState,
+    handleExportBundle,
+    handleDownloadCurrentBundle,
+  } = useScenarioBundleExport({ run, scenario, locale, mutate, toast });
+
+  const retryGenerationIteration = useCallback(
+    async (stepId: string, stepState: ScenarioStepState, iteration: StepIteration) => {
+      if (!iteration.job) return;
+      const settings = iteration.settings ?? {};
+      const prompt = iteration.prompt ?? resolveStepPrompt(stepState);
       try {
-        const res = await mutate<{ bundle: ScenarioBundleReceipt }>(
-          `export-bundle:${Date.now()}`,
-          'export',
-          {
-            locale,
-            activeOnly: options?.activeOnly ?? false,
-            includeStandaloneHtml: options?.includeStandaloneHtml ?? true,
-            includeMotionSource: options?.includeMotionSource ?? false,
-            ...(options?.poolItemIds?.length ? { poolItemIds: options.poolItemIds } : {}),
-            ...(!options?.poolItemIds?.length && options?.stepIds?.length ? { stepIds: options.stepIds } : {}),
-          },
-        );
-        const downloadUrl = bundleDownloadUrl(res.bundle.bundleId);
-        const triggerDownload = () => {
-          const link = document.createElement('a');
-          link.href = downloadUrl;
-          link.download = res.bundle.filename;
-          document.body.appendChild(link);
-          link.click();
-          link.remove();
-        };
-        triggerDownload();
-        toast.showToast(
-          t('Export ready'),
-          'info',
-          'feedback',
-          {
-            key: `download-${res.bundle.bundleId}`,
-            label: t('Download'),
-            onClick: triggerDownload,
-          },
-        );
-        return res.bundle;
+        await mutate(`retry:${stepId}:${iteration.id}:${Date.now()}`, 'generate', {
+          stepId,
+          modality: iteration.job.modality,
+          model: iteration.job.model,
+          prompt,
+          ...(typeof settings.mode === 'string' ? { mode: settings.mode } : {}),
+          ...(settings.parameters && typeof settings.parameters === 'object' ? { parameters: settings.parameters } : {}),
+          ...(typeof settings.scene === 'string' ? { scene: settings.scene } : {}),
+          ...(iteration.inputs.length > 0 ? { referencePoolItemIds: iteration.inputs } : {}),
+        });
+        toast.showToast(t('Generation started'), 'info', 'feedback');
       } catch (err) {
         if (!isScenarioConflictError(err)) {
-          toast.showToast(
-            err instanceof Error ? err.message : t('Could not build export ZIP'),
-            'error',
-            'feedback',
-          );
+          toast.showToast(err instanceof Error ? err.message : t('Could not retry generation'), 'error', 'feedback');
         }
-        return null;
-      } finally {
-        setExportingBundle(false);
       }
     },
-    [exportingBundle, locale, mutate, t, toast],
+    [mutate, t, toast],
   );
+
+  const handleRetryStep = useCallback(
+    async (stepId: string, iteration: StepIteration | null) => {
+      const targetStep = findScenarioStep(scenario, stepId);
+      const targetState = run?.steps[stepId];
+      if (!targetStep) return;
+      if (iteration?.job && targetState) {
+        await retryGenerationIteration(stepId, targetState, iteration);
+        return;
+      }
+      handleOpenStepInManual(stepId);
+    },
+    [handleOpenStepInManual, retryGenerationIteration, run, scenario],
+  );
+
+  const handleViewOutputs = useCallback(() => {
+    if (activeMode !== 'studio') {
+      handleModeChange('studio');
+    }
+    setOutputsFocusSignal(value => value + 1);
+  }, [activeMode, handleModeChange]);
 
   const handleCopySummaryJson = useCallback(async () => {
     const payload = {
@@ -937,34 +906,9 @@ export function ScenarioWorkspace({
 
   const handleRetryIteration = useCallback(
     async (iteration: StepIteration) => {
-      if (!iteration.job) return;
-      const settings = iteration.settings ?? {};
-      const prompt = iteration.prompt ?? resolveStepPrompt(activeStepState);
-      try {
-        await mutate(`retry:${activeStep.id}:${iteration.id}:${Date.now()}`, 'generate', {
-          stepId: activeStep.id,
-          modality: iteration.job.modality,
-          model: iteration.job.model,
-          prompt,
-          ...(typeof settings.mode === 'string' ? { mode: settings.mode } : {}),
-          ...(settings.parameters && typeof settings.parameters === 'object'
-            ? { parameters: settings.parameters }
-            : {}),
-          ...(typeof settings.scene === 'string' ? { scene: settings.scene } : {}),
-          ...(iteration.inputs.length > 0 ? { referencePoolItemIds: iteration.inputs } : {}),
-        });
-        toast.showToast(t('Generation started'), 'info', 'feedback');
-      } catch (err) {
-        if (!isScenarioConflictError(err)) {
-          toast.showToast(
-            err instanceof Error ? err.message : t('Could not retry generation'),
-            'error',
-            'feedback',
-          );
-        }
-      }
+      await retryGenerationIteration(activeStep.id, activeStepState, iteration);
     },
-    [activeStep.id, activeStepState, mutate, t, toast],
+    [activeStep.id, activeStepState, retryGenerationIteration],
   );
 
   const handleCancelIteration = useCallback(
@@ -1161,6 +1105,18 @@ export function ScenarioWorkspace({
   ) : null;
 
   const cardCoverSrc = scenarioCover(scenario.id);
+  const workspaceProgress = useMemo(
+    () => buildScenarioRunProgress(run, scenario),
+    [run, scenario],
+  );
+  const syncedLifecycle =
+    studioProgressOverride && run && studioProgressOverride.runId === run.id
+      ? studioProgressOverride.lifecycle
+      : workspaceProgress.lifecycle;
+  const syncedHasActivity =
+    studioProgressOverride && run && studioProgressOverride.runId === run.id
+      ? studioProgressOverride.hasActivity
+      : workspaceProgress.hasActivity;
 
   return (
     <section
@@ -1179,35 +1135,49 @@ export function ScenarioWorkspace({
       data-active={active ? 'true' : 'false'}
       aria-label={t(scenario.title)}
     >
-      <ScenarioHeader
-        scenario={scenario}
-        run={run}
-        runs={scenarioRuns}
-        hasMoreRuns={hasMoreScenarioRuns}
-        runsLoading={runsLoading}
-        onLoadRuns={loadScenarioRuns}
-        onSelectRun={handleSelectRun}
-        onOpenRunHistory={() => setRunHistoryOpen(true)}
-        onNewRun={() => void handleNewRun()}
-        onRenameRun={handleRenameRun}
-        onArchiveRun={handleArchiveRun}
-        onExplore={onExplore}
-        onOpenHub={onOpenHub}
-        breadcrumb={breadcrumb}
-        mode={activeMode}
-        onModeChange={handleModeChange}
-        poolOpen={poolOpen}
-        poolCollapsed={poolCollapsed}
-        poolCount={poolItems.length}
-        onTogglePool={togglePoolOpen}
-        onTogglePoolCollapsed={togglePoolCollapsed}
-        onCopyAgentHandoff={() => void handleCopyAgentHandoff()}
-        onExportBundle={() => void handleExportBundle()}
-        onOpenDesignProject={onOpenDesignProject}
-        onOpenMotionProject={onOpenMotionProject}
-        exporting={exportingBundle}
-        busy={busy}
-      />
+      {activeMode !== 'studio' && (
+        <ScenarioHeader
+          scenario={scenario}
+          run={run}
+          runs={scenarioRuns}
+          hasMoreRuns={hasMoreScenarioRuns}
+          runsLoading={runsLoading}
+          onLoadRuns={loadScenarioRuns}
+          onSelectRun={handleSelectRun}
+          onOpenRunHistory={() => setRunHistoryOpen(true)}
+          onNewRun={() => void handleNewRun()}
+          onRenameRun={handleRenameRun}
+          onArchiveRun={handleArchiveRun}
+          onExplore={onExplore}
+          onOpenHub={onOpenHub}
+          breadcrumb={breadcrumb}
+          mode={activeMode}
+          onModeChange={handleModeChange}
+          poolOpen={poolOpen}
+          poolCollapsed={poolCollapsed}
+          poolCount={poolItems.length}
+          onTogglePool={togglePoolOpen}
+          onTogglePoolCollapsed={togglePoolCollapsed}
+          onCopyAgentHandoff={() => void handleCopyAgentHandoff()}
+          onExportBundle={() => void handleExportBundle()}
+          onViewOutputs={handleViewOutputs}
+          lifecycleStatus={syncedLifecycle}
+          showViewOutputs={Boolean(run && (syncedHasActivity || workspaceProgress.counts.deliverableCount > 0))}
+          onOpenDesignProject={onOpenDesignProject}
+          onOpenMotionProject={onOpenMotionProject}
+          exporting={exportingBundle}
+          busy={busy}
+        />
+      )}
+
+      {run && !(activeMode === 'studio' && scopedExportState && scopedExportState.status !== 'idle') && (
+        <ScenarioDeliveryIssuesBanner
+          run={run}
+          scenario={scenario}
+          exportReport={exportReport}
+          onOpenStep={handleOpenStepInManual}
+        />
+      )}
 
       <div
         className="om-scenario-body"
@@ -1216,7 +1186,7 @@ export function ScenarioWorkspace({
         data-resizing-pool={activeMode === 'manual' && (resizingPool || resizingWorkbench) ? 'true' : undefined}
       >
         {activeMode === 'studio' ? (
-          loading ? (
+          (loading || Boolean(runId && run?.id !== runId && !errorStateNode)) ? (
             <div className="om-agent-mode-state">{loadingStateNode}</div>
           ) : errorStateNode ? (
             <div className="om-agent-mode-state">{errorStateNode}</div>
@@ -1238,8 +1208,23 @@ export function ScenarioWorkspace({
               onRunInSuperAgent={chrome?.openInSuperAgent ? handleRunInSuperAgent : undefined}
               onOpenAgentChat={chrome?.openSuperAgentChat}
               onExportBundle={handleExportBundle}
+              onDownloadBundle={handleDownloadCurrentBundle}
+              exportState={scopedExportState}
               exportingBundle={exportingBundle}
+              agentUnavailableReason={cloudAgentUnavailableReason}
+              onCreateProductDraft={brief => startNewRun({ brief })}
               onSwitchToManual={() => handleModeChange('manual')}
+              onOpenStepInManual={handleOpenStepInManual}
+              onRetryStep={handleRetryStep}
+              outputsFocusSignal={outputsFocusSignal}
+              onProgressSync={setStudioProgressOverride}
+              runs={scenarioRuns}
+              runsLoading={runsLoading}
+              onLoadRuns={loadScenarioRuns}
+              onSelectRun={handleSelectRun}
+              onNewRun={() => void handleNewRun()}
+              onOpenRunHistory={() => setRunHistoryOpen(true)}
+              onOpenHub={onOpenHub}
               onOpenMcp={onOpenMcp}
             />
           )

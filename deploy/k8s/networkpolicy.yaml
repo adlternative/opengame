@@ -225,6 +225,9 @@ spec:
         - protocol: TCP
           port: 443
 ---
+# Before TRAILER_RECORDING_MODE=scoped, obtain security approval for egress
+# to the private TRAILER_BROKER_ORIGIN only (TCP 443). The dedicated HTTPS
+# route must accept >= 256 MiB uploads. See deploy/README.md. Default stays legacy.
 # worker-render: STRICT SANDBOX POLICY.
 # - Ingress permits ONLY `refly-observability` Prometheus scraping on read-only metrics port 9090
 #   (parent Node process only; no secrets, no mutations, forwarded headers rejected). All other

@@ -7,17 +7,21 @@
 // collection without a Studio release. The bundled copy below shows first and stays in use when the server is
 // unreachable or older than this feature.
 import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../../utils/cloudRuntime';
+import { readStorage, storageLifetime, writeStorage } from '../../gameHostBoundary/storage';
 import { getPrivateSwrIdentity } from '../swrCache';
 import type { GameCard } from '../../../../shared/game-contract';
 import { isValidCommunityItem, sanitizeCommunityItem } from '../../../../shared/game-community-contract';
 import { communityGeneratedLikes, communityPresetLikes, communityPresetReactions } from '../../../../shared/game-community-presets';
-import feedData from '../../../../shared/game-community-feed.json';
+import { feedData, pagedCommunity } from './gameCommunitySource';
 import {
   COMMUNITY_ENTRY_EVENT,
+  COMMUNITY_SEEN_KEY,
   clearCommunityEntryTarget,
   clearCommunityTabRequest,
+  clearCommunityTabVisitedHint,
   consumeCommunityTabRequest,
   consumePendingCommunityEntryTarget,
+  isCommunityTabVisitedHint,
   requestCommunityFeed,
   requestCommunityPost,
   requestCommunityTab,
@@ -122,12 +126,10 @@ export function newestCommunityAddedAt(items: CommunityFeedItem[] = allItems): s
   return shared.newestCommunityAddedAt(items);
 }
 
-const SEEN_KEY = 'openmotion.game.community.seenIds';
-
 /** Ids this browser had already been shown when the tab was last opened; null on a first visit or without storage. */
 export function readCommunitySeenIds(): Set<string> | null {
   try {
-    const raw = globalThis.localStorage?.getItem(SEEN_KEY);
+    const raw = readStorage('local', COMMUNITY_SEEN_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? new Set(parsed.filter((id): id is string => typeof id === 'string')) : null;
@@ -137,10 +139,11 @@ export function readCommunitySeenIds(): Set<string> | null {
 }
 
 /** Remember the current feed as seen. Only ids in the feed are kept, so the record never outgrows it. */
-export function writeCommunitySeenIds(items: CommunityFeedItem[] = allItems): void {
+export function writeCommunitySeenIds(items: CommunityFeedItem[] = allItems, ids?: string[]): void {
   try {
-    globalThis.localStorage?.setItem(SEEN_KEY, JSON.stringify(items.filter(isDisplayableCommunityItem).map(item => item.id)));
+    writeStorage('local', COMMUNITY_SEEN_KEY, JSON.stringify(ids ?? items.filter(isDisplayableCommunityItem).map(item => item.id)));
   } catch { /* Private mode: the marks simply do not persist. */ }
+  clearCommunityTabVisitedHint();
 }
 
 /** Ids not shown on the last visit. A first visit marks nothing: everything would be new, which says nothing. */
@@ -152,10 +155,12 @@ export function newCommunityItemIds(seen: Set<string> | null, items: CommunityFe
 }
 
 /** Whether the tab should show its "new" dot: it was never opened, or it holds items the last visit did not. */
-export function hasUnseenCommunityItems(items: CommunityFeedItem[] = allItems, seen: Set<string> | null = readCommunitySeenIds()): boolean {
+export function hasUnseenCommunityItems(items: CommunityFeedItem[] = allItems, seen?: Set<string> | null): boolean {
   const shown = items.filter(isDisplayableCommunityItem);
   if (shown.length === 0) return false;
-  return !seen || shown.some(item => !seen.has(item.id));
+  const resolvedSeen = seen === undefined ? readCommunitySeenIds() : seen;
+  if (seen === undefined && !resolvedSeen && isCommunityTabVisitedHint()) return false;
+  return !resolvedSeen || shown.some(item => !resolvedSeen.has(item.id));
 }
 
 /** Topics ranked by summed engagement in the `days` days up to the newest post; see the shared implementation. */
@@ -180,23 +185,25 @@ export function communityList(items: CommunityFeedItem[] = allItems): CommunityS
 // Hosted sessions keep only the current response in memory. The server owns personal marks.
 const accountMarks = new Map<string, string>();
 let accountMarkScope: string | null | undefined;
+let markLifetime: AbortSignal | undefined;
 export function communityViewerScope() {
   return isKnownCloudGuest() ? 'guest' : getPrivateSwrIdentity();
 }
 function hostedMarks() {
   const scope = communityViewerScope();
-  if (accountMarkScope !== scope) {
+  if (accountMarkScope !== scope || markLifetime !== storageLifetime()) {
     accountMarks.clear();
     accountMarkScope = scope;
+    markLifetime = storageLifetime();
   }
   return accountMarks;
 }
 function getMark(key: string) {
-  return getCachedCloudDisklessMode() ? hostedMarks().get(key) : globalThis.localStorage?.getItem(key);
+  return getCachedCloudDisklessMode() ? hostedMarks().get(key) : readStorage('local', key);
 }
 function setMark(key: string, value: string) {
   if (getCachedCloudDisklessMode()) hostedMarks().set(key, value);
-  else globalThis.localStorage?.setItem(key, value);
+  else writeStorage('local', key, value);
 }
 export const COMMUNITY_FOLLOW_KEY = 'openmotion.game.community.following';
 
@@ -343,14 +350,9 @@ export function writeFollowedTopics(ids: ReadonlySet<string>): void {
   try { setMark(TOPIC_FOLLOW_KEY, JSON.stringify([...ids])); } catch { /* Private mode: follows last for this page only. */ }
 }
 
-/** The picture shown for a post's source: the avatar collected with it, otherwise the source site's own icon. */
+/** Use only a collected author picture. Article hosts need not serve a favicon. */
 export function communitySourceIcon(item: CommunityFeedItem): string | null {
-  if (item.sourceAvatar && /^https:\/\//.test(item.sourceAvatar)) return item.sourceAvatar;
-  try {
-    return `${new URL(item.sourceUrl).origin}/favicon.ico`;
-  } catch {
-    return null;
-  }
+  return item.sourceAvatar && /^https:\/\//.test(item.sourceAvatar) ? item.sourceAvatar : null;
 }
 
 /**
@@ -362,7 +364,7 @@ export function consumeCommunityEntryTarget(now = Date.now(), items: CommunityFe
   return consumePendingCommunityEntryTarget(now, parsed => {
     const postId = typeof parsed?.postId === 'string' ? parsed.postId : null;
     const topicId = typeof parsed?.topicId === 'string' ? parsed.topicId : null;
-    if (postId && items.some(item => item.id === postId && isDisplayableCommunityItem(item))) return { postId };
+    if (postId && (pagedCommunity || items.some(item => item.id === postId && isDisplayableCommunityItem(item)))) return { postId };
     if (topicId && topicId in communityTopics) return { topicId };
     return null;
   });

@@ -160,10 +160,21 @@ export function mountConnection(root: HTMLElement, options: { close: () => void;
   }
   element('check-connection').onclick = () => void checkConnection();
 
+  const openDesignLocalePrefix: Partial<Record<Locale, string>> = {
+    'zh-CN': '/zh', ja: '/ja', ko: '/ko', de: '/de', fr: '/fr', ru: '/ru', es: '/es', 'pt-BR': '/pt-br', it: '/it', tr: '/tr',
+  };
+  function updateSiteLinks(locale: Locale) {
+    const prefix = openDesignLocalePrefix[locale] ?? '';
+    root.querySelectorAll<HTMLAnchorElement>('[data-site-path]').forEach(link => {
+      link.href = `https://open-design.ai${prefix}${link.dataset.sitePath!}`;
+    });
+  }
+  updateSiteLinks(options.locale);
+
   galleryController = mountTemplates(root, { language, info: () => info, host: () => host, copy, useTemplate: options.useTemplate, onEvent: options.onTemplateEvent });
   renderHost();
   return {
-    setLanguage(locale: Locale, translate: Translate) { resetCopied(); language.setLanguage(locale, translate); galleryController?.setLanguage(); renderHost(); },
+    setLanguage(locale: Locale, translate: Translate) { resetCopied(); language.setLanguage(locale, translate); updateSiteLinks(locale); galleryController?.setLanguage(); renderHost(); },
     showTemplates() { galleryController!.showAll(); scrollTo('templates'); },
     resume() { void checkConnection(); galleryController!.resume(); },
     suspend() { galleryController!.suspend(); resetCopied(); root.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(dialog => dialog.close()); },

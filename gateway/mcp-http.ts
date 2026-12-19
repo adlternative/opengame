@@ -342,12 +342,13 @@ export class McpHttpGateway {
   canManageTokens(req: IncomingMessage, options: {
     editorToken?: string;
     mcpManagementToken?: string;
+    requireCredential?: boolean;
     env?: NodeJS.ProcessEnv;
   } = {}): boolean {
     const { editorToken, mcpManagementToken, env } = options;
     return matchesBearer(req.headers.authorization, editorToken)
       || matchesBearer(req.headers.authorization, mcpManagementToken)
-      || (!this.isAuthRequired(env) && isDirectLoopback(req));
+      || (!options.requireCredential && !this.isAuthRequired(env) && isDirectLoopback(req));
   }
 
   async status(fallbackOrigin: string, env: NodeJS.ProcessEnv = process.env): Promise<McpHttpStatus> {

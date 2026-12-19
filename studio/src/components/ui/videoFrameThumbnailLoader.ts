@@ -16,7 +16,7 @@ const MAX_CONCURRENT_EXTRACTIONS = 4;
 const EXTRACTION_TIMEOUT_MS = 15_000;
 
 const ISOLATABLE_VIDEO_ROUTE_RE =
-  /^\/(?:api|motion-api)\/(?:assets\/[^/]+\/versions\/[^/]+\/file|(?:render|exports)\/[^/]+\/view|projects\/[^/]+\/renders\/file\/[^/]+)$/;
+  /^\/(?:api|motion-api|cloud-api)\/(?:assets\/[^/]+\/versions\/[^/]+\/(?:file|media)|(?:render|exports)\/[^/]+\/view|projects\/[^/]+\/renders\/file\/[^/]+|super-agent\/file-content)$/;
 
 export interface VideoFrameSubscriber {
   onFrame: (dataUrl: string) => void;

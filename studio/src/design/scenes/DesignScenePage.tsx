@@ -37,6 +37,17 @@ const mentionTitlesZh = {
   skills: new Map(Object.entries(designMentionTitlesZh.skills)),
 };
 const mentionKindLabels = { template: 'Template', skill: 'Skill', prompt: 'Prompt' } as const;
+/** Matches the initial template catalog count (`limit: 24`) per scene so the Design brief below does not shift on cold loads. */
+const DESIGN_LOADING_PLACEHOLDER_COUNTS: Partial<Record<DesignTabId, number>> = {
+  prototype: 24,
+  deck: 24,
+  document: 12,
+  webgl: 11,
+  'mobile-app': 9,
+  'live-artifact': 4,
+  poster: 2,
+  'web-clone': 1,
+};
 
 export function DesignScenePage({
   scene,
@@ -348,7 +359,8 @@ export function DesignScenePage({
       },
       { studio: 'design', workType: 'design' },
     );
-    const text = brief.trim() || scenario.examples[placeholderIndex] || scenario.hint;
+    const fallbackExample = scenario.examples[placeholderIndex];
+    const text = brief.trim() || (fallbackExample ? t(fallbackExample) : t(scenario.hint));
     const prompt = designBriefPrompt({
       scenario: scenario.id,
       brief: text,
@@ -464,7 +476,7 @@ export function DesignScenePage({
         <main className="om-explore om-design-template-page" aria-labelledby="design-studio-title">
           <div className="om-discovery-page">
             <header className="om-discovery-hero om-studio-landing-hero">
-              <img src={designArtwork} alt="" />
+              <img src={designArtwork} alt="" loading="eager" fetchPriority="high" decoding="async" />
               <div className="om-discovery-hero-copy">
                 <h1 id="design-studio-title">{t('Design Studio')}</h1>
                 <p>{t('Start with a template to create editable web prototypes, presentations, and documents.')}</p>
@@ -507,8 +519,19 @@ export function DesignScenePage({
               </nav>
 
               {templatesLoading ? (
-                <div className="om-studio-template-grid" role="status" aria-label={t('Loading templates…')}>
-                  {[0, 1, 2, 3].map(item => <Skeleton key={item} className="om-design-template-placeholder" />)}
+                <div className="om-studio-template-grid om-design-template-grid-loading" role="status" aria-label={t('Loading templates…')}>
+                  {Array.from({ length: DESIGN_LOADING_PLACEHOLDER_COUNTS[scene] ?? 12 }, (_, item) => (
+                    <div key={item} className="om-design-card om-design-gallery-card om-design-template-placeholder" aria-hidden="true">
+                      <Skeleton className="om-design-card-thumb" />
+                      <div className="om-design-card-body om-design-gallery-body">
+                        <div className="om-design-gallery-copy">
+                          <Skeleton className="om-design-template-placeholder-title" />
+                          <Skeleton className="om-design-template-placeholder-desc" />
+                        </div>
+                        <Skeleton className="om-design-template-placeholder-action" />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : deferred ? (
                 <div className="om-design-item-card" role="status" data-deferred-p2="true" style={{ padding: 24, alignItems: 'center', textAlign: 'center', gap: 8 }}>
@@ -579,20 +602,23 @@ export function DesignScenePage({
                 </Button>
               </div>
               <div className="om-design-example-chips">
-                {scenario.examples.map(example => (
-                  <Button
-                    key={example}
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    className="om-design-example-chip"
-                    title={example}
-                    icon={<RemixIcon name="sparkling-line" size={13} />}
-                    onClick={() => appendExample(example)}
-                  >
-                    <span className="om-design-example-chip-label">{example}</span>
-                  </Button>
-                ))}
+                {scenario.examples.map(example => {
+                  const localizedExample = t(example);
+                  return (
+                    <Button
+                      key={example}
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      className="om-design-example-chip"
+                      title={localizedExample}
+                      icon={<RemixIcon name="sparkling-line" size={13} />}
+                      onClick={() => appendExample(localizedExample)}
+                    >
+                      <span className="om-design-example-chip-label">{localizedExample}</span>
+                    </Button>
+                  );
+                })}
               </div>
               <div className="om-design-bottom-dock-wrap">
                 <div className="om-design-composer om-design-bottom-composer" style={{ position: 'relative', overflow: 'visible' }}>
@@ -640,7 +666,7 @@ export function DesignScenePage({
                     ref={textareaRef}
                     className="om-design-composer-input om-design-bottom-input"
                     aria-label={t('Design brief')}
-                    placeholder={`${scenario.examples[placeholderIndex] ?? t(scenario.hint)}  (${t('Type @ to mention templates or skills')})`}
+                    placeholder={`${scenario.examples[placeholderIndex] ? t(scenario.examples[placeholderIndex]) : t(scenario.hint)}  (${t('Type @ to mention templates or skills')})`}
                     value={brief}
                     onChange={e => {
                       setBrief(e.target.value);

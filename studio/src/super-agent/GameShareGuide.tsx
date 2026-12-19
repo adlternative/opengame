@@ -3,9 +3,12 @@
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { gamePortalRoot } from '../gameHostBoundary/chrome';
+import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import type { GameCard } from '../../../shared/game-contract';
 import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { RemixIcon } from '../icons/RemixIcons';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import { reportGameClick } from '../motion/game/gameTracking';
@@ -23,6 +26,7 @@ const MAX_REMEMBERED = 200;
 export const SHARE_GUIDE_ROTATE_MS = 4000;
 
 let memorySeen: string[] | null = null;
+subscribePrivateStorageInvalidation(() => { memorySeen = null; });
 const forwardedShareClicks = new WeakSet<HTMLButtonElement>();
 
 /** Opens the share control from a remix action that already reported its click. */
@@ -39,7 +43,7 @@ export function openGameShareFromRemix(trigger: HTMLButtonElement | null | undef
 function readSeen(): string[] {
   if (memorySeen) return memorySeen;
   try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '[]');
+    const value: unknown = JSON.parse(readStorage('local', STORAGE_KEY) ?? '[]');
     return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
   } catch {
     return [];
@@ -55,7 +59,7 @@ export function markShareGuideSeen(gameId: string): void {
   if (typeof window === 'undefined') return;
   const next = [...readSeen().filter(id => id !== gameId), gameId].slice(-MAX_REMEMBERED);
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    writeStorage('local', STORAGE_KEY, JSON.stringify(next));
     memorySeen = null;
   } catch {
     // Storage can be unavailable (private mode); remember for this tab only.
@@ -119,7 +123,9 @@ export function GameShareGuide({ gameId, eligible, children }: {
   useEffect(() => {
     if (!eligible || !gameId || shownRef.current === gameId) return;
     const target = targetRef.current;
+    const storageEpoch = getPrivateStorageEpoch();
     const tryShow = () => {
+      if (!isCurrentPrivateStorageEpoch(storageEpoch)) return false;
       const rect = target?.getBoundingClientRect();
       if (!rect || rect.width <= 0 || rect.height <= 0 || document.visibilityState === 'hidden') return false;
       shownRef.current = gameId;
@@ -266,7 +272,7 @@ export function GameShareGuide({ gameId, eligible, children }: {
             />
           </span>
         </span>,
-        document.body,
+        gamePortalRoot(),
       )}
     </span>
   );

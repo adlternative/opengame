@@ -1,3 +1,4 @@
+import { TurnTiming } from '../gateway/super-agent-timing.ts';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
@@ -3119,7 +3120,7 @@ test('SuperAgentConversations steers active turns while preserving threadId and 
       }
       if (prompt.startsWith('Steer prompt')) {
         await onEvent({ type: 'assistant', message: { id: 'a-steer', content: [{ type: 'text', text: 'Steered output' }] } });
-        await onEvent({ type: 'result', subtype: 'success', result: 'Steered output' });
+        await onEvent({ type: 'result', subtype: 'success', result: 'Steered output', duration_api_ms: 12 });
         return;
       }
       if (prompt.startsWith('Queued after steer')) {
@@ -3150,6 +3151,8 @@ test('SuperAgentConversations steers active turns while preserving threadId and 
     assert.deepEqual(seenThreads, [undefined, 'claude-thread-steer', 'claude-thread-steer']);
     return chatState;
   }, { timeout: 10_000 });
+  assert.ok(finalChat.queueDurationMs! >= 0);
+  assert.equal(finalChat.modelDurationMs, undefined);
   assert.ok(finalChat.messages.some(m => m.role === 'user' && m.text === 'Steer prompt'));
   assert.ok(finalChat.messages.some(m => m.role === 'user' && m.text === 'Queued after steer'));
 }));
@@ -3476,6 +3479,56 @@ test('HTTP /motion-api/super-agent uploads, workspace files, file-content, and s
   assert.equal(crossChatTurnRes.status, 409);
   assert.equal((await crossChatTurnRes.json() as { code?: string }).code, 'ATTACHMENT_CHAT_MISMATCH');
 
+  // 2c. GET /motion-api/super-agent/files indexes conversation-uploaded files by relative path (OPEND-6386)
+  const colorARes = await req('/motion-api/super-agent/uploads', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-File-Name': 'color.json',
+      'X-File-Path': encodeURIComponent('a/color.json'),
+      'X-Super-Agent-Chat-Id': chatG1.id,
+    },
+    body: JSON.stringify({ theme: 'red' }),
+  });
+  assert.equal(colorARes.status, 200);
+  const colorA = (await colorARes.json() as { attachment: any }).attachment;
+  const colorBRes = await req('/motion-api/super-agent/uploads', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-File-Name': 'color.json',
+      'X-File-Path': encodeURIComponent('b/color.json'),
+      'X-Super-Agent-Chat-Id': chatG1.id,
+    },
+    body: JSON.stringify({ theme: 'blue' }),
+  });
+  assert.equal(colorBRes.status, 200);
+  const colorB = (await colorBRes.json() as { attachment: any }).attachment;
+
+  const indexedColorRes = await req(`/motion-api/super-agent/files?chatId=${encodeURIComponent(chatG1.id)}&query=color`);
+  assert.equal(indexedColorRes.status, 200);
+  const indexedColorJson = await indexedColorRes.json() as { items: any[] };
+  assert.deepEqual(
+    indexedColorJson.items.map(item => item.title).sort(),
+    ['a/color.json', 'b/color.json'],
+    'expected both same-named uploads in distinct subdirectories to be searchable via /files',
+  );
+  assert.ok(indexedColorJson.items.every(item => item.kind === 'file' && item.rootKey === 'upload'));
+  assert.deepEqual(
+    indexedColorJson.items.map(item => item.id).sort(),
+    [colorA.id, colorB.id].sort(),
+  );
+
+  const indexedSubdirRes = await req(`/motion-api/super-agent/files?chatId=${encodeURIComponent(chatG1.id)}&query=${encodeURIComponent('a/color')}`);
+  assert.equal(indexedSubdirRes.status, 200);
+  const indexedSubdirJson = await indexedSubdirRes.json() as { items: any[] };
+  assert.deepEqual(indexedSubdirJson.items.map(item => item.title), ['a/color.json']);
+
+  const isolatedG2FilesRes = await req(`/motion-api/super-agent/files?chatId=${encodeURIComponent(chatG2.id)}&query=color`);
+  assert.equal(isolatedG2FilesRes.status, 200);
+  const isolatedG2FilesJson = await isolatedG2FilesRes.json() as { items: any[] };
+  assert.deepEqual(isolatedG2FilesJson.items, [], 'uploads from another conversation must not leak into /files');
+
   // 3. Index and read files/folders under a registered pre-chat workingDir
   const workDir = path.join(store.directory, 'custom-repo');
   await mkdir(path.join(workDir, 'docs'), { recursive: true });
@@ -3592,8 +3645,26 @@ test('workspace previews stream large models and resolve companions within the s
     const response = await req(companion.pathname + companion.search);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), mime);
+    if (/^(?:video|audio)\//.test(mime) || (mime.startsWith('image/') && mime !== 'image/svg+xml')) {
+      assert.equal(response.headers.get('content-security-policy'), null, `inline passive media ${name} should not be sandboxed`);
+    } else {
+      assert.equal(response.headers.get('content-security-policy'), "default-src 'none'; sandbox", `non-media ${name} keeps sandbox CSP`);
+    }
     assert.equal(await response.text(), name);
   }
+  await writeFile(path.join(root, 'model/icon.svg'), '<svg/>');
+  const svgUrl = new URL(meta.previewUrl, 'http://localhost');
+  svgUrl.searchParams.set('path', 'model/icon.svg');
+  const svgRes = await req(svgUrl.pathname + svgUrl.search);
+  assert.equal(svgRes.status, 200);
+  assert.equal(svgRes.headers.get('content-security-policy'), "default-src 'none'; sandbox");
+
+  const mp4DownloadUrl = new URL(meta.previewUrl, 'http://localhost');
+  mp4DownloadUrl.searchParams.set('path', 'model/clip.mp4');
+  mp4DownloadUrl.searchParams.set('download', '1');
+  const mp4DownloadRes = await req(mp4DownloadUrl.pathname + mp4DownloadUrl.search);
+  assert.equal(mp4DownloadRes.status, 200);
+  assert.equal(mp4DownloadRes.headers.get('content-security-policy'), "default-src 'none'; sandbox");
   const outside = path.join(store.directory, 'outside');
   await mkdir(outside);
   await writeFile(path.join(outside, 'private.bin'), 'private');
@@ -8007,6 +8078,7 @@ test('a Pilot turn ends with one delivery card: build placeholders go, unvalidat
     const active: any = {
       chat: loaded, runtimeId: 'pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
       inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      timing: new TurnTiming(),
       turnStartedAt: now, holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
       deliveredGameRevisions: new Map(Object.entries(delivered)),
       writtenGameCodeIds: new Set(Object.keys(delivered).filter(id => !revalidate.includes(id))),
@@ -8147,6 +8219,7 @@ test('SuperAgentConversations pins Shelf-backed game delivery artifacts to disti
         stage: 'running',
         turnIndex: 1,
         isResume: false,
+        timing: new TurnTiming(),
         turnStartedAt: Date.now(),
         holdToken: '',
         writes: Promise.resolve(),
@@ -8221,6 +8294,7 @@ test('a Pilot game whose delivery fails ends its turn unfinished: no starter or 
     const active: any = {
       chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
       inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      timing: new TurnTiming(),
       turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
     };
     const extractTool = (service as unknown as {
@@ -8290,6 +8364,7 @@ test('a Pilot turn the user stops leaves its undelivered game unfinished without
     const active: any = {
       chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
       inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 1, isResume: false,
+      timing: new TurnTiming(),
       turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
     };
     const extractTool = (service as unknown as {
@@ -8357,6 +8432,7 @@ test('an edit that leaves an already playable game not ready ends with an unfini
         const active: any = {
           chat: loaded, runtimeId: 'service:pilot', stopped: false, deleted: false, timer: setTimeout(() => {}, 60_000),
           inFlightTools: new Set(), approvals: new Map(), stage: 'running', turnIndex: 2, isResume: false,
+          timing: new TurnTiming(),
           turnStartedAt: Date.now(), holdToken: '', writes: Promise.resolve(), done: Promise.resolve(), finish: () => {},
           deliveredGameRevisions: new Map([[gameId, scenario.delivered]]),
           writtenGameCodeIds: new Set([gameId]),

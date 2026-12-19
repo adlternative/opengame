@@ -1,8 +1,33 @@
+/* The creation home and media studios share the top lighting, independent of the studio floor. */
+@media (forced-colors: none) {
+  .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]),
+  .om-sa-stream:has(.om-sa-home) {
+    --guide-reflection: color-mix(in srgb, var(--motion-creation-home-video-glow) 78%, var(--motion-creative-video));
+    --guide-corner-strength: 50%;
+    --studio-corner-light:
+      radial-gradient(ellipse 10% 24% at 101% 0%,
+        color-mix(in srgb, var(--motion-creation-home-video-glow) var(--guide-corner-strength), transparent) 8%,
+        color-mix(in srgb, var(--guide-reflection) 26%, transparent) 44%, transparent 91%),
+      radial-gradient(ellipse 12% 50% at 102% 8%,
+        color-mix(in srgb, var(--guide-reflection) 21%, transparent) 6%,
+        color-mix(in srgb, var(--guide-reflection) 11%, transparent) 52%, transparent 96%);
+    --studio-overhead-light:
+      linear-gradient(108deg, transparent 14%,
+        color-mix(in srgb, var(--motion-creative-video) 15%, transparent) 26%,
+        color-mix(in srgb, var(--motion-creation-home-video-glow) 28%, transparent) 32%, transparent 43%);
+  }
+
+  [data-theme="paper"] .om-assets-page:is([data-image-dock="true"], [data-create-video-layout]),
+  [data-theme="paper"] .om-sa-stream:has(.om-sa-home) {
+    --guide-corner-strength: 24%;
+  }
+}
+
 /* Shared catalogue filtering: template and brand discovery consume one recipe. */
-[data-motion-studio] .om-gallery-filter { --filter-gutter: var(--motion-space-16); width: 640px; max-width: calc(100vw - var(--motion-space-24)); max-height: var(--available-height); padding: 0; overflow: hidden; background: var(--motion-raised); color: var(--motion-text); border: 1px solid var(--motion-border); border-radius: var(--motion-radius-xl); }
+[data-motion-studio] .om-gallery-filter { --filter-gutter: var(--motion-space-16); width: 640px; max-width: calc(100vw - var(--motion-space-24)); max-height: var(--available-height); padding: 0; overflow: hidden; background: var(--motion-floating-surface); color: var(--motion-text); border: 1px solid var(--motion-border); border-radius: var(--motion-radius-xl); }
 [data-motion-studio] .om-gallery-filter-trigger { position: relative; }
-[data-motion-studio] .om-gallery-sort { flex: none; height: var(--motion-control); padding-block: 0; background: var(--motion-panel); font-weight: var(--motion-weight-regular); white-space: nowrap; }
-[data-motion-studio] .om-gallery-dropdown { flex: none; display: inline-flex; align-items: center; justify-content: space-between; gap: var(--motion-space-8); height: var(--motion-control); min-height: var(--motion-control); max-width: 100%; padding: 0 var(--motion-space-12); border-radius: var(--motion-radius-md); background: var(--motion-panel); font-weight: var(--motion-weight-regular); white-space: nowrap; }
+[data-motion-studio] .om-gallery-sort { flex: none; height: var(--motion-control); padding-block: 0; background: var(--design-card); font-weight: var(--motion-weight-regular); white-space: nowrap; }
+[data-motion-studio] .om-gallery-dropdown { flex: none; display: inline-flex; align-items: center; justify-content: space-between; gap: var(--motion-space-8); height: var(--motion-control); min-height: var(--motion-control); max-width: 100%; padding: 0 var(--motion-space-12); border-radius: var(--motion-radius-md); background: var(--design-card); font-weight: var(--motion-weight-regular); white-space: nowrap; }
 [data-motion-studio] .om-gallery-dropdown > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 [data-motion-studio] .om-gallery-sort > svg,
 [data-motion-studio] .om-gallery-dropdown > svg { flex: none; color: var(--motion-muted); }
@@ -13,7 +38,7 @@
 [data-motion-studio] .om-gallery-filter-body { display: flex; height: 300px; max-height: max(100px, calc(var(--available-height) - 126px)); min-height: 0; }
 [data-motion-studio] .om-gallery-filter-tabs { display: flex; flex-direction: column; align-items: stretch; flex: 0 0 152px; gap: var(--motion-space-4); padding: var(--motion-space-12) var(--motion-space-8); border-radius: 0; border-right: 1px solid var(--motion-border); background: var(--motion-panel); overflow-y: auto; overscroll-behavior: contain; }
 [data-motion-studio] .om-gallery-filter-tab { display: flex; justify-content: space-between; gap: var(--motion-space-6); flex: none; width: 100%; height: auto; min-height: var(--motion-control); padding: var(--motion-space-8) var(--motion-space-10); border-radius: var(--motion-radius-md); white-space: normal; text-align: left; font-size: var(--motion-text-sm); color: var(--motion-muted); }
-[data-motion-studio] .om-gallery-filter-tab[aria-selected=true] { background: var(--motion-hover); color: var(--motion-strong); }
+[data-motion-studio] .om-gallery-filter-tab[aria-selected=true] { background: light-dark(var(--motion-hover), var(--motion-chrome-active)); color: var(--motion-strong); }
 [data-motion-studio] .om-gallery-filter-panel { flex: 1; min-width: 0; padding: var(--motion-space-16) var(--filter-gutter); overflow-y: auto; overscroll-behavior: contain; }
 [data-motion-studio] .om-gallery-filter-panel[hidden] { display: none; }
 [data-motion-studio] .om-gallery-facet-header { display: flex; align-items: center; justify-content: space-between; gap: var(--motion-space-8); margin-bottom: var(--motion-space-12); font-size: var(--motion-text-md); }

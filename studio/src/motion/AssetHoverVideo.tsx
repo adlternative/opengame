@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSkillPreview } from './useSkillPreview';
 
-/** A temporary, silent player layered over the retained gallery poster. */
-export function AssetHoverVideo({ src, className = 'om-asset-hover-video' }: { src: string; className?: string }) {
+/** Silent hover playback with an optional fallback for previews without a poster. */
+export function AssetHoverVideo({ src, className = 'om-asset-hover-video', fallback }: {
+  src: string;
+  className?: string;
+  fallback?: ReactNode;
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false), [failed, setFailed] = useState(false);
   const videoSource = useSkillPreview(src, !failed, setFailed);
@@ -26,6 +30,7 @@ export function AssetHoverVideo({ src, className = 'om-asset-hover-video' }: { s
       element.load();
     };
   }, [videoSource, failed]);
+  if (failed && fallback) return fallback;
   return <video ref={video} className={className} muted loop playsInline preload="auto" aria-hidden="true"
     data-playing={playing && !failed || undefined}
     style={{

@@ -1,5 +1,5 @@
 import { Button } from 'open-design-ui/button';
-import { Fragment, useState, type MouseEvent } from 'react';
+import { Fragment, useEffect, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
@@ -39,6 +39,11 @@ const STRATEGY_VARIANT = {
 } as const;
 
 const COLLAPSED_STORAGE_KEY = 'openmotion.sidebar-upgrade.collapsed';
+const AUTO_COLLAPSE_DELAY_MS = 60_000;
+
+// The sidebar can remount during navigation. Only a page reload resets this choice.
+type CreateCardMode = 'pending' | 'collapsed' | 'expanded';
+let createCardMode: CreateCardMode = 'pending';
 
 function readCollapsed(): boolean {
   try {
@@ -70,15 +75,19 @@ export function SidebarUpgradeCard({
   trackingPage,
   onCheckout,
   visible = true,
+  isCreatePage = false,
 }: {
   trackingPage: CreativePage;
   onCheckout?: (entryId: string) => void;
+  isCreatePage?: boolean;
   /** False while the docked sidebar holding the card is collapsed (still mounted, but not shown). */
   visible?: boolean;
 }) {
   const { locale, t } = useI18n();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [manuallyCollapsed, setManuallyCollapsed] = useState(readCollapsed);
+  const [createMode, setCreateMode] = useState(createCardMode);
+  const collapsed = manuallyCollapsed || (isCreatePage && createMode === 'collapsed');
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'header_pricing', undefined, { enabled: !onCheckout });
   const campaign = useBlackFridayActive();
   const { account } = useAccountSummary();
@@ -102,12 +111,22 @@ export function SidebarUpgradeCard({
   const hidden = isUltraPlan && billingInterval !== 'month';
   const isYearEndActive = campaign;
 
-  const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+  useEffect(() => {
+    if (!isCreatePage || hidden || manuallyCollapsed || createMode !== 'pending') return;
+    const timer = window.setTimeout(() => {
+      createCardMode = 'collapsed';
+      setCreateMode(createCardMode);
+    }, AUTO_COLLAPSE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [isCreatePage, hidden, manuallyCollapsed, createMode]);
+
+  const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const href = handoff
-    ? campaignPricingHref(locale, source, entryId, true, binding)
+    ? campaignPricingHref(locale, source, entryId, true, { ...binding, studioId: 'sidebar' })
     : campaignPricingUrl(locale, source, entryId, {
-        studioId: 'header',
+        studioId: 'sidebar',
         modality: 'all',
+        account,
       });
 
   // Annual-first strategy:
@@ -132,16 +151,16 @@ export function SidebarUpgradeCard({
   const heading = (() => {
     switch (strategy) {
       case 'annual-max':
-        return isYearEndActive ? t('Upgrade to Annual Ultra · 60% Off') : t('Upgrade to Annual Ultra');
+        return t('Upgrade to Annual Ultra');
       case 'annual-pro':
-        return isYearEndActive ? t('Upgrade to Annual Max · 50% Off') : t('Upgrade to Annual Max');
+        return t('Upgrade to Annual Max');
       case 'annual-low':
-        return isYearEndActive ? t('Upgrade to Annual Pro · 40% Off') : t('Upgrade to Annual Pro');
+        return t('Upgrade to Annual Pro');
       case 'non-annual-paid':
-        return isYearEndActive ? t('Switch to Annual · Up to 60% Off') : t('Switch to Annual');
+        return t('Switch to Annual');
       case 'non-annual-free':
       default:
-        return isYearEndActive ? t('Go Annual · Up to 60% Off') : t('Upgrade to Annual');
+        return t('Upgrade Plan');
     }
   })();
 
@@ -150,7 +169,7 @@ export function SidebarUpgradeCard({
       case 'annual-max':
         return isYearEndActive
           ? [
-              t('**Annual 60% off** · from $200/mo'),
+              t('**From $200/mo** · up to $8,000/mo pool'),
               t('**Nano Banana 3 4K & HappyWan** unlimited'),
               t('**High-speed queue** & max concurrency'),
             ]
@@ -164,7 +183,7 @@ export function SidebarUpgradeCard({
           ? [
               t('**Nano Banana 3 2K & HappyWan** unlimited'),
               t('**High-speed queue** & larger monthly pool'),
-              t('**Annual 50% off** · prorated upgrade'),
+              t('**Prorated upgrade** · pay only the difference'),
             ]
           : [
               t('**Nano Banana 3 2K & HappyWan** unlimited'),
@@ -176,7 +195,7 @@ export function SidebarUpgradeCard({
           ? [
               t('**10 flagships unlimited** up to 365 days'),
               t('**Unlock high-speed queue** & HD output'),
-              t('**Annual 40% off** · prorated upgrade'),
+              t('**Prorated upgrade** · pay only the difference'),
             ]
           : [
               t('**10 flagships unlimited** up to 365 days'),
@@ -184,29 +203,23 @@ export function SidebarUpgradeCard({
               t('**Images, video, SFX & 3D** accelerated'),
             ];
       case 'non-annual-paid':
-        return isYearEndActive
-          ? [
-              t('**Save up to 60%** with annual billing'),
-              t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
-              t('**High-speed queue** on Pro & above'),
-            ]
-          : [
-              t('**Save more** with annual billing'),
-              t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
-              t('**High-speed queue** on Pro & above'),
-            ];
+        return [
+          t('**Lock in annual pricing** · prorated credit'),
+          t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
+          t('**High-speed queue** on Pro & above'),
+        ];
       case 'non-annual-free':
       default:
         return isYearEndActive
           ? [
               t('**Nano Banana 3 & HappyWan** up to 365d unlimited'),
               t('**10 flagships unlimited** for art, video & 3D'),
-              t('**Annual up to 60% off** · Go from $7/mo'),
+              t('**Go from $7/mo** · instant cloud access'),
             ]
           : [
-              t('**Images, video, SFX & 3D** in one annual plan'),
+              t('**Images, video, SFX & 3D** in one plan'),
               t('**High-speed queue** on Pro & above'),
-              t('**Save more** with annual billing'),
+              t('**Go from $7/mo** · save more annually'),
             ];
     }
   })();
@@ -220,10 +233,10 @@ export function SidebarUpgradeCard({
       case 'annual-low':
         return t('Upgrade to Annual Pro');
       case 'non-annual-paid':
-        return isYearEndActive ? t('Upgrade to Annual · 60% Off') : t('Switch to Annual');
+        return t('Switch to Annual');
       case 'non-annual-free':
       default:
-        return isYearEndActive ? t('Claim Annual 60% Off') : t('View annual plans');
+        return isYearEndActive ? t('Upgrade Now') : t('View Plans');
     }
   })();
 
@@ -252,10 +265,11 @@ export function SidebarUpgradeCard({
       ...templateTrackingIds(),
     });
     event.currentTarget.href = handoff
-      ? campaignPricingHref(locale, source, clickedEntryId, true, { ...binding, persistAuthContext: true })
+      ? campaignPricingHref(locale, source, clickedEntryId, true, { ...binding, persistAuthContext: true, studioId: 'sidebar' })
       : campaignPricingUrl(locale, source, clickedEntryId, {
-          studioId: 'header',
+          studioId: 'sidebar',
           modality: 'all',
+          account,
           ...(cloudWeb ? { persistAuthContext: true } : {}),
         });
     const report = (destination: UpgradeDestination) =>
@@ -267,18 +281,19 @@ export function SidebarUpgradeCard({
         interaction_method: method,
       });
     if (cloudWeb) report('landing_pricing');
-    else routeUpgradeClick(event, source, clickedEntryId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
+    else routeUpgradeClick(event, source, clickedEntryId, { context: { studioId: 'sidebar', modality: 'all', ...readActiveTemplateAttribution() }, report });
     // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
     window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   }
 
   // Collapsing is a layout preference outside the upgrade funnel, so it is not tracked.
   function toggleCollapsed() {
-    setCollapsed(prev => {
-      const next = !prev;
-      saveCollapsed(next);
-      return next;
-    });
+    if (collapsed && isCreatePage) {
+      createCardMode = 'expanded';
+      setCreateMode(createCardMode);
+    }
+    setManuallyCollapsed(!collapsed);
+    saveCollapsed(!collapsed);
   }
 
   const metaBadge = badgeText ? (
@@ -391,7 +406,6 @@ export function SidebarUpgradeCard({
         }}
       >
         <span>{ctaLabel}</span>
-        <RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />
       </a>
     </section>
   );

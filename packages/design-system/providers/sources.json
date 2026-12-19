@@ -9,6 +9,12 @@
     "version": "1.102.0",
     "license": "lobe-icons-LICENSE.txt"
   },
+  "modelIcons": {
+    "package": "@lobehub/icons-static-svg",
+    "version": "1.107.0",
+    "revision": "979a584b5e04a0354532c3ec296092ce57d9a9c9",
+    "license": "lobe-icons-LICENSE.txt"
+  },
   "cherry": {
     "repository": "https://github.com/CherryHQ/cherry-studio",
     "revision": "d7e53eaf196dc86343c20779f86a0f90f6f8d498",
@@ -276,6 +282,10 @@
       "source": "lobe",
       "path": "packages/static-svg/icons/xiaomimimo.svg"
     },
+    "xiaomi-mark.svg": {
+      "source": "xiaomi",
+      "path": "svg.logo__mi"
+    },
     "zai.svg": {
       "source": "lobe",
       "path": "packages/static-svg/icons/zai.svg"
@@ -372,9 +382,25 @@
       "source": "lobe",
       "path": "packages/static-svg/icons/trae-color.svg"
     },
+    "models/chatglm-color.svg": {
+      "source": "modelIcons",
+      "path": "icons/chatglm-color.svg"
+    },
+    "models/hunyuan-color.svg": {
+      "source": "modelIcons",
+      "path": "icons/hunyuan-color.svg"
+    },
+    "models/muse-color.svg": {
+      "source": "modelIcons",
+      "path": "icons/muse-color.svg"
+    },
     "models/sandai.svg": {
       "source": "sandai",
       "path": "migrated/assets/svg/favicon.svg"
+    },
+    "models/happywan.svg": {
+      "source": "happywan",
+      "path": "icon.svg"
     }
   },
   "readmeModelMarks": {
@@ -383,9 +409,19 @@
     "version": "1.102.0",
     "license": "lobe-icons-LICENSE.txt"
   },
+  "xiaomi": {
+    "url": "https://www.mi.com/global/",
+    "retrieved": "2026-12-16",
+    "note": "Static MI mark from the site header, excluding the animated home glyph."
+  },
   "sandai": {
     "url": "https://sand.ai/migrated/assets/svg/favicon.svg",
     "retrieved": "2026-12-07",
     "note": "Official Sand AI site icon, unmodified"
+  },
+  "happywan": {
+    "url": "https://www.happywan.com/icon.svg",
+    "retrieved": "2026-12-10",
+    "note": "Official HappyWan site icon, unmodified"
   }
 }

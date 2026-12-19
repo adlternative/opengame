@@ -33,6 +33,29 @@
   content: none;
 }
 
+.bannerColdReveal {
+  animation: bfBannerColdReveal 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes bfBannerColdReveal {
+  from {
+    max-height: 0;
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    max-height: 240px;
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bannerColdReveal {
+    animation: none;
+  }
+}
+
 .content {
   display: flex;
   flex-wrap: nowrap;

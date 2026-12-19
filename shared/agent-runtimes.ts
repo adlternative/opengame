@@ -163,7 +163,7 @@ export type AgentRunEvent =
       durationMs?: number;
     }
   | { type: 'artifact.upsert'; artifact: Partial<SuperAgentArtifact> }
-  | { type: 'turn.completed' }
+  | { type: 'turn.completed'; modelDurationMs?: number }
   | { type: 'turn.failed'; error: string };
 
 export type AgentToolCallRequest = {

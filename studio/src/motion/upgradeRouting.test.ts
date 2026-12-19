@@ -329,3 +329,21 @@ it('opens the cloud handoff for a signed-in click instead of the local subscript
   expect(request).not.toHaveBeenCalled();
   expect(report).toHaveBeenCalledExactlyOnceWith('amr_plans');
 });
+
+it('does not double-navigate to Pricing when setting opener on the opened cloud handoff tab throws under COOP', async () => {
+  setCachedCloudDisklessMode(true);
+  setMotionSignedIn(true);
+  const coopWindow = Object.defineProperty({}, 'opener', {
+    set() {
+      throw new DOMException('Blocked a frame with origin from accessing a cross-origin frame.', 'SecurityError');
+    },
+  });
+  vi.mocked(window.open).mockReturnValue(coopWindow as Window);
+  const report = vi.fn();
+  const pricing = campaignPricingUrl('zh-CN', 'opengame_studio_free_gate', entryId, { studioId: 'game', modality: 'image' });
+  routeUpgradeClick(clickOn(pricing), 'opengame_studio_free_gate', entryId, { context: { studioId: 'game', modality: 'image' }, report });
+  await flush();
+  expect(window.open).toHaveBeenCalledOnce();
+  expect(assign).not.toHaveBeenCalled();
+  expect(report).toHaveBeenCalledExactlyOnceWith('amr_plans');
+});

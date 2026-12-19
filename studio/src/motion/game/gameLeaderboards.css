@@ -118,7 +118,7 @@
 }
 
 .om-game-boards-subchip:hover {
-  background: color-mix(in srgb, var(--motion-text) 12%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 12%, transparent), var(--motion-hover));
 }
 
 .om-game-boards-subchip[aria-pressed='true'] {
@@ -509,7 +509,7 @@
 }
 
 .om-game-board-secondary-action:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
 }
 
 .om-game-board-secondary-action:focus-visible {

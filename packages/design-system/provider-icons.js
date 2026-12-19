@@ -83,6 +83,9 @@ export const providerIcons = Object.freeze({
     "file": "providers/anthropic.svg",
     "monochrome": true
   },
+  "claude": {
+    "file": "providers/claude-color.svg"
+  },
   "claude-code": {
     "file": "providers/claudecode-color.svg"
   },
@@ -218,7 +221,7 @@ export const providerIcons = Object.freeze({
   },
   "mimo": {
     "file": "providers/xiaomimimo.svg",
-    "monochrome": true
+    "markFile": "providers/xiaomi-mark.svg"
   },
   "zai": {
     "file": "providers/zai.svg"
@@ -229,6 +232,9 @@ export const providerIcons = Object.freeze({
   "fal": {
     "file": "providers/fal-color.svg"
   },
+  "glm": { "file": "providers/models/chatglm-color.svg" },
+  "hunyuan": { "file": "providers/models/hunyuan-color.svg" },
+  "muse": { "file": "providers/models/muse-color.svg" },
   "bytedance": { "file": "providers/models/bytedance-color.svg" },
   "alibaba": { "file": "providers/models/alibaba-color.svg" },
   "google": { "file": "providers/models/google-color.svg" },
@@ -237,6 +243,7 @@ export const providerIcons = Object.freeze({
   "suno": { "file": "providers/models/suno.svg", "monochrome": true },
   "elevenlabs": { "file": "providers/models/elevenlabs.svg", "monochrome": true },
   "sandai": { "file": "providers/models/sandai.svg" },
+  "happywan": { "file": "providers/models/happywan.svg" },
   "atlascloud": {
     "file": "providers/atlascloud.svg"
   },
@@ -287,11 +294,14 @@ export function modelBrandId(modelId) {
   const id = path.split('/').pop() || '';
   /** @type {Array<[RegExp, string]>} */
   const families = [
+    [/^(?:gpt-[\d.]+-)?codex(?:-|$)/, 'codex'],
     [/^(?:gpt[-.]|o[1-9](?:-|$)|chatgpt-|dall-e|text-embedding-|whisper-)/, 'openai'],
-    [/^claude(?:-|$)/, 'anthropic'], [/^gemini(?:-|$)/, 'gemini'],
+    [/^claude(?:-|$)/, 'claude'], [/^gemini(?:-|$)/, 'gemini'],
     [/^deepseek(?:-|$)/, 'deepseek'], [/^qwen(?:[0-9.-]|$)/, 'qwencloud'],
     [/^kimi(?:-|$)/, 'kimi'], [/^moonshot(?:-|$)/, 'moonshot'],
-    [/^grok(?:-|$)/, 'grok'], [/^glm(?:-|$)/, 'zhipu'],
+    [/^grok(?:-|$)/, 'grok'], [/^(?:chat)?glm(?:[0-9.-]|$)/, 'glm'],
+    [/^mimo(?:-|$)/, 'mimo'], [/^muse(?:-|$)/, 'muse'],
+    [/^(?:hunyuan(?:[0-9.-]|$)|hy\d)/, 'hunyuan'], [/^step(?:-|$)/, 'stepfun'],
     [/^(?:mistral|codestral|magistral)(?:-|$)/, 'mistral'], [/^minimax(?:-|$)/, 'minimax'],
   ];
   return families.find(([pattern]) => pattern.test(id))?.[1];
@@ -304,7 +314,8 @@ const mediaFamilies = [
   [/^(?:google\/)?nano-banana(?:[-/.]|$)/, 'nano-banana'],
   [/^(?:google\/)?veo(?:[-/.0-9]|$)/, 'google'],
   [/^(?:fal-ai\/)?flux(?:[-/.]|$)/, 'flux'],
-  [/^(?:fal-ai\/)?wan(?:[-/.0-9]|$)/, 'alibaba'],
+  [/^(?:(?:fal-ai|alibaba)\/)?happy-?wan(?:[-/.0-9]|$)/, 'happywan'],
+  [/^(?:(?:fal-ai|alibaba)\/)?wan(?:[-/.0-9]|$)/, 'alibaba'],
   [/^suno(?:[-/]|$)/, 'suno'],
   [/^elevenlabs(?:[-/]|$)/, 'elevenlabs'],
   [/^(?:sand-?ai\/)?magi(?:[-/.0-9]|$)/, 'sandai'],

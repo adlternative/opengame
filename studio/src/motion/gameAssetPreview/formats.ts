@@ -1,4 +1,5 @@
 import type { PreviewKind } from '../../../../shared/game-asset-preview';
+import { gameFetch } from '../../gameHostBoundary/api';
 export { detectGameAssetPreview, type PreviewKind } from '../../../../shared/game-asset-preview';
 
 export type GameAssetPreviewProps = {
@@ -25,8 +26,8 @@ export function companionPath(path: string, reference: string) {
   return segments.join('/');
 }
 
-export async function readPreviewBytes(url: string | URL, signal: AbortSignal, limit: number) {
-  const response = await fetch(url, { signal, redirect: 'error', mode: 'same-origin' });
+export async function readPreviewBytes(url: string | URL | Response, signal: AbortSignal, limit: number) {
+  const response = url instanceof Response ? url : await gameFetch(url, { signal, redirect: 'error', mode: 'same-origin' });
   if (!response.ok || !response.body) throw new Error('Could not load file');
   const reader = response.body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];

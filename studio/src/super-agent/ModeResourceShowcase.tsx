@@ -1,24 +1,17 @@
+import { embeddedEditors } from '../gameHostBoundary/editor';
 import { useGameGallery } from '../motion/game/useGameGallery';
 import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useTrialPlayIntent } from '../motion/game/useTrialPlayIntent';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
-import { brandCatalogFile, type BrandCatalog } from '../../../shared/brand-catalog';
 import type { GalleryTemplate } from '../../../shared/catalog';
-import {
-  designRoutes,
-  designScenarios,
-  isDesignScenario,
-  type DesignSkillSummary,
-  type DesignTemplateSummary,
-} from '../../../shared/design-project';
+import { designScenarios, isDesignScenario } from '../../../shared/design-project';
 import { galleryGenreId, galleryGenres } from '../../../shared/game-gallery';
 import { gameTagLabel } from '../../../shared/game-tags';
 import { gameGenres, type GameCard } from '../../../shared/game-contract';
-import type { Modality } from '../../../shared/gateway';
 import type { SuperAgentDesignModuleId, SuperAgentModeId, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -29,16 +22,14 @@ import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { MotionEditorLink } from '../motion/MotionEditorLink';
 import { useI18n } from '../i18n/I18n';
-import { useNearViewport } from '../hooks/useNearViewport';
-import { AssetHoverVideo } from '../motion/AssetHoverVideo';
+import { MoneyGameCoverGallery, useGameHeroPlayback } from './GameHeroCovers';
 import { HorizontalRail } from '../motion/HorizontalRail';
-import { GameModeIcon } from '../../../packages/design-system/react/GameModeIcon';
 import { GamepadIcon } from '../icons/GamepadIcon';
 import { RemixIcon } from '../icons/RemixIcons';
 import { groupBrandSeries, rankDiscoverySeries } from '../motion/brandStoryData';
-import { cinemaTemplates } from '../motion/cinemaTemplates';
+import { cinemaTemplates, type CinemaTemplate } from '../motion/cinemaTemplates';
 import { gptImageStory, seedanceStory } from '../motion/exploreModelStories';
-import { GameCommunityFeed } from '../motion/game/GameCommunityFeed';
+import { lazyWithChunkReload } from '../utils/chunkReload';
 import { startDirectAccountSignIn } from '../motion/directSignIn';
 import { GameAssets3D } from '../motion/game/GameAssets3D';
 import { ChipRail } from '../motion/game/ChipRail';
@@ -48,7 +39,16 @@ import { reportCreativeClick } from '../motion/exploreTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
-import { clearCommunityTabRequest, consumeCommunityTabRequest, hasUnseenCommunityItems } from '../motion/game/gameCommunityFeedData';
+import {
+  clearCommunityTabRequest,
+  consumeCommunityTabRequest,
+  hasUnseenCommunityItemsHint,
+  markCommunityTabVisited,
+} from '../motion/game/gameCommunityNavigation';
+
+const LazyGameCommunityFeed = lazyWithChunkReload(() =>
+  import('../motion/game/GameCommunityFeed').then(m => ({ default: m.GameCommunityFeed })),
+);
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { GameLeaderboards } from '../motion/game/GameLeaderboards';
@@ -90,14 +90,6 @@ import {
 
 import { newTrackingId, optionId as optionFilter } from '../motion/reporting';
 import { gamePreviewUrl } from '../motion/game/gamePreviewUrl';
-import moneyBallMatchArt from '../../../templates/games/ball-match/cover.webp';
-import moneyBlockBlastArt from '../motion/game/hero-art/money-block-blast.webp';
-import moneyCatchFishArt from '../../../templates/games/catch-fish/cover.webp';
-import moneyCatchGooseArt from '../motion/game/hero-art/money-catch-goose-3d.webp';
-import moneyCatchPiggyArt from '../../../templates/games/catch-piggy/cover.webp';
-import moneyScrewPuzzleArt from '../motion/game/hero-art/money-screw-puzzle.webp';
-import moneySnowDashArt from '../../../templates/games/snow-dash-runner/cover.webp';
-import moneyTileStackArt from '../motion/game/hero-art/money-tile-stack.webp';
 import epicBlackMythWukongArt from '../motion/game/hero-art/black-myth-wukong.webp';
 import epicForzaHorizon5Art from '../motion/game/hero-art/forza-horizon-5.webp';
 import epicGtaViArt from '../motion/game/hero-art/gta-vi.webp';
@@ -106,6 +98,24 @@ import epicSeaOfStarsArt from '../motion/game/hero-art/sea-of-stars.webp';
 import epicSilksongArt from '../motion/game/hero-art/silksong.webp';
 import epicZeldaArt from '../motion/game/hero-art/zelda.webp';
 import lunarRef from '../motion/scene-art/apollo-11.webp';
+import { PromptStarterCard } from './PromptStarterCard';
+import landingPageArt from '../scenario/stage-art/design-landing-page.webp';
+import chartArt from '../scenario/stage-art/gemini-brief.webp';
+import editorialArt from '../scenario/stage-art/design-embed-images.webp';
+import fitnessArt from '../motion/scene-art/image-curated-fencers.webp';
+import walletArt from '../scenario/stage-art/inf-home-page.webp';
+import travelArt from '../motion/scene-art/komona-sunset.webp';
+import pitchArt from '../scenario/stage-art/design-promo-video.webp';
+import briefArt from '../scenario/stage-art/design-brief.webp';
+import launchArt from '../scenario/stage-art/motion-social.webp';
+import reportArt from '../scenario/stage-art/motion-brief.webp';
+import priceArt from '../scenario/stage-art/bf-detail-page.webp';
+import metricsArt from '../scenario/stage-art/gemini-code-animation.webp';
+import cohortArt from '../scenario/stage-art/gemini-social.webp';
+import particleArt from '../motion/scene-art/video-vfx-liquid.webp';
+import shaderArt from '../scenario/stage-art/gemini-stills.webp';
+import posterArt from '../motion/scene-art/image-curated-powder.webp';
+import campaignArt from '../scenario/stage-art/bf-social.webp';
 import speakerRoomRef from '../motion/scene-art/speaker-room.webp';
 import speakerStudioRef from '../motion/scene-art/speaker-studio.webp';
 import { sceneExamples } from '../motion/sceneShowcase';
@@ -114,7 +124,6 @@ import { templateCollectionFacets, templatesInCollection, type TemplateCollectio
 import { aiTechnologyIndustry, purposeOrder } from '../motion/templateDiscoveryTaxonomy';
 import { useCoveredTemplates } from '../motion/useCoveredTemplates';
 import {
-  canChoosePlayableAd,
   designScenarioOptionsPatch,
   RESEARCH_FORMAT_CHOICES,
   visualizationOptionsPatch,
@@ -126,6 +135,8 @@ import {
 } from './ModeComposerControls';
 import { resourceDisplaySubtitle, resourceDisplayTitle, resourceIcon, resourceKey, type ResourceCategoryTab } from './ResourcePickerDialog';
 import { fetchWorkspaceResources, subscribeSuperAgentCacheOwner, superAgentCacheOwner } from './superAgentClient';
+import { designSkillToAttachment, loadPublicDesignTemplates } from './composerCatalog';
+import { PAGE_BATCH_SIZE, useWorkspaceResourceList } from './useWorkspaceResourceList';
 import { PublishTargets } from './PublishTargets';
 import { useGameCoverLookahead } from './useGameCoverLookahead';
 
@@ -367,51 +378,51 @@ export const SUPER_AGENT_MODES: readonly SuperAgentModeSpec[] = [
   },
 ];
 
-const DESIGN_MODULE_QUICK_IDEAS: Record<SuperAgentDesignModuleId, readonly { title: string; prompt: string; optionsPatch?: Partial<ModeComposerOptions> }[]> = {
+const DESIGN_MODULE_QUICK_IDEAS: Record<SuperAgentDesignModuleId, readonly { coverUrl: string; title: string; prompt: string; optionsPatch?: Partial<ModeComposerOptions> }[]> = {
   prototype: [
-    { title: 'AI product landing page', prompt: 'Build a responsive AI product landing page with interactive feature switcher, pricing toggle, and customer proof.' },
-    { title: 'Interactive SaaS dashboard', prompt: 'Create a live analytics dashboard with KPI cards, interactive filters, and trend charts.' },
-    { title: 'Editorial studio showcase', prompt: 'Design a kinetic editorial agency portfolio website with bold typography and interactive project previews.' },
+    { coverUrl: landingPageArt, title: 'AI product landing page', prompt: 'Build a responsive AI product landing page with interactive feature switcher, pricing toggle, and customer proof.' },
+    { coverUrl: chartArt, title: 'Interactive SaaS dashboard', prompt: 'Create a live analytics dashboard with KPI cards, interactive filters, and trend charts.' },
+    { coverUrl: editorialArt, title: 'Editorial studio showcase', prompt: 'Design a kinetic editorial agency portfolio website with bold typography and interactive project previews.' },
   ],
   'mobile-app': [
-    { title: 'Fitness coaching app', prompt: 'Prototype a mobile fitness coaching app covering goal setup, weekly plans, workout check-ins and progress review.' },
-    { title: 'Personal finance wallet', prompt: 'Design an iOS personal finance app with account balance, recent transactions, budget rings and quick transfer.' },
-    { title: 'Travel itinerary companion', prompt: 'Create a mobile travel companion app with itinerary timeline, boarding pass card and offline city tips.' },
+    { coverUrl: fitnessArt, title: 'Fitness coaching app', prompt: 'Prototype a mobile fitness coaching app covering goal setup, weekly plans, workout check-ins and progress review.' },
+    { coverUrl: walletArt, title: 'Personal finance wallet', prompt: 'Design an iOS personal finance app with account balance, recent transactions, budget rings and quick transfer.' },
+    { coverUrl: travelArt, title: 'Travel itinerary companion', prompt: 'Create a mobile travel companion app with itinerary timeline, boarding pass card and offline city tips.' },
   ],
   deck: [
-    { title: 'Investor pitch deck', prompt: 'Create an 8-slide investor pitch deck covering problem, solution, traction KPIs, and roadmap with speaker notes.' },
-    { title: 'Quarterly business review', prompt: 'Build a quarterly performance deck with metric comparisons, key milestones, and next-quarter priorities.' },
-    { title: 'Product launch keynote', prompt: 'Design a clean 10-slide keynote presentation announcing a new hardware & AI product with bold visual slides.' },
+    { coverUrl: pitchArt, title: 'Investor pitch deck', prompt: 'Create an 8-slide investor pitch deck covering problem, solution, traction KPIs, and roadmap with speaker notes.' },
+    { coverUrl: briefArt, title: 'Quarterly business review', prompt: 'Build a quarterly performance deck with metric comparisons, key milestones, and next-quarter priorities.' },
+    { coverUrl: launchArt, title: 'Product launch keynote', prompt: 'Design a clean 10-slide keynote presentation announcing a new hardware & AI product with bold visual slides.' },
   ],
   document: [
-    { title: 'One-page designer resume', prompt: 'Draft a one-page resume for a senior product designer with summary, experience, skills and selected work.' },
-    { title: 'Quarterly finance report', prompt: 'Write a two-page quarterly finance report with KPIs, charts and commentary.' },
-    { title: 'Competitor landscape brief', prompt: 'Draft a structured competitor analysis report with positioning matrix and executive summary.' },
+    { coverUrl: briefArt, title: 'One-page designer resume', prompt: 'Draft a one-page resume for a senior product designer with summary, experience, skills and selected work.' },
+    { coverUrl: reportArt, title: 'Quarterly finance report', prompt: 'Write a two-page quarterly finance report with KPIs, charts and commentary.' },
+    { coverUrl: editorialArt, title: 'Competitor landscape brief', prompt: 'Draft a structured competitor analysis report with positioning matrix and executive summary.' },
   ],
   poster: [
-    { title: 'Product launch vertical poster', prompt: 'Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.' },
-    { title: 'Social editorial cover card', prompt: 'Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.' },
-    { title: 'Exhibition & event key visual', prompt: 'Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.' },
+    { coverUrl: posterArt, title: 'Product launch vertical poster', prompt: 'Design a vertical 3:4 launch poster with bold editorial typography, high-contrast focal art, and clear event details.' },
+    { coverUrl: campaignArt, title: 'Social editorial cover card', prompt: 'Create a shareable social cover card with one crisp headline, structured highlights, and clean safe margins.' },
+    { coverUrl: editorialArt, title: 'Exhibition & event key visual', prompt: 'Design a print-ready exhibition poster with geometric grid composition, date/venue metadata, and strong color contrast.' },
   ],
   'web-clone': [
-    { title: 'Clone a SaaS home page', prompt: 'Rebuild a modern developer-tool landing page as clean, responsive, editable HTML with interactive tabs.' },
-    { title: 'Rebuild an editorial blog', prompt: 'Recreate an editorial publication homepage with featured stories, reading list, and dark/light theme.' },
-    { title: 'Responsive pricing page clone', prompt: 'Rebuild a multi-tier pricing page with billing toggle, feature comparison table, and FAQ accordion.' },
+    { coverUrl: walletArt, title: 'Clone a SaaS home page', prompt: 'Rebuild a modern developer-tool landing page as clean, responsive, editable HTML with interactive tabs.' },
+    { coverUrl: editorialArt, title: 'Rebuild an editorial blog', prompt: 'Recreate an editorial publication homepage with featured stories, reading list, and dark/light theme.' },
+    { coverUrl: priceArt, title: 'Responsive pricing page clone', prompt: 'Rebuild a multi-tier pricing page with billing toggle, feature comparison table, and FAQ accordion.' },
   ],
   'live-artifact': [
-    { title: 'Live sales KPI dashboard', prompt: 'Create a live sales dashboard driven by data.json with KPIs, a trend chart and a top-accounts table.' },
-    { title: 'Real-time metrics board', prompt: 'Build an operational telemetry dashboard backed by data.json with live filter chips and status breakdown.' },
-    { title: 'Interactive cohort explorer', prompt: 'Design a retention cohort analysis viewer powered by data.json with date-range and segment controls.' },
+    { coverUrl: chartArt, title: 'Live sales KPI dashboard', prompt: 'Create a live sales dashboard driven by data.json with KPIs, a trend chart and a top-accounts table.' },
+    { coverUrl: metricsArt, title: 'Real-time metrics board', prompt: 'Build an operational telemetry dashboard backed by data.json with live filter chips and status breakdown.' },
+    { coverUrl: cohortArt, title: 'Interactive cohort explorer', prompt: 'Design a retention cohort analysis viewer powered by data.json with date-range and segment controls.' },
   ],
   webgl: [
-    { title: 'Reactive particle hero', prompt: 'Build a WebGL2 hero with a flowing particle field that reacts to the pointer and scroll.' },
-    { title: 'Interactive 3D product stage', prompt: 'Create a WebGL2 interactive 3D showcase with smooth camera orbit, studio lighting, and material presets.' },
-    { title: 'Fluid shader background', prompt: 'Author an interactive GLSL shader canvas with live color palette controls and pointer ripples.' },
+    { coverUrl: particleArt, title: 'Reactive particle hero', prompt: 'Build a WebGL2 hero with a flowing particle field that reacts to the pointer and scroll.' },
+    { coverUrl: speakerRoomRef, title: 'Interactive 3D product stage', prompt: 'Create a WebGL2 interactive 3D showcase with smooth camera orbit, studio lighting, and material presets.' },
+    { coverUrl: shaderArt, title: 'Fluid shader background', prompt: 'Author an interactive GLSL shader canvas with live color palette controls and pointer ripples.' },
   ],
   image: [
-    { title: 'Cinematic product hero', prompt: 'Generate a studio-lit matte ceramic wireless speaker hero visual with warm rim lighting on a dark slate surface.', optionsPatch: { imageScene: 'text-to-image' } },
-    { title: 'Editorial poster artwork', prompt: 'Design a bold editorial campaign visual with dramatic lighting and clean composition.', optionsPatch: { imageScene: 'text-to-image' } },
-    { title: 'Brand campaign visual', prompt: 'Create a cohesive key visual artwork tailored for social launch banners and product thumbnails.', optionsPatch: { imageScene: 'text-to-image' } },
+    { coverUrl: speakerStudioRef, title: 'Cinematic product hero', prompt: 'Generate a studio-lit matte ceramic wireless speaker hero visual with warm rim lighting on a dark slate surface.', optionsPatch: { imageScene: 'text-to-image' } },
+    { coverUrl: posterArt, title: 'Editorial poster artwork', prompt: 'Design a bold editorial campaign visual with dramatic lighting and clean composition.', optionsPatch: { imageScene: 'text-to-image' } },
+    { coverUrl: campaignArt, title: 'Brand campaign visual', prompt: 'Create a cohesive key visual artwork tailored for social launch banners and product thumbnails.', optionsPatch: { imageScene: 'text-to-image' } },
   ],
 };
 
@@ -494,25 +505,6 @@ export const GAME_HERO_TITLES: Record<GameHeroTheme, string> = {
   epic: 'Make your next viral game.',
 };
 
-type MoneyGameCover = { id: string; src: string; genre?: string };
-const MONEY_HERO_COLUMNS: [MoneyGameCover, MoneyGameCover][] = [
-  [
-    { id: 'screw-puzzle', src: moneyScrewPuzzleArt, genre: 'Screw puzzle' },
-    { id: 'ball-match', src: moneyBallMatchArt },
-  ],
-  [
-    { id: 'catch-piggy', src: moneyCatchPiggyArt, genre: 'Match three' },
-    { id: 'tile-stack', src: moneyTileStackArt },
-  ],
-  [
-    { id: 'snow-dash-runner', src: moneySnowDashArt, genre: 'Casual runner' },
-    { id: 'block-blast', src: moneyBlockBlastArt },
-  ],
-  [
-    { id: 'catch-goose-3d', src: moneyCatchGooseArt, genre: 'Hidden objects' },
-    { id: 'catch-fish', src: moneyCatchFishArt },
-  ],
-];
 // Cards play their highlight clip. A build without the published clip shows the still art instead of an empty frame.
 const EPIC_HERO_COVERS = [
   { id: 'silksong', src: epicSilksongArt },
@@ -523,52 +515,6 @@ const EPIC_HERO_COVERS = [
   { id: 'zelda', src: epicZeldaArt },
   { id: 'sea-of-stars', src: epicSeaOfStarsArt },
 ];
-
-function useGameHeroPlayback() {
-  const [stage, setStage] = useState<HTMLDivElement | null>(null);
-  const visible = useNearViewport(stage, '0px');
-  const [playback, setPlayback] = useState<'hidden' | 'still' | 'play'>('hidden');
-  useEffect(() => {
-    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    const syncPlayback = () => {
-      if (document.hidden) setPlayback('hidden');
-      else setPlayback(reducedMotion?.matches ? 'still' : 'play');
-    };
-    syncPlayback();
-    document.addEventListener('visibilitychange', syncPlayback);
-    reducedMotion?.addEventListener('change', syncPlayback);
-    return () => {
-      document.removeEventListener('visibilitychange', syncPlayback);
-      reducedMotion?.removeEventListener('change', syncPlayback);
-    };
-  }, []);
-  return { setStage, playback: visible ? playback : 'hidden' };
-}
-
-function GameHeroHighlight({ id }: { id: string }) {
-  const clip = gamePreviewUrl(`hero-${id}`);
-  return clip ? <AssetHoverVideo src={clip} className="om-sa-game-highlight" /> : null;
-}
-
-function MoneyGameCoverGallery() {
-  const { t } = useI18n();
-  const { setStage, playback } = useGameHeroPlayback();
-  return (
-    <div className="om-sa-game-cover-grid" ref={setStage}>
-      {MONEY_HERO_COLUMNS.map(column => (
-        <div className="om-sa-game-cover-column" key={column[0].id}>
-          {column.map(card => (
-            <figure key={card.id} className="om-sa-game-hero-cover" data-cover-id={card.id}>
-              <img src={card.src} alt="" decoding="async" />
-              {playback === 'play' && <GameHeroHighlight id={card.id} />}
-              {card.genre && <figcaption>{t(card.genre)}</figcaption>}
-            </figure>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
 
 export function EpicGameCoverStage() {
   const { setStage, playback } = useGameHeroPlayback();
@@ -601,13 +547,13 @@ export function findSuperAgentMode(id: string | null): SuperAgentModeSpec | null
   return id ? SUPER_AGENT_MODES.find(item => item.id === id) ?? null : null;
 }
 
-const PAGE_BATCH_SIZE = 24;
-
 type CuratedShowcaseCard = {
   id: string;
   title: string;
   subtitle: string[];
   seconds?: number;
+  cinemaTemplate?: CinemaTemplate;
+  videoScene?: 'video-camera-control' | 'video-multi-shot';
   poster: string;
   posterPosition?: string;
   prompt: string;
@@ -615,7 +561,7 @@ type CuratedShowcaseCard = {
   referenceImage?: CuratedReferenceImage;
 };
 
-function buildImageCardsByCategory(category: string, isZh: boolean): CuratedShowcaseCard[] {
+export function buildImageCardsByCategory(category: string, isZh: boolean): CuratedShowcaseCard[] {
   const gpt: CuratedShowcaseCard[] = gptImageStory.cases.map((item, idx) => {
     const isEdit = item.destination.scene.id === 'image-edit';
     return {
@@ -758,7 +704,7 @@ function buildImageCardsByCategory(category: string, isZh: boolean): CuratedShow
   return [...primary, ...secondary];
 }
 
-function buildCinemaCardsByCategory(
+export function buildCinemaCardsByCategory(
   category: string,
   isZh: boolean,
   modeId?: SuperAgentCreationModeId,
@@ -780,6 +726,7 @@ function buildCinemaCardsByCategory(
       title: copy.title,
       subtitle: [tpl.model.name, tpl.aspect],
       seconds: tpl.duration,
+      cinemaTemplate: tpl,
       poster: tpl.poster,
       prompt: copy.prompt,
       optionsPatch: { ...videoOptionsPatch, videoModelId: tpl.model.id, videoParams: {} },
@@ -809,6 +756,7 @@ function buildCinemaCardsByCategory(
   const videoScenes: CuratedShowcaseCard[] = (['video-camera-control', 'video-multi-shot'] as const).flatMap(sceneKey =>
     sceneExamples[sceneKey].map((ex, idx) => ({
       id: `${sceneKey}-${idx}`,
+      videoScene: sceneKey,
       title: ex.title,
       subtitle: [sceneKey === 'video-camera-control' ? 'Camera control' : 'Multi-shot'],
       poster: ex.poster,
@@ -970,177 +918,6 @@ function ResourceShowcaseThumb({ item, active = true, children }: { item: SuperA
 }
 
 type GameSort = 'relevance' | 'plays' | 'newest';
-
-type ResourceListState =
-  | { status: 'loading' | 'error' }
-  | { status: 'ready'; items: SuperAgentResourceAttachment[]; total: number; nextOffset: number | null; pageError?: boolean };
-
-const loadingResources: ResourceListState = { status: 'loading' };
-
-function designTemplateToAttachment(tpl: DesignTemplateSummary): SuperAgentResourceAttachment {
-  return {
-    id: tpl.id,
-    kind: 'design-template',
-    title: tpl.title,
-    subtitle: `${tpl.scenario} · ${tpl.category}`,
-    scenario: tpl.scenario,
-    previewUrl: tpl.previewUrl,
-    tags: tpl.tags,
-  };
-}
-
-function designSkillToAttachment(skill: DesignSkillSummary): SuperAgentResourceAttachment {
-  return {
-    id: skill.id,
-    kind: 'design-skill',
-    title: skill.title,
-    subtitle: skill.description,
-    previewUrl: designRoutes.catalogSkillCover(skill.id),
-    scenario: skill.scenario ?? undefined,
-    tags: skill.category ? [skill.category] : undefined,
-  };
-}
-
-function brandCatalogEntryToAttachment(entry: BrandCatalog['entries'][number]): SuperAgentResourceAttachment {
-  return {
-    id: `catalog:${entry.id}`,
-    kind: 'brand-kit',
-    title: entry.name,
-    subtitle: `${entry.category} · Official Brand Kit`,
-    previewUrl: brandCatalogFile(entry.id, 'style-cover.svg'),
-    swatches: entry.sample?.colors?.slice(0, 5) ?? entry.colors?.slice(0, 5),
-    tags: entry.tags,
-  };
-}
-
-async function loadPublicDesignTemplates(): Promise<SuperAgentResourceAttachment[]> {
-  const out: SuperAgentResourceAttachment[] = [];
-  let cursor: string | undefined;
-  for (let page = 0; page < 10; page += 1) {
-    const res = await designClient.listTemplates({ limit: 200, cursor });
-    out.push(...res.items.map(designTemplateToAttachment));
-    if (!res.nextCursor) break;
-    cursor = res.nextCursor;
-  }
-  return out;
-}
-
-async function loadPublicBrandKits(signal: AbortSignal): Promise<SuperAgentResourceAttachment[]> {
-  const res = await fetch('/motion-api/brand-kits/catalog', { signal });
-  if (!res.ok) return [];
-  const data = (await res.json()) as Partial<BrandCatalog> | null;
-  const entries = Array.isArray(data?.entries) ? data.entries : [];
-  return entries.map(brandCatalogEntryToAttachment);
-}
-
-function useShowcaseResourceList(kind: 'asset' | 'brand-kit', enabled: boolean, modality?: Modality, query = '') {
-  const key = JSON.stringify([kind, modality, query]);
-  const cloudGuest = useIsKnownCloudGuest();
-  // The shell keeps this workspace mounted, so a guest that signs in (or a user who signs out
-  // in place) only re-reads these private lists when the account epoch or workspace owner changes.
-  const accountEpoch = useCloudAccountEpoch();
-  const cacheOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
-  const initial: { key: string; state: ResourceListState; offset: number; attempt: number } = {
-    key, state: loadingResources, offset: 0, attempt: 0,
-  };
-  const [request, setRequest] = useState(initial);
-  const { state, offset, attempt } = request.key === key ? request : initial;
-  if (request.key !== key) setRequest(initial);
-  const loadingMore = state.status === 'ready' && offset > 0 && state.nextOffset === offset && !state.pageError;
-
-  useEffect(() => {
-    if (!enabled) return;
-    // A confirmed guest owns no private workspace assets or personal brand kits: return empty assets
-    // without touching `/resources`, and load only the public official Brand Kit catalog when needed.
-    if (cloudGuest) {
-      if (kind !== 'brand-kit') {
-        setRequest(previous => previous.key !== key ? previous : {
-          ...previous,
-          offset: 0,
-          state: { status: 'ready', items: [], total: 0, nextOffset: null },
-        });
-        return;
-      }
-      setRequest(previous => previous.key !== key ? previous : {
-        ...previous,
-        offset: 0,
-        state: loadingResources,
-      });
-      const controller = new AbortController();
-      void loadPublicBrandKits(controller.signal)
-        .then(items => {
-          if (controller.signal.aborted) return;
-          setRequest(previous => previous.key !== key ? previous : {
-            ...previous,
-            offset: 0,
-            state: { status: 'ready', items, total: items.length, nextOffset: null },
-          });
-        })
-        .catch(() => {
-          if (controller.signal.aborted) return;
-          setRequest(previous => previous.key !== key ? previous : {
-            ...previous,
-            offset: 0,
-            state: { status: 'ready', items: [], total: 0, nextOffset: null },
-          });
-        });
-      return () => controller.abort();
-    }
-    const controller = new AbortController();
-    const load = () => {
-      void fetchWorkspaceResources({
-        kind, modality, query, offset, limit: kind === 'asset' ? PAGE_BATCH_SIZE : 1000, signal: controller.signal,
-      }).then(({ items, assetPage }) => {
-        if (!Array.isArray(items) || (kind === 'asset' && !assetPage)) throw new Error('Invalid workspace resource list');
-        if (controller.signal.aborted) return;
-        setRequest(previous => {
-          if (previous.key !== key) return previous;
-          const prior = offset && previous.state.status === 'ready' ? previous.state.items : [];
-          const merged = offset ? [...new Map([...prior, ...items].map(item => [item.id, item])).values()] : items;
-          return { ...previous, state: {
-            status: 'ready',
-            items: merged,
-            total: assetPage?.total ?? items.length,
-            nextOffset: assetPage?.nextOffset ?? null,
-          } };
-        });
-      }).catch((error: unknown) => {
-        if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
-        setRequest(previous => previous.key !== key ? previous : {
-          ...previous,
-          state: offset && previous.state.status === 'ready'
-            ? { ...previous.state, pageError: true }
-            : { status: 'error' },
-        });
-      });
-    };
-    const timer = query && offset === 0 ? setTimeout(load, 160) : undefined;
-    if (timer === undefined) load();
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [kind, enabled, modality, query, key, offset, attempt, cloudGuest, accountEpoch, cacheOwner]);
-
-  const loadMore = useCallback(() => {
-    if (state.status !== 'ready' || state.nextOffset === null || loadingMore) return;
-    const nextOffset = state.nextOffset;
-    if (state.pageError) {
-      setRequest(previous => ({ ...previous, state: { ...state, pageError: false }, attempt: previous.attempt + 1 }));
-      return;
-    }
-    setRequest(previous => ({ ...previous, offset: nextOffset }));
-  }, [loadingMore, state]);
-
-  return {
-    state,
-    loadingMore,
-    loadMore,
-    retry: () => {
-      setRequest(previous => ({ ...previous, state: loadingResources, offset: 0, attempt: previous.attempt + 1 }));
-    },
-  };
-}
 
 function filterByShowcaseQuery(items: SuperAgentResourceAttachment[], query: string) {
   if (!query) return items;
@@ -1419,8 +1196,10 @@ export function ModeResourceShowcase({
   onDeployGame,
   latestRemixedGame = null,
   onSurpriseMe,
+  onGameLibraryCount,
   onPreloadGameFeed,
   composer,
+  designInspiration,
   onApplyTemplate,
   onFocusComposer,
   onPickPrompt,
@@ -1428,7 +1207,6 @@ export function ModeResourceShowcase({
   onOpenGameStudio,
   onOpenMotionEditor,
   motionEditorDisabled = false,
-  onClose,
 }: {
   active?: boolean;
   browseGameTemplates?: boolean;
@@ -1447,8 +1225,10 @@ export function ModeResourceShowcase({
   /** Most recently remixed game created outside or inside the showcase so "My games" stays fresh. */
   latestRemixedGame?: GameCard | null;
   onSurpriseMe?: () => void | Promise<void>;
+  onGameLibraryCount?: (count: number | undefined) => void;
   onPreloadGameFeed?: () => void;
   composer: ReactNode;
+  designInspiration?: ReactNode;
   onApplyTemplate: (options?: { remix?: boolean }) => void;
   onFocusComposer?: () => void;
   onPickPrompt: (prompt: string, meta?: PickPromptMeta) => void;
@@ -1456,7 +1236,6 @@ export function ModeResourceShowcase({
   onOpenGameStudio?: () => void;
   onOpenMotionEditor?: (projectId: string) => void;
   motionEditorDisabled?: boolean;
-  onClose: () => void;
 }) {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh-CN';
@@ -1503,8 +1282,13 @@ export function ModeResourceShowcase({
   const needsGameCatalog = gameShowcaseTab === 'leaderboards' || showGameNews || (showGameTemplates && activeFilter === 'community');
   // The Community tab carries a dot until it is opened once after new items arrive.
   const communityChrome = useOptionalWorkspaceChrome();
-  const [communityUnseen, setCommunityUnseen] = useState(() => hasUnseenCommunityItems());
-  useEffect(() => { if (showGameNews || activeFilter === 'community') setCommunityUnseen(false); }, [showGameNews, activeFilter]);
+  const [communityUnseen, setCommunityUnseen] = useState(() => hasUnseenCommunityItemsHint());
+  useEffect(() => {
+    if (showGameNews || activeFilter === 'community') {
+      markCommunityTabVisited();
+      setCommunityUnseen(false);
+    }
+  }, [showGameNews, activeFilter]);
   // A request that has been answered must not steer the next visit (e.g. Explore → "View all" a few seconds later).
   useEffect(() => { if (!active || mode.id !== 'game') clearCommunityTabRequest(); }, [active, mode.id]);
   const [activeSkillCategory, setActiveSkillCategory] = useState<SkillCategory | 'all'>('all');
@@ -1570,19 +1354,12 @@ export function ModeResourceShowcase({
     () => gameCatalog.filter(isMarketGame),
     [gameCatalog],
   );
+  // Random trials include external games that aren't in the template library.
+  const libraryCount = pagedGames ? galleryCounts.all : publishedGameTemplates.length;
+  useEffect(() => {
+    if (active && mode.id === 'game') onGameLibraryCount?.(libraryCount);
+  }, [active, mode.id, onGameLibraryCount, libraryCount]);
   const gameTheme: GameHeroTheme = modeOptions?.gamePlayableAd === false ? 'epic' : 'money';
-  const switchGameTheme = (next: GameHeroTheme) => {
-    if (!onChangeModeOptions) return;
-    // An attached built-in template blocks the money-making option while the hero keeps showing it, so
-    // picking the shown mode still applies and drops that template.
-    const templateBlocksMode = Boolean(modeOptions && !canChoosePlayableAd(modeOptions));
-    if (next === gameTheme && !templateBlocksMode) {
-      onChangeModeOptions({ gamePlayableAd: next === 'money' });
-      return;
-    }
-    // Picking a mode also drops a template from the other batch.
-    onChangeModeOptions({ gamePlayableAd: next === 'money', gameTemplate: null }, ['gamePlayableAd']);
-  };
   const myGames = useMemo(
     () => gameCatalog.filter(g => g.source === 'mine').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [gameCatalog],
@@ -1720,7 +1497,7 @@ export function ModeResourceShowcase({
         const topEarningCount = pagedGames ? galleryCounts['top-earning'] : publishedGameTemplates.filter(isTopEarningGame).length;
         const portraitCount = pagedGames ? galleryCounts.portrait : publishedGameTemplates.filter(g => g.orientation === 'portrait').length;
         return [
-          { id: 'all', label: 'All games', count: pagedGames ? galleryCounts.all : publishedGameTemplates.length },
+          { id: 'all', label: 'All games', count: libraryCount },
           ...(!gameDiscoveryAvailable ? [{ id: 'community', label: 'Community' }] : []),
           ...(topEarningCount > 0 ? [{ id: 'top-earning', label: 'Top earning', count: topEarningCount }] : []),
           ...((pagedGames ? galleryCounts.mine : myGames.length) > 0 ? [{ id: 'mine', label: 'My games', count: pagedGames ? galleryCounts.mine : myGames.length }] : []),
@@ -1759,14 +1536,14 @@ export function ModeResourceShowcase({
         ];
       }
     }
-  }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionPurposes, isZh, locale]);
+  }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, libraryCount, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionPurposes, isZh, locale]);
 
-  const brandKitList = useShowcaseResourceList('brand-kit', active && filters.some(filter => filter.id === 'brand-kit'));
+  const brandKitList = useWorkspaceResourceList('brand-kit', active && filters.some(filter => filter.id === 'brand-kit'));
   const resourceQuery = mode.id === 'design' || mode.id === 'research' || mode.id === 'visualization'
     ? designQuery.trim().toLocaleLowerCase()
     : '';
   const assetModality = mode.id === 'audio' ? 'audio' : isPureVideoView ? 'video' : 'image';
-  const assetList = useShowcaseResourceList('asset', active && filters.some(filter => filter.id === 'asset'), assetModality, resourceQuery);
+  const assetList = useWorkspaceResourceList('asset', active && filters.some(filter => filter.id === 'asset'), assetModality, resourceQuery);
   const brandKits = useMemo(() => brandKitList.state.status === 'ready'
     ? filterByShowcaseQuery(brandKitList.state.items, resourceQuery)
     : null, [brandKitList.state, resourceQuery]);
@@ -1890,7 +1667,7 @@ export function ModeResourceShowcase({
           setDesignProjects([]);
           return;
         }
-        if (mode.id === 'design' && !designStudioEnabled) {
+        if (!embeddedEditors || (mode.id === 'design' && !designStudioEnabled)) {
           if (kind === 'design-template') setDesignTemplates([]);
           if (kind === 'design-skill') setDesignSkills([]);
           return;
@@ -2425,25 +2202,33 @@ export function ModeResourceShowcase({
 
   function renderGameNews() {
     return (
-      <GameCommunityFeed
-        suppressed={!active || routeCtx.suppressed}
-        signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
-        onRequireSignIn={() => {
-          trackV2ElementClicked({
-            page: routeCtx.page,
-            scene: 'community',
-            area: 'game_community',
-            element: 'sign_in',
-            hook_id: 'onboarding_signin',
-            entry_id: newTrackingId(),
-          }, { studio: routeCtx.studio, workType: routeCtx.workType });
-          void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings);
-        }}
-        games={publishedGameTemplates}
-        getGameTitle={game => localizedGameTitle(game, locale)}
-        onPlayGame={game => playShowcaseGame(game)}
-        onCreate={({ prompt }) => prefillGameBrief(prompt)}
-      />
+      <Suspense
+        fallback={(
+          <div className="om-sa-showcase-grid" data-game-community="loading" role="status" aria-label={t('Loading…')}>
+            <Skeleton className="om-sa-showcase-skeleton" />
+          </div>
+        )}
+      >
+        <LazyGameCommunityFeed
+          suppressed={!active || routeCtx.suppressed}
+          signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
+          onRequireSignIn={() => {
+            trackV2ElementClicked({
+              page: routeCtx.page,
+              scene: 'community',
+              area: 'game_community',
+              element: 'sign_in',
+              hook_id: 'onboarding_signin',
+              entry_id: newTrackingId(),
+            }, { studio: routeCtx.studio, workType: routeCtx.workType });
+            void startDirectAccountSignIn('community_signin', communityChrome?.openAccountSettings);
+          }}
+          games={publishedGameTemplates}
+          getGameTitle={game => localizedGameTitle(game, locale)}
+          onPlayGame={game => playShowcaseGame(game)}
+          onCreate={({ prompt }) => prefillGameBrief(prompt)}
+        />
+      </Suspense>
     );
   }
 
@@ -2555,49 +2340,14 @@ export function ModeResourceShowcase({
     </div>
   );
 
-  const pageLabel = mode.id === 'design'
-    ? (modeOptions?.designFormat === 'image'
-      ? 'Image design'
-      : designScenarios.find(scenario => scenario.id === (modeOptions?.designScenario ?? 'prototype'))?.label ?? mode.label)
-    : mode.id === 'image' ? 'Image design'
-      : mode.id === 'audio' ? 'Create audio'
-        : effectiveHeroMode.label;
-
   return (
     <div className="om-sa-mode-showcase">
       {(mode.id !== 'game' || !playingGameId) && <div
         className="om-sa-mode-hero"
         data-game-theme={mode.id === 'game' ? gameTheme : undefined}
       >
-        {mode.id !== 'game' && mode.id !== 'motion' && (
-          <nav className="om-workspace-breadcrumb om-breadcrumb om-sa-mode-breadcrumb" aria-label={t('Breadcrumb')}>
-            <Button type="button" variant="plain" className="om-text-link" data-quiet onClick={onClose}>{t('New task')}</Button>
-            <RemixIcon name="arrow-right-s-line" size={14} aria-hidden="true" />
-            <span aria-current="page">{t(pageLabel)}</span>
-          </nav>
-        )}
         {mode.id === 'game' ? (
           <div className="om-sa-game-stage" data-theme={gameTheme}>
-            {onChangeModeOptions && (
-              <div className="om-sa-game-mode-switch" role="radiogroup" aria-label={t('Game type')} data-theme={gameTheme}>
-                <span className="om-sa-game-mode-thumb" aria-hidden="true" />
-                {(['money', 'epic'] as const).map(id => (
-                  <Button
-                    key={id}
-                    variant="plain"
-                    type="button"
-                    role="radio"
-                    aria-checked={gameTheme === id}
-                    data-active={gameTheme === id || undefined}
-                    className="om-sa-game-mode-option"
-                    onClick={() => switchGameTheme(id)}
-                  >
-                    <GameModeIcon name={id === 'money' ? 'coins' : 'flame'} />
-                    <span>{(id === 'money' ? t('Playable ad', undefined, 'game mode') : t('Viral game'))}</span>
-                  </Button>
-                ))}
-              </div>
-            )}
             <div className="om-sa-game-cover-slot">
               {gameTheme === 'epic' && <EpicGameCoverStage />}
             </div>
@@ -2736,36 +2486,30 @@ export function ModeResourceShowcase({
         {mode.id === 'motion' && onOpenMotionEditor && (
           <MotionEditorLink onOpen={onOpenMotionEditor} disabled={motionEditorDisabled} />
         )}
-        {mode.id !== 'game' && !(mode.id === 'motion' && isMotionGraphicsView) && (
-        <div
-          className="om-sa-mode-ideas"
-          data-composer-source
-          data-design-strip={mode.id === 'design' ? 'true' : undefined}
-        >
-          {mode.id === 'design' ? (
-            <>
-              <span className="om-sa-design-ideas-label">{t('Try:')}</span>
-              <div className="om-sa-design-ideas-row">
-                {DESIGN_MODULE_QUICK_IDEAS[
-                  modeOptions?.designFormat === 'image' ? 'image' : (modeOptions?.designScenario ?? 'prototype')
-                ].map(idea => (
-                  <Button
-                    key={idea.title}
-                    variant="plain"
-                    type="button"
-                    className="om-sa-idea-chip"
-                    onClick={() => onPickPrompt(t(idea.prompt), {
-                      ...(idea.optionsPatch ? { optionsPatch: idea.optionsPatch } : {}),
-                      referenceImage: null,
-                    })}
-                  >
-                    <span>{t(idea.title)}</span>
-                  </Button>
-                ))}
-              </div>
-            </>
-          ) : (
-            effectiveHeroMode.quickIdeas.map(idea => (
+        {mode.id === 'design' && (
+          <div className="om-sa-prompt-starters" data-composer-source role="group" aria-label={t('Quick start prompts')}>
+            {DESIGN_MODULE_QUICK_IDEAS[
+              modeOptions?.designFormat === 'image' ? 'image' : (modeOptions?.designScenario ?? 'prototype')
+            ].map(idea => {
+              const prompt = t(idea.prompt);
+              return (
+                <PromptStarterCard
+                  key={idea.title}
+                  coverUrl={idea.coverUrl}
+                  title={prompt}
+                  data-active={composerText === prompt ? 'true' : undefined}
+                  onClick={() => onPickPrompt(prompt, { optionsPatch: idea.optionsPatch, referenceImage: null })}
+                >
+                  <span className="om-sa-prompt-starter-title">{t(idea.title)}</span>
+                </PromptStarterCard>
+              );
+            })}
+            {designInspiration}
+          </div>
+        )}
+        {mode.id !== 'game' && mode.id !== 'design' && !(mode.id === 'motion' && isMotionGraphicsView) && (
+          <div className="om-sa-mode-ideas" data-composer-source>
+            {effectiveHeroMode.quickIdeas.map(idea => (
               <Button
                 key={idea.title}
                 variant="plain"
@@ -2781,9 +2525,8 @@ export function ModeResourceShowcase({
                 </span>
                 <span>{t(idea.title)}</span>
               </Button>
-            ))
-          )}
-        </div>
+            ))}
+          </div>
         )}
       </div>
 
@@ -2898,22 +2641,23 @@ export function ModeResourceShowcase({
                   />
                 )}
               </span>
-              <Button
-                variant="plain"
-                type="button"
-                className="om-sa-showcase-more"
-                onClick={() => onOpenAllResources(
-                  activeFilter === 'brand-kit' ? 'brand-kit'
-                    : activeFilter === 'asset' ? 'asset'
-                    : activeFilter === 'skills' || activeFilter === 'design-skill' ? 'skills'
-                    : activeFilter === 'my-designs' ? 'projects'
-                    : modeOptions?.designFormat === 'image' ? 'asset'
-                    : mode.pickerCategory,
-                )}
-              >
-                <span>{t('View all')}</span>
-                <RemixIcon name="arrow-right-up-line" size={13} />
-              </Button>
+              {mode.id !== 'design' && (
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-showcase-more"
+                  onClick={() => onOpenAllResources(
+                    activeFilter === 'brand-kit' ? 'brand-kit'
+                      : activeFilter === 'asset' ? 'asset'
+                      : activeFilter === 'skills' || activeFilter === 'design-skill' ? 'skills'
+                      : activeFilter === 'my-designs' ? 'projects'
+                      : mode.pickerCategory,
+                  )}
+                >
+                  <span>{t('View all')}</span>
+                  <RemixIcon name="arrow-right-up-line" size={13} />
+                </Button>
+              )}
             </div>
           ) : showGameCards ? (
             <div className="om-sa-game-bar-controls">
@@ -2974,7 +2718,7 @@ export function ModeResourceShowcase({
                 </div>
               )}
             </div>
-          ) : (
+          ) : !isImageMode && (
             <Button
               variant="plain"
               type="button"

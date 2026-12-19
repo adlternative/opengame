@@ -1,17 +1,23 @@
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from "../motion/swrCache";
 import { MAX_ASSET_BYTES } from "../../../shared/asset-limits";
 import { computeFileSha256 } from "../utils/streamingSha256";
 import { studioApiFetch, studioProjectUrl } from "../utils/studioApiFetch";
 import {
   MULTIPART_DEFAULT_PART_BYTES,
+  MULTIPART_STORAGE_PREFIX,
   MULTIPART_THRESHOLD_BYTES,
   UPLOAD_COMMIT_MAX_WAIT_MS,
   abortUploadTicket,
+  clearSavedMultipartSession,
   confirmUploadTicket,
   inferUploadMimeType,
   pollUploadConfirmation,
+  probeMultipartResumeSession,
+  readSavedMultipartSession,
   requestUploadTicket,
   uploadMultipartPartsResumable,
   uploadSingleToTicket,
+  writeSavedMultipartSession,
   type CloudFileUploadProgress,
   type ConfirmUploadPayload,
   type MultipartPartsPayload,
@@ -28,8 +34,6 @@ export {
 /** Binary media & font extensions that MUST use S3 Presigned PUT / Multipart direct upload in cloud-diskless mode. */
 const CLOUD_DIRECT_UPLOAD_EXT =
   /\.(?:mp4|mov|webm|m4v|mkv|avi|mp3|wav|m4a|aac|ogg|flac|png|jpe?g|webp|gif|avif|woff2|woff|ttf|otf|ttc)$/i;
-
-const MULTIPART_STORAGE_PREFIX = "om:multipart:v1:";
 
 export function isCloudDirectUploadFile(file: File): boolean {
   if (CLOUD_DIRECT_UPLOAD_EXT.test(file.name)) return true;
@@ -70,59 +74,8 @@ export interface CloudFileUploadResult {
   category?: "too_large" | "unreadable" | "other";
 }
 
-interface SavedMultipartSession {
-  uploadId: string;
-  targetPath: string;
-  partSize: number;
-  totalParts: number;
-  expiresAt: string;
-}
-
 function multipartStorageKey(projectId: string, targetPath: string, file: File): string {
   return `${MULTIPART_STORAGE_PREFIX}${projectId}:${targetPath}:${file.name}:${file.size}:${file.lastModified}`;
-}
-
-function readSavedMultipartSession(key: string): SavedMultipartSession | null {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<SavedMultipartSession>;
-    if (
-      typeof parsed.uploadId !== "string" ||
-      typeof parsed.targetPath !== "string" ||
-      typeof parsed.partSize !== "number" ||
-      typeof parsed.totalParts !== "number" ||
-      typeof parsed.expiresAt !== "string"
-    ) {
-      return null;
-    }
-    if (Date.parse(parsed.expiresAt) <= Date.now() + 30_000) {
-      window.localStorage.removeItem(key);
-      return null;
-    }
-    return parsed as SavedMultipartSession;
-  } catch {
-    return null;
-  }
-}
-
-function writeSavedMultipartSession(key: string, session: SavedMultipartSession): void {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return;
-    window.localStorage.setItem(key, JSON.stringify(session));
-  } catch {
-    // Ignore storage quota / privacy mode errors.
-  }
-}
-
-function clearSavedMultipartSession(key: string): void {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return;
-    window.localStorage.removeItem(key);
-  } catch {
-    // Ignore storage errors.
-  }
 }
 
 async function waitForMediaCommitJob(
@@ -287,6 +240,9 @@ export async function uploadCloudProjectFile(params: {
   const mimeType = inferUploadMimeType(file);
   const shouldUseMultipart = file.size >= multipartThresholdBytes;
   const storageKey = multipartStorageKey(projectId, targetPath, file);
+  const storageEpoch = getPrivateStorageEpoch();
+  const currentStorageOwner = () => isCurrentPrivateStorageEpoch(storageEpoch);
+  const clearResume = () => { if (currentStorageOwner()) clearSavedMultipartSession(storageKey); };
 
   // Step 0: Constant-memory streaming SHA-256 for same-workspace CAS instant dedupe ("秒传").
   let expectedSha256: string | undefined;
@@ -308,30 +264,21 @@ export async function uploadCloudProjectFile(params: {
   let isMultipartMode = false;
 
   if (shouldUseMultipart) {
-    const saved = readSavedMultipartSession(storageKey);
-    if (saved) {
-      try {
-        const resumeRes = await studioApiFetch(
-          `/motion-api/assets/uploads/${encodeURIComponent(saved.uploadId)}/parts`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({}),
-            signal,
-          },
-        );
-        if (resumeRes.ok) {
-          resumedSessionParts = (await resumeRes.json().catch(() => ({}))) as MultipartPartsPayload;
-          uploadId = saved.uploadId;
-          effectiveTargetPath = saved.targetPath;
-          multipartPartSize = resumedSessionParts.partSize ?? saved.partSize;
-          multipartTotalParts = resumedSessionParts.totalParts ?? saved.totalParts;
-          isMultipartMode = true;
-        } else {
-          clearSavedMultipartSession(storageKey);
-        }
-      } catch {
-        clearSavedMultipartSession(storageKey);
+    const saved = currentStorageOwner() ? readSavedMultipartSession(storageKey) : null;
+    if (saved && saved.targetPath) {
+      const probe = await probeMultipartResumeSession(saved.uploadId, signal);
+      if (probe.status === "aborted") {
+        return { status: "failed", reason: "Upload cancelled.", diagnostic: "Aborted during multipart resume" };
+      }
+      if (probe.status === "resumable") {
+        resumedSessionParts = probe.payload;
+        uploadId = saved.uploadId;
+        effectiveTargetPath = saved.targetPath;
+        multipartPartSize = probe.payload.partSize ?? saved.partSize;
+        multipartTotalParts = probe.payload.totalParts ?? saved.totalParts;
+        isMultipartMode = true;
+      } else if (probe.status === "invalid") {
+        clearResume();
       }
     }
   }
@@ -399,7 +346,7 @@ export async function uploadCloudProjectFile(params: {
       isMultipartMode = true;
       multipartPartSize = ticketData.partSize;
       multipartTotalParts = ticketData.totalParts;
-      writeSavedMultipartSession(storageKey, {
+      if (currentStorageOwner()) writeSavedMultipartSession(storageKey, {
         uploadId,
         targetPath,
         partSize: multipartPartSize,
@@ -431,7 +378,7 @@ export async function uploadCloudProjectFile(params: {
     });
     if (!mpOutcome.ok) {
       if (signal?.aborted) {
-        clearSavedMultipartSession(storageKey);
+        clearResume();
         abortUploadTicket(uploadId);
       }
       return {
@@ -442,7 +389,7 @@ export async function uploadCloudProjectFile(params: {
       };
     }
     resumed = mpOutcome.resumed;
-    clearSavedMultipartSession(storageKey);
+    clearResume();
   } else {
     const putOutcome = await uploadSingleToTicket({ ticket: ticketData, file, mimeType, onProgress, signal });
     if (!putOutcome.ok) {

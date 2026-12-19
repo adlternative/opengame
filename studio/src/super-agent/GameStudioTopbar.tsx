@@ -1,3 +1,4 @@
+import { embeddedEditors } from '../gameHostBoundary/editor';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -233,7 +234,7 @@ export function GameStudioTopbar({
             );
           })}
         </div>
-        {activeView === 'preview' && (
+        {activeView === 'preview' && (embeddedEditors || !['web', 'motion-project', 'design-project'].includes(activeArtifact?.kind ?? '')) && (
           <>
             <Tooltip label={t('Reload')}>
               <IconButton
@@ -256,7 +257,7 @@ export function GameStudioTopbar({
             <div className="om-sa-game-browser-bar">
               {viewportNode}
 
-              {isWebOrNewTab && (
+              {embeddedEditors && isWebOrNewTab && (
                 <div className="om-sa-nav-btns">
                   <Tooltip label={t('Back')}>
                     <IconButton
@@ -533,7 +534,7 @@ export function GameStudioTopbar({
           <Tooltip label={t('Close viewer')}>
             <IconButton
               variant="ghost"
-              className="motion-icon-button om-sa-game-close-viewer"
+              className="motion-icon-button om-sa-close-viewer"
               aria-label={t('Close viewer')}
               onClick={onClosePane}
               icon={<RemixIcon name="close-line" size={16} />}

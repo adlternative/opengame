@@ -232,11 +232,35 @@ export type GameTrailer = {
   videoUrl?: string;
   /** Raw gameplay clips recorded for the trailer. */
   clips?: string[];
+  /** How many gameplay clips are recorded so far; set from the start of the run and after each finished clip. */
+  recordedClips?: number;
+  /** How many gameplay clips the recording plans (`GAME_TRAILER_CLIPS`); recording may end with fewer. */
+  totalClips?: number;
+  /**
+   * While the trailer is running, when its current step began (ISO time). During recording each clip is a step, so
+   * this is when the clip now being recorded began.
+   */
+  stepStartedAt?: string;
   /** The OpenMotion video project, so the user can keep editing the trailer in the Motion editor. */
   projectId?: string;
   error?: string;
   updatedAt: string;
 };
+
+/** How many gameplay clips a trailer recording plans (the clip loop of `recordGameClips` in game-projects.ts). */
+export const GAME_TRAILER_CLIPS = 3;
+
+/**
+ * Overall progress once `recorded` of `total` clips are recorded. Recording spans 0–0.4 and composing starts at 0.4,
+ * so three clips report 0.1, 0.2 and 0.3, leaving the last slice for uploading the recording.
+ */
+export function gameTrailerRecordingProgress(recorded: number, total: number = GAME_TRAILER_CLIPS): number {
+  const done = Math.max(0, Math.min(recorded, total));
+  return total > 0 ? Math.round((0.4 * done / (total + 1)) * 100) / 100 : 0;
+}
+
+/** What deleting a game reports about the trailer run it cancelled: the step the run was on. */
+export type CancelledGameTrailer = { status: 'cancelled'; stage: 'recording' | 'composing' | 'rendering' };
 
 /** A game folder the catalog could not read (an interrupted create or a malformed game.json); the other games still load. */
 export type GameCatalogIssue = { id: string; message: string };

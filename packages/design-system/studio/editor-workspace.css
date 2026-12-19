@@ -1,9 +1,16 @@
 /* Continuous editor surfaces. Dockview retains geometry and resize hit targets. */
 [data-motion-studio] {
   --motion-editor-divider: light-dark(var(--motion-editor-divider-light), var(--motion-editor-divider-dark));
-  --motion-editor-surface: var(--motion-panel);
+  --motion-editor-surface: var(--motion-bg);
 }
-[data-motion-studio][data-theme="paper"] { --motion-editor-surface: var(--motion-neutral-n0); }
+[data-motion-studio] .motion-project-editor {
+  --panel-card-bg: var(--motion-editor-surface);
+  --panel-strip-bg: var(--motion-editor-surface);
+  --studio-preview-bg: var(--motion-editor-surface);
+  --timeline-gutter-bg: var(--motion-editor-surface);
+  --timeline-ruler-bg: var(--motion-editor-surface);
+  --timeline-row-bg: var(--motion-editor-surface);
+}
 /* Light content wells stay white; editing chrome keeps its quiet panel surface. */
 :root[data-motion-ui][data-theme="paper"] .hf-dock { --dv-group-view-background-color: var(--motion-bg); }
 :root[data-motion-ui][data-theme="paper"] [data-dock-panel="preview"] { --studio-preview-bg: var(--motion-bg); }
@@ -11,7 +18,6 @@
 :root[data-motion-ui][data-theme="paper"] .hf-dock-side-rail,
 :root[data-motion-ui][data-theme="paper"] .hf-dock .dv-tabs-and-actions-container { background: var(--motion-bg); }
 :root[data-motion-ui][data-theme="paper"] .hf-dock .dv-tabs-and-actions-container:has([data-preview-heading], [data-panel-zone="left"], [data-panel-zone="right"]) { border-bottom: 0; }
-:root[data-motion-ui][data-theme="paper"] .hf-dock .hf-dock-side-rail-divider { border-top: 0; }
 :root[data-motion-ui][data-theme="paper"] .hf-dock .dv-tabs-container:has([data-preview-heading]):not(:has(> .dv-tab ~ .dv-tab)) > .hf-dock-tab-fill { background: transparent; }
 :root[data-motion-ui][data-theme="paper"] [data-studio-timeline] { --timeline-row-bg: var(--motion-bg); }
 :root[data-motion-ui][data-theme="paper"] [data-dock-panel] > section > :is([role="tablist"], [data-testid="transcript-toolbar"]) { background: var(--motion-panel); }
@@ -22,8 +28,10 @@
 [data-motion-studio] .motion-project-editor .motion-timeline-toolbar-shell {
   background: var(--motion-editor-surface);
 }
+[data-motion-studio] .motion-embedded-header,
 [data-motion-studio] .om-application .motion-studio-header-compact,
 [data-motion-studio] .motion-preview-transport { background: var(--motion-editor-surface); color: var(--motion-text); border-radius: 0; }
+[data-motion-studio] .motion-embedded-header,
 [data-motion-studio] .motion-studio-header-compact { border-bottom: 1px solid var(--motion-editor-divider); }
 [data-motion-studio] .motion-preview-transport {
   --preview-progress-fill: var(--motion-neutral-n1);
@@ -41,11 +49,12 @@
 [data-motion-studio] [data-fullscreen-playback-surface]:focus-visible { outline: 1px solid var(--motion-border); outline-offset: -1px; }
 @media (prefers-reduced-motion: reduce) { [data-motion-studio] .motion-preview-player:fullscreen [data-preview-transport] { transition: none; } }
 [data-motion-studio] .motion-autosave-status { color: var(--motion-muted); font-size: var(--motion-text-xs); font-variant-numeric: tabular-nums; }
+[data-motion-studio] .motion-autosave-status[data-state="saved"] { color: light-dark(var(--motion-muted), var(--motion-neutral-n7)); }
 [data-motion-studio] .motion-autosave-status[data-state="error"] { color: var(--motion-danger); }
 /* Dual-tone review ink remains legible over authored artwork in either theme. */
-[data-motion-studio] .motion-review-player { border-radius: var(--motion-radius-md); background: var(--motion-panel); }
-[data-motion-studio] .motion-review-composer { max-height: inherit; overflow-y: auto; background: var(--motion-bg); color: var(--motion-text); border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-lg); box-shadow: var(--motion-shadow-lg); }
-[data-motion-studio] .motion-review-hint { background: var(--motion-bg); color: var(--motion-muted); box-shadow: var(--motion-shadow-sm); }
+[data-motion-studio] .motion-review-composer { max-height: inherit; overflow-y: auto; background: light-dark(var(--motion-bg), var(--motion-floating-surface)); color: var(--motion-text); border: 1px solid var(--motion-border-subtle); border-radius: var(--motion-radius-lg); box-shadow: var(--motion-shadow-lg); }
+:root[data-motion-ui][data-theme="paper"] .motion-review-hint { background: var(--motion-bg); }
+[data-motion-studio] .motion-review-hint { background: var(--motion-floating-surface); color: var(--motion-muted); box-shadow: var(--motion-shadow-sm); }
 [data-motion-studio] .motion-review-pin { fill: var(--motion-selected); stroke: var(--motion-panel); stroke-width: 2px; }
 [data-motion-studio] .motion-review-label-input { background: var(--motion-bg); border-radius: var(--motion-radius-md); }
 [data-motion-studio] .om-review-annotation-ink { stroke: var(--motion-selected); }
@@ -72,7 +81,7 @@
 :root[data-motion-ui] .dv-shell .dv-render-overlay { border-radius: 0; overflow: hidden; }
 :root[data-motion-ui] .hf-dock .dv-tabs-and-actions-container { border-bottom: 1px solid var(--motion-border-subtle); }
 :root[data-motion-ui] .motion-timeline-toolbar { border-bottom: 0; }
-.motion-preview-viewport { margin-inline: var(--motion-space-12); }
+.motion-preview-viewport { margin-inline: var(--motion-space-12); overflow: clip; }
 :root[data-motion-ui] .hf-dock .dv-tabs-and-actions-container:has([data-preview-heading]) {
   padding-inline-end: var(--motion-space-12);
   border-bottom-color: transparent;
@@ -114,8 +123,7 @@
 
 /* Collapsed rails continue the same header baseline as expanded panels. */
 :root[data-motion-ui] .hf-dock .hf-dock-side-rail { padding: 0; gap: 0; }
-:root[data-motion-ui] .hf-dock .hf-dock-side-rail-header { display: grid; place-items: center; flex: none; width: 100%; height: calc(var(--dv-tabs-and-actions-container-height) - 1px); }
-:root[data-motion-ui] .hf-dock .hf-dock-side-rail-divider { width: 100%; border-top: 1px solid var(--motion-border-subtle); }
+:root[data-motion-ui] .hf-dock .hf-dock-side-rail-header { display: grid; place-items: center; flex: none; width: 100%; height: var(--dv-tabs-and-actions-container-height); }
 :root[data-motion-ui] .hf-dock .hf-dock-side-rail-items { padding-block: var(--motion-space-6); }
 :root[data-motion-ui] .hf-dock .dv-sash::after { background: var(--motion-editor-divider); }
 :root[data-motion-ui] .hf-dock .dv-sash:is(:hover, :active, :focus-visible)::after { background: var(--motion-accent); }
@@ -131,7 +139,7 @@
 .motion-track-controls-row { display: flex; align-items: center; padding-inline: var(--motion-space-4); }
 .motion-track-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0; width: 100%; }
 .motion-track-kind { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; color: var(--motion-control-disabled); }
-.motion-track-badge { min-width: 24px; width: auto; padding: var(--motion-space-2) var(--motion-space-4); margin-right: var(--motion-space-2); border-radius: var(--motion-radius-xs); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-semibold); font-variant-numeric: tabular-nums; color: var(--motion-strong); background: var(--motion-hover); }
+.motion-track-badge { min-width: 24px; width: auto; padding: var(--motion-space-2) var(--motion-space-4); margin-right: var(--motion-space-2); border-radius: var(--motion-radius-xs); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-semibold); font-variant-numeric: tabular-nums; color: light-dark(var(--motion-strong), var(--motion-muted)); background: light-dark(var(--motion-hover), color-mix(in srgb, var(--motion-bg), var(--motion-dark-card-bg))); }
 /* Leave room for two controls beside the label so five controls fit on two rows. */
 .motion-track-badge[data-main-track] {
   display: block;
@@ -146,10 +154,6 @@
 .motion-track-controls button:hover:enabled { color: var(--motion-strong); background: var(--motion-hover); }
 .motion-track-controls button[aria-pressed="true"] { color: var(--motion-accent); }
 .motion-track-controls button:disabled { color: var(--motion-control-disabled); cursor: not-allowed; }
-.motion-track-column-resize { position: absolute; top: 0; bottom: 0; width: 8px; z-index: 45; cursor: col-resize; touch-action: none; }
-.motion-track-column-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; }
-.motion-track-column-resize:is(:hover, :focus-visible, :active)::after { background: var(--motion-accent); }
-.motion-track-column-resize:focus-visible { outline: none; }
 
 .motion-timeline-follower-marker {
   position: absolute;
@@ -164,6 +168,15 @@
 :root[data-motion-ui] .motion-timeline-gutter-fill { background: var(--timeline-gutter-bg); border-right: 1px solid var(--timeline-gutter-border); }
 :root[data-motion-ui] .motion-timeline-ruler-corner { border-right: 1px solid var(--timeline-gutter-border); display: flex; align-items: center; padding-inline: var(--motion-space-12); }
 :root[data-motion-ui] [data-timeline-row] [role="rowheader"] { border-right: 1px solid var(--timeline-gutter-border); }
+/* Fixed ruler labels recede below the live timecode and playhead. */
+:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"], [data-theme="light"]) [data-timeline-ruler] {
+  --timeline-tick-text: color-mix(in srgb, var(--motion-neutral-n8) 70%, var(--motion-neutral-n7));
+  font-weight: var(--motion-weight-regular);
+}
+:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"], [data-theme="light"]) .motion-timeline-timecode {
+  color: var(--motion-neutral-n7);
+  font-weight: var(--motion-weight-regular);
+}
 .motion-timeline-timecode { font-family: var(--motion-font-mono); font-size: var(--motion-text-xs); font-weight: var(--motion-weight-semibold); font-variant-numeric: tabular-nums; color: var(--motion-text); }
 :root[data-motion-ui] [data-timeline-row] > [role="row"] > [role="gridcell"] {
   background-image: linear-gradient(to right, var(--timeline-grid-line) 1px, transparent 1px);
@@ -186,7 +199,7 @@
   background: color-mix(in srgb, var(--motion-muted) 32%, transparent);
 }
 
-.motion-track-badge[data-main-track] { color: var(--motion-accent); background: var(--motion-accent-soft); }
+.motion-track-badge[data-main-track] { color: var(--motion-accent); background: light-dark(var(--motion-accent-soft), color-mix(in srgb, var(--motion-accent) 5%, var(--motion-bg))); }
 
 :root[data-motion-ui] .motion-timeline-icon-controls > div { padding-block: var(--motion-space-4); }
 
@@ -219,8 +232,8 @@
   .motion-inspector-surface,
   .hf-dock .dv-tabs-and-actions-container:has(.hf-dock-tab[data-panel-zone="right"])
 ) {
-  --color-panel-bg: var(--motion-editor-card);
-  background-color: var(--motion-editor-card);
+  --color-panel-bg: var(--motion-editor-surface);
+  background-color: var(--motion-editor-surface);
 }
 
 /* The first inspector label starts at the same 16px inset as the field labels. */

@@ -66,6 +66,7 @@ data:
   # Never falls back to public OPENDESIGN_API_URL. Matches AMR API Service in `nexu` namespace on port 18080.
   OPENDESIGN_ONE_TAP_INTERNAL_URL: "http://amr-api.nexu.svc.cluster.local:18080"
   OPENDESIGN_ASR_URL: ""
+  OPENDESIGN_BILLING_RETURN_ENABLED: "false"
   OPENDESIGN_BILLING_SYNC_ENABLED: "true"
   # Declarative feature gates (all fail-closed by default; explicitly opt in per lane/environment)
   PAT_AUTH_ENABLED: "false"
@@ -116,3 +117,4 @@ data:
   APP_TRACKING_INSTALLATION_ID: ""
   APP_TRACERT_SPM_A: ""
   APP_TRACERT_ENDPOINT: ""
+  PUBLIC_CLARITY_PROJECT_ID: ""

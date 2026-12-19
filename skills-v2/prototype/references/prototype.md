@@ -66,8 +66,8 @@ ancestor or bind after insertion. An initialization-time lookup cannot bind a
 detail or cart action that does not exist yet. Reopening a view must retain a
 working handler without accumulating duplicate actions.
 
-Meet the quality floor below while authoring the source, then serve the mounted
-project over local HTTP and verify it in headless Chromium across target
+Meet the quality floor below while authoring the source, then use the Skill's
+browser review to verify it in headless Chromium across target
 viewports before delivery (checking layout/overflow, real interactive flows,
 console/page errors, broken images, and visual screenshots). Present the
 verified artifact to the user, and disclose any unrun checks or residual risks
@@ -349,16 +349,14 @@ abstractions solely to follow this guidance.
 - Match localized images to their visible subjects: do not relabel an unrelated image as the requested place or object. If an exact image is unavailable, use a clearly disclosed neutral placeholder rather than a misleading photograph. User-approved placeholders still distinguish the kinds of objects shown.
 - Never fabricate brand facts, feature promises, or business data the user
   has not provided or confirmed.
-- **Imagery:** follow the Core imagery-by-type rule for every image in the
-  interface, localized into the project.
 - **Demo content defaults to real referents:** sample data in a prototype
   defaults to real, well-known entities with their real fetched images — a
   bookshelf shows real books with real covers; a music app shows real albums
   with real art. Fictional stand-ins are the exception: use them only when
   the user asks for fictional content or licensing forbids real assets, and
   disclose the substitution in the delivery notes. Do not de-realize demo
-  content to avoid the fetch. How generic categories such as dishes are
-  sourced is decided by the Core imagery rule, not by this default.
+  content to avoid the fetch. For generic categories such as dishes, follow
+  the imagery guidance in the prototype Skill entry.
 
 ### Quality floor
 
@@ -412,4 +410,4 @@ For handheld prototypes, author self-contained mobile-first markup sized for `39
 2. Create a new design project (`scenario="prototype"`) only when starting fresh; pass attached template or design system IDs so the server writes starter files (`DESIGN.md` + `tokens.css`) directly into the mounted project. When applying or switching a catalog design system on an existing project, install `design-system:<id>` server-side directly onto that project (writing `DESIGN.md`, `tokens.css`, and linking `./tokens.css` without clobbering existing HTML) instead of copy-pasting raw CSS. For follow-up edits, modify the existing mounted project in place rather than creating a duplicate.
 3. Author and edit `index.html` and local `./assets/` directly inside the active mounted project directory (`/workspace/projects/<projectId>/`), keeping relative asset paths portable and never mutating read-only reference mounts.
 4. When revising from turn-attached preview annotations, apply scoped edits to the targeted elements or flows while preserving unrelated sections, design tokens, and state logic.
-5. Serve the mounted prototype over local HTTP and verify layout, interactive flows, and console cleanliness across target viewports in headless Chromium, then present the artifact to the user.
+5. During the Skill's browser review, verify layout, interactive flows, and console cleanliness across target viewports in headless Chromium, then present the artifact to the user.

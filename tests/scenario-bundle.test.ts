@@ -230,7 +230,7 @@ test('scenario bundle export creates valid ZIP with embedded web assets, idempot
       'Unattached pool asset present when all content steps are selected',
     );
 
-    // Focused export: single poolItemId exports only manifest.json (with selection) + that asset
+    // A selected-asset export includes an explicit partial-delivery report.
     const singlePoolExport = await callScenario(api, {
       command: 'export',
       runId: run.id,
@@ -243,7 +243,9 @@ test('scenario bundle export creates valid ZIP with embedded web assets, idempot
     const singleManifest = JSON.parse(singleEntries.get(`${singlePrefix}manifest.json`)!.toString('utf8'));
     assert.deepEqual(singleManifest.selection, { poolItemIds: [heroPoolId] });
     assert.equal(singleManifest.pool.length, 1);
-    assert.equal(singleKeys.length, 2, `Expected manifest + 1 asset, got: ${singleKeys.join(', ')}`);
+    assert.equal(singleKeys.length, 3, `Expected manifest + delivery report + 1 asset, got: ${singleKeys.join(', ')}`);
+    assert.equal(singleManifest.delivery.partial, true);
+    assert.ok(singleEntries.has(`${singlePrefix}DELIVERY-STATUS.md`));
     assert.ok(singleEntries.has(`${singlePrefix}media/images/Nova Hero.png`));
 
     // Focused export: multi-select poolItemIds exports heterogeneous items (image + Design page)
@@ -286,7 +288,7 @@ test('scenario bundle export creates valid ZIP with embedded web assets, idempot
     const badPoolBody = await badPoolRes.json();
     assert.match(String(badPoolBody.error ?? ''), /POOL_ITEM_NOT_FOUND/);
 
-    // Filtered export: stepIds: ['social'] contains only social outputs and manifest
+    // A filtered export includes its partial delivery report alongside the selected outputs.
     const socialOnly = await callScenario(api, {
       command: 'export',
       runId: run.id,
@@ -299,13 +301,24 @@ test('scenario bundle export creates valid ZIP with embedded web assets, idempot
     assert.ok(socialEntries.has(`${socialPrefix}manifest.json`));
     assert.ok(socialEntries.has(`${socialPrefix}social/posts.json`));
     assert.ok(socialEntries.has(`${socialPrefix}social/posts.md`));
+    assert.equal(socialOnly.bundle.partial, true);
+    assert.match(socialEntries.get(`${socialPrefix}DELIVERY-STATUS.md`)!.toString(), /Partial/);
     assert.ok(
-      socialKeys.every(k => k === `${socialPrefix}manifest.json` || k.startsWith(`${socialPrefix}social/`)),
-      `Only manifest and social outputs expected, got: ${socialKeys.join(', ')}`,
+      socialKeys.every(k => k === `${socialPrefix}manifest.json` || k === `${socialPrefix}DELIVERY-STATUS.md` || k.startsWith(`${socialPrefix}social/`)),
+      `Only manifest, delivery report and social outputs expected, got: ${socialKeys.join(', ')}`,
     );
 
-    // HTTP download returns 200 with RFC 5987 filename* and exact sha256 bytes
-    const downloadRes = await api(receipt.downloadUrl);
+    // Unsigned HTTP download is rejected with 403; short-lived signed download link returns 200 with RFC 5987 filename* and exact sha256 bytes
+    const unsignedRes = await api(receipt.downloadUrl);
+    assert.equal(unsignedRes.status, 403);
+    const linkRes = await api(receipt.downloadUrl.replace(/\/file$/, '/download-link'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runId: run.id }),
+    });
+    assert.equal(linkRes.status, 200);
+    const { signedDownloadUrl } = await linkRes.json();
+    const downloadRes = await api(signedDownloadUrl);
     assert.equal(downloadRes.status, 200);
     const disposition = downloadRes.headers.get('content-disposition') ?? '';
     assert.match(disposition, /filename\*=UTF-8''/);
@@ -409,7 +422,9 @@ test('workflow ZIP uses localized titles, preserves media versions and honors ac
       assert.deepEqual(entries.get(firstTrack), activeOnly ? undefined : audio);
       assert.deepEqual(entries.get(`${prefix}media/audio/创意到动效短片 · ${date} · 配乐与音频 v2.mp3`), audio);
       assert.deepEqual(entries.get(`${prefix}media/video/创意到动效短片 · ${date} · 动效影片 v1.mp4`), video);
-      const download = await api(bundle.downloadUrl, { method: 'HEAD' });
+      assert.ok(bundle.signedDownloadUrl?.includes('sig='));
+      const download = await api(bundle.signedDownloadUrl, { method: 'HEAD' });
+      assert.equal(download.status, 200);
       assert.equal(decodeURIComponent(download.headers.get('content-disposition')!.split("UTF-8''")[1]), bundle.filename);
     }
   }, false));

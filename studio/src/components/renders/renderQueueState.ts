@@ -93,3 +93,13 @@ export function mergeRenderJobs(previous: RenderJob[], incoming: RenderJob[]): R
   });
   return [...remaining, ...merged];
 }
+
+export function mergeRenderHistory(previous: RenderJob[], incoming: RenderJob[], silent: boolean): RenderJob[] {
+  // Archive polling may discover a result, but must not restart a paused progress subscription.
+  const paused = new Set(previous.filter(job => job.progressPaused).map(job => job.id));
+  if (!paused.size) return mergeRenderJobs(previous, incoming);
+  const refreshed = incoming
+    .filter(job => !silent || !paused.has(job.id) || !isPendingRender(job))
+    .map(job => paused.has(job.id) ? { ...job, progressPaused: false, requestNotFound: false } : job);
+  return mergeRenderJobs(previous, refreshed);
+}

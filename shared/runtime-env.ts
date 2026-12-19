@@ -258,5 +258,29 @@ export class RuntimeEnv {
   }
 }
 
+/**
+ * The data directory name used by source installations before the `APP_` rename. Agent host registrations
+ * written by those installations may still pass it, so local installations keep honouring it.
+ */
+export const LEGACY_DATA_DIR_NAME = 'MOTION_DATA_DIR';
+
+/**
+ * Local-only compatibility for installations that set the legacy data directory variable: when the
+ * deployment is not cloud, the current variable is unset and the legacy one holds a path, the current
+ * variable takes that path so projects stay where they were. The current variable always wins, and cloud
+ * deployments never read the legacy name. Returns whether the source was changed.
+ */
+export function adoptLegacyDataDir(source: EnvSource): boolean {
+  const vars = new RuntimeEnv(source);
+  const legacy = source[LEGACY_DATA_DIR_NAME]?.trim();
+  if (!legacy || vars.isSet('dataDir') || vars.deploymentMode() === 'cloud') return false;
+  vars.set('dataDir', legacy);
+  return true;
+}
+
 /** The environment of this process. */
 export const runtimeEnv = new RuntimeEnv();
+
+// Applied once to this process before any module reads the data directory; child processes inherit it.
+// Without a process (browser bundles) the source is a fresh empty object and nothing changes.
+adoptLegacyDataDir(runtimeEnv.source);

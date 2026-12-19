@@ -5,6 +5,7 @@ import { trackV2ElementClicked, trackV2ElementViewed } from '../../motion/tracki
 import type { EntitlementHookId } from '../../../../tracking/events.ts';
 import { useI18n } from '../../i18n/I18n';
 import { useAccountSummary } from '../../motion/AccountSettings';
+import { notifyAccountChanged, useAccountLifetime } from '../../gameHostBoundary/account';
 import { gatewayRequest } from '../../motion/gatewayClient';
 import { publishAccountAttribution, reportEntitlementGateClick, reportEntitlementGateView } from '../../motion/pageTracking';
 import { newTrackingId, send } from '../../motion/reporting';
@@ -25,10 +26,21 @@ export function useOpenDesignPublishSignIn(
 ) {
   const { t } = useI18n();
   const { account, setAccount } = useAccountSummary();
+  const lifetime = useAccountLifetime();
   const [signingIn, setSigningIn] = useState(false);
   const pendingPublishRef = useRef(false);
   const prevStateRef = useRef<AccountSummary['state'] | undefined>(undefined);
   const gateEntryRef = useRef<{ hookId: EntitlementHookId; artifactId: string; entryId: string } | null>(null);
+
+  useEffect(() => {
+    if (!lifetime) return;
+    const clear = () => { pendingPublishRef.current = false; };
+    lifetime.addEventListener('abort', clear);
+    return () => {
+      lifetime.removeEventListener('abort', clear);
+      clear();
+    };
+  }, [lifetime, artifactId]);
 
   const signedIn = account?.state === 'signed-in';
   const authorizing = account?.state === 'authorizing';
@@ -57,7 +69,7 @@ export function useOpenDesignPublishSignIn(
     if (prevStateRef.current !== 'signed-in' && signedIn && pendingPublishRef.current) {
       pendingPublishRef.current = false;
       notifyProvidersChanged();
-      window.dispatchEvent(new Event('motion:account-changed'));
+      notifyAccountChanged();
       void gamePublishActions.publishLink(artifactId, 'publish', { accountState: account?.state });
     } else if (prevStateRef.current === 'authorizing' && !authorizing && !signedIn) {
       pendingPublishRef.current = false;
@@ -84,8 +96,9 @@ export function useOpenDesignPublishSignIn(
         hookId,
         entryId,
       });
+      if (lifetime?.aborted) return;
       setAccount(next);
-      window.dispatchEvent(new Event('motion:account-changed'));
+      notifyAccountChanged();
       send('web_publish_result', {
         publish_target: 'game',
         action: 'sign_in',
@@ -100,6 +113,7 @@ export function useOpenDesignPublishSignIn(
         void gamePublishActions.publishLink(artifactId, 'publish', { accountState: next.state });
       }
     } catch {
+      if (lifetime?.aborted) return;
       pendingPublishRef.current = false;
       send('web_publish_result', {
         publish_target: 'game',

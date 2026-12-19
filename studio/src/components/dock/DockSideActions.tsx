@@ -44,7 +44,6 @@ export function DockSideActions({ group, panels }: Pick<IDockviewHeaderActionsPr
   return createPortal(
     <nav className="hf-dock-side-rail" aria-label={t(zone === "left" ? "Left panels" : "Right panels")}>
       <div className="hf-dock-side-rail-header">{toggle}</div>
-      <div className="hf-dock-side-rail-divider" role="separator" />
       <div className="hf-dock-side-rail-items">
         {panels.map(panel => {
           if (!isPanelId(panel.id)) return null;

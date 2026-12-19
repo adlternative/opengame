@@ -63,7 +63,7 @@
   padding: var(--motion-space-8) var(--motion-space-14);
   border: 1px solid var(--motion-border);
   border-radius: var(--motion-radius-step-14);
-  background: var(--motion-raised);
+  background: var(--motion-floating-surface);
   color: var(--motion-strong);
   box-shadow: var(--motion-shadow-md);
   font: var(--motion-weight-medium) var(--motion-text-sm)/var(--motion-space-20) var(--motion-font-sans);

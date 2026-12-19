@@ -79,6 +79,7 @@ export function useTimelineProviderState({
   showAudioEffects = true,
   showKeyframes = true,
   trackPadding,
+  autoFitRows,
   sessionEpoch: sessionEpochProp,
   previewIframeRef,
   onZIndexReorder,
@@ -186,12 +187,13 @@ export function useTimelineProviderState({
     selectedElementIds,
     trackPadding,
     viewport.clientHeight,
+    autoFitRows,
   );
   const timelineElementsRef = useRef(timelineElements);
-  timelineElementsRef.current = timelineElements; // oxlint-disable-line react/refs -- event handlers read the latest elements
+  timelineElementsRef.current = timelineElements;
   const ppsRef = useRef(100);
   const durationRef = useRef(effectiveDuration);
-  durationRef.current = effectiveDuration; // oxlint-disable-line react/refs -- event handlers read the latest duration
+  durationRef.current = effectiveDuration;
   const fitPpsRef = useRef(100);
   const {
     pinZoomBeforeEdit,
@@ -256,9 +258,7 @@ export function useTimelineProviderState({
     totalRowCount: displayLayout.displayTrackOrder.length,
     zoomMode,
   });
-  const { labelMode, contentOrigin, contentGutter, labelColumn } = useTimelineLabelColumn(
-    gsapAnimations, timelineElements, viewport.clientWidth,
-  );
+  const { labelMode, contentOrigin, contentGutter } = useTimelineLabelColumn(gsapAnimations, timelineElements);
   const assetDrop = useTimelineAssetDrop({
     scrollRef,
     ppsRef,
@@ -602,7 +602,6 @@ export function useTimelineProviderState({
       overlays,
     },
     actions: {
-      labelColumn,
       renderClipContent: timelineRenderClipContent,
       renderClipOverlay,
       setFocusedEaseSegment,

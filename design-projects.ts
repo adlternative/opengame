@@ -29,7 +29,7 @@ import {
   buildDesignTemplateMcpDetail,
   designCatalog,
 } from './shared/design-catalog.ts';
-import { designMimeFor, designPreviewHeaders, injectThumbPerfGuard, serveDesignCatalog, thumbScrollY } from './shared/design-catalog-http.ts';
+import { designIsolatedSnapshotCsp, designMimeFor, designPreviewHeaders, injectThumbPerfGuard, serveDesignCatalog, thumbScrollY } from './shared/design-catalog-http.ts';
 import {
   analyzeChangePreservation,
   PRESERVATION_SOURCE_FILE_RE,
@@ -826,7 +826,7 @@ export async function launchDesignHeadlessBrowser(
   }
   const noSandboxAllowed = options.mode === 'export' && allowDesignExportNoSandbox(env, platform);
   if (noSandboxAllowed) {
-    args.push('--no-sandbox', '--disable-setuid-sandbox');
+    args.push('--no-sandbox', '--disable-setuid-sandbox'); // security-waiver: guarded Linux export opt-in via allowDesignExportNoSandbox (owner: @AmyShang-alt, expires: 2027-06-30) nosemgrep: opengame-forbid-browser-no-sandbox
   }
   const launchOpts = {
     executablePath: options.executablePath,
@@ -2833,21 +2833,8 @@ export class DesignProjects {
       if (options?.isolated) {
         headers['Access-Control-Allow-Origin'] = '*';
         headers['X-Content-Type-Options'] = 'nosniff';
-        if (mime.startsWith('text/html')) {
-          headers['Content-Security-Policy'] = [
-            'sandbox allow-scripts',
-            "default-src 'none'",
-            ...(options.allowLocalFrames ? [`frame-src ${origin}`] : []),
-            `script-src ${origin} 'unsafe-inline'`,
-            `style-src ${origin} 'unsafe-inline'`,
-            `img-src ${origin} data: blob:`,
-            `font-src ${origin} data:`,
-            `media-src ${origin} data: blob:`,
-            `connect-src ${origin}`,
-            "form-action 'none'",
-            "base-uri 'none'",
-          ].join('; ');
-        }
+        const csp = designIsolatedSnapshotCsp(mime, origin, options.allowLocalFrames);
+        if (csp) headers['Content-Security-Policy'] = csp;
       }
       res.writeHead(200, headers);
       res.end(body);

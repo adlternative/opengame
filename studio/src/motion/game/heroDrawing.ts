@@ -2,6 +2,7 @@
 // Assets page uses (no film project needed). The picture comes back as a small transparent PNG data URL
 // that fits a postMessage to the game and browser storage.
 import { assetMediaUrl } from '../../../../shared/asset-library';
+import { gameFetch } from '../../gameHostBoundary/api';
 import type { AssetReference } from '../../../../shared/asset-library';
 import { modelReferenceLimit, type GenerationJob, type Model, type ProviderState } from '../../../../shared/gateway';
 import type { HeroAiSubject, HeroAiView } from '../../../../shared/game-contract';
@@ -225,7 +226,7 @@ async function finishJob(first: GenerationJob, startedAt: number, signal?: Abort
   const ref = { assetId: saved.assetId, versionId: saved.versionId };
   // The picture exists (and was charged): any failure reading it back keeps its reference, so a retry reads it again.
   try {
-    const response = await fetch(assetMediaUrl(saved.assetId, saved.versionId));
+    const response = await gameFetch(assetMediaUrl(saved.assetId, saved.versionId));
     if (!response.ok) throw new Error(String(response.status));
     return { blob: await response.blob(), saved: ref, jobId: job.id, durationMs: Date.now() - startedAt };
   } catch (error) {

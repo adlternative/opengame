@@ -7,6 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import {
   createRecentGitBundle,
+  dryRunSourceUpdateArtifacts,
   packagePrebuiltStudioOutputs,
   publishSourceUpdateArtifacts,
   validateStorageConfig,
@@ -188,4 +189,51 @@ test('createRecentGitBundle and publishSourceUpdateArtifacts publish once and re
   assert.equal(heartbeat.uploadedGitBundle, false);
   assert.equal(heartbeat.manifest.publishedAt, '2026-12-03T06:00:00.000Z');
   assert.deepEqual(putKeys, [SOURCE_UPDATE_MANIFEST_KEY]);
+});
+
+test('dryRunSourceUpdateArtifacts packages both bundles without uploading', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'om-pub-dry-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  await runGit(root, ['init', '-b', 'main']);
+  await mkdir(path.join(root, 'studio/src'), { recursive: true });
+  await mkdir(path.join(root, 'studio/build'), { recursive: true });
+  await mkdir(path.join(root, 'mcp-ui/template-recommendations/build'), { recursive: true });
+  await mkdir(path.join(root, 'web'), { recursive: true });
+  await writeFile(path.join(root, 'studio/src/app.ts'), 'export const v = 1;\n');
+  await writeFile(path.join(root, 'studio/build/index.html'), '<html>v1</html>\n');
+  await writeFile(path.join(root, 'mcp-ui/template-recommendations/build/index.html'), '<div>cards</div>\n');
+  await writeFile(path.join(root, 'web/inline-video.html'), '<div>inline</div>\n');
+  for (let i = 1; i <= 16; i++) {
+    await writeFile(path.join(root, 'README.md'), `v${i}\n`);
+    await runGit(root, ['add', '.']);
+    await runGit(root, ['commit', '-m', `Commit ${i}`]);
+  }
+  const headCommit = await runGit(root, ['rev-parse', 'HEAD']);
+  const commands = [];
+  const run = async (file, args) => {
+    commands.push(file);
+    assert.equal(file, 'git', 'Dry run must not call the storage CLI');
+    const { stdout } = await execFileAsync('git', args, { cwd: root });
+    return String(stdout ?? '');
+  };
+
+  const result = await dryRunSourceUpdateArtifacts(root, { origin: 'https://releases.open-design.ai', run });
+  assert.equal(result.commit, headCommit);
+  assert.equal(result.studioBundle.fileCount, 3);
+  assert.equal(result.gitBundle?.commit, headCommit);
+  assert.equal(result.gitBundle?.commitCount, 15);
+  assert(commands.every(file => file === 'git'));
+});
+
+test('source update workflow reads internal SDKs through Warp and never publishes from pull requests', async () => {
+  const workflow = await readFile(new URL('../.github/workflows/publish-source-update.yml', import.meta.url), 'utf8');
+  assert(workflow.includes('environment:\n      name: opengame-ci-npm\n      deployment: false\n'));
+  assert(workflow.includes("github.event.pull_request.head.repo.full_name == github.repository"));
+  assert(workflow.includes('package-manager-cache: false') && !workflow.includes('cache: npm'));
+  assert(workflow.includes('run: node scripts/warp-npm-ci.mjs') && !/\bnpm ci\b/.test(workflow));
+  const [beforePublish, publish] = workflow.split('      - name: Publish manifest, prebuilt Studio bundle, and incremental git bundle\n');
+  assert(publish.startsWith("        if: github.event_name != 'pull_request'\n"));
+  assert(!beforePublish.includes('OPENGAME_R2_'), 'Only the publish step may read R2 credentials');
+  assert(beforePublish.includes("        if: github.event_name == 'pull_request'\n        run: node .github/scripts/publish-source-update.mjs --dry-run\n"));
 });

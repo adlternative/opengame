@@ -2,6 +2,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { AuthEnv } from '../../auth/index.ts';
 import { CloudError } from '../../contracts/errors.ts';
+import { pageQuery } from '../../services/game-community-page.ts';
 import type { GameCommunityService } from '../../services/game-community.ts';
 
 async function readBody(c: Context<AuthEnv>): Promise<Record<string, unknown>> {
@@ -23,7 +24,7 @@ export function createCommunityRoutes(
     c.header('Cache-Control', 'private, no-store');
     await next();
   });
-  app.get('/community-feed', optionalAuth, async c => c.json(await service.snapshot(c.get('auth')?.userId ?? null)));
+  app.get('/community-feed', optionalAuth, async c => c.json(await service.snapshot(c.get('auth')?.userId ?? null, pageQuery(new URL(c.req.url).searchParams))));
   app.get('/community-follows', optionalAuth, async c => c.json(await service.follows(c.get('auth')?.userId ?? null)));
   app.put('/community-follows', requireAuth, limit, async c => c.json(await service.setFollows(c.get('auth').userId, await readBody(c))));
   for (const action of ['like', 'reactions'] as const) {

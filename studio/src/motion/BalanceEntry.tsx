@@ -129,10 +129,10 @@ export function YearEndAccountMenuItem({
   if (!shown) return null;
   const source = productCampaignSource('header_pricing');
   const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
-  const binding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId } : undefined;
+  const binding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const href = handoff
     ? campaignPricingHref(locale, source, entryId, true, binding)
-    : campaignPricingUrl(locale, source, entryId, { studioId: 'account_menu', modality: 'all' });
+    : campaignPricingUrl(locale, source, entryId, { studioId: 'account_menu', modality: 'all', account });
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     const method = interactionMethod(event);
@@ -153,7 +153,7 @@ export function YearEndAccountMenuItem({
     }
     event.currentTarget.href = handoff
       ? campaignPricingHref(locale, source, clickedId, true, { ...binding, persistAuthContext: true })
-      : campaignPricingUrl(locale, source, clickedId, { studioId: 'account_menu', modality: 'all', persistAuthContext: true });
+      : campaignPricingUrl(locale, source, clickedId, { studioId: 'account_menu', modality: 'all', persistAuthContext: true, account });
     const report = (destination: UpgradeDestination) => {
       if (trackingPage) {
         reportYearEndClick(trackingPage, 'account_menu', 'open_pricing', {

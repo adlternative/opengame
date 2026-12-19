@@ -51,8 +51,7 @@ export function ProjectAgentAction() {
           aria-label={t('Attach to chat')}
           onClick={() => requestMotionAttachToSuperAgent({ mode: 'selection', sendImmediately: false })}
         >
-          <RemixIcon name="sparkling-line" size={13} />
-          <span>{t('Attach to chat')}</span>
+          {t('Attach to chat')}
         </Button>
       </Tooltip>
     );

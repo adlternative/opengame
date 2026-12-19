@@ -13,6 +13,17 @@
   background: var(--motion-bg);
 }
 
+/* Reserve the unified top nav height eagerly before the lazy HomeTopNav chunk and homeLanding.css arrive, preventing a 52px layout shift of .om-app-shell-body. */
+.om-home-topnav-placeholder {
+  position: relative;
+  flex: 0 0 auto;
+  z-index: 35;
+  height: 52px;
+  min-height: 52px;
+  background: var(--motion-bg);
+  border-bottom: 1px solid var(--motion-border-subtle);
+}
+
 .om-app-shell-body {
   display: flex;
   flex: 1 1 auto;
@@ -23,14 +34,15 @@
 }
 
 .om-app-sidebar-slot {
-  flex: 0 0 248px;
-  width: 248px;
+  --om-app-sidebar-width: 232px;
+  flex: 0 0 var(--om-app-sidebar-width);
+  width: var(--om-app-sidebar-width);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   display: flex;
   border-right: 1px solid var(--motion-border-subtle);
-  background: var(--motion-panel);
+  background: var(--design-shell);
   contain: layout style;
 }
 
@@ -48,7 +60,7 @@
   width: min(296px, 86vw);
   z-index: 70;
   display: flex;
-  background: var(--motion-panel);
+  background: var(--design-shell);
   border-right: 1px solid var(--motion-border);
   box-shadow: var(--motion-shadow-lg);
 }
@@ -56,19 +68,13 @@
 .om-app-sidebar {
   display: flex;
   flex-direction: column;
-  flex: 0 0 248px;
-  width: 248px;
-  min-width: 248px;
+  flex: none;
+  width: var(--om-app-sidebar-width, 100%);
+  min-width: 0;
   min-height: 0;
   height: 100%;
-  background: var(--motion-panel);
+  background: var(--design-shell);
   color: var(--motion-text);
-}
-
-.om-app-sidebar-drawer .om-app-sidebar {
-  flex: 1 1 auto;
-  width: 100%;
-  min-width: 0;
 }
 
 /* Sidebar header: Brand + Search + Collapse */
@@ -107,6 +113,70 @@
   flex-shrink: 0;
 }
 
+.om-app-sidebar-head:has(.om-sidebar-search) {
+  padding-inline-start: var(--motion-space-8);
+
+  & .om-app-brand { display: none; }
+  & .om-app-sidebar-head-actions {
+    flex: 1;
+    min-width: 0;
+    gap: var(--motion-space-8);
+  }
+}
+
+.om-sidebar-search {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-6);
+  flex: 1;
+  min-width: 0;
+  height: var(--motion-control);
+  padding-inline: var(--motion-space-8) var(--motion-space-2);
+  border: 1px solid var(--motion-border);
+  border-radius: var(--motion-radius-md);
+  background: var(--motion-chrome-active);
+  color: var(--motion-muted);
+
+  &:focus-within { border-color: var(--motion-muted); }
+  & > svg { flex: none; }
+  & input {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    font-size: var(--motion-text-sm);
+    color: var(--motion-text);
+    background: transparent;
+    border: 0;
+    outline: none;
+  }
+  & input::-webkit-search-cancel-button { display: none; }
+}
+
+.om-sidebar-search-results {
+  width: min(300px, var(--available-width));
+  max-height: min(56dvh, var(--available-height));
+  padding: var(--motion-space-4) var(--motion-space-8) var(--motion-space-8);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+
+  & .om-search-results { max-height: none; overflow: visible; }
+  & .om-search-results section { grid-template-columns: minmax(0, 1fr); }
+  & .om-search-results .om-nav-item {
+    width: 100%;
+    height: auto;
+    min-height: var(--motion-control);
+    padding: var(--motion-space-6) var(--motion-space-8);
+    gap: var(--motion-space-8);
+    justify-content: flex-start;
+    border-radius: var(--motion-radius-md);
+  }
+  & .om-search-results .om-creation-icon { width: var(--motion-space-24); height: var(--motion-space-24); }
+  & .om-search-result-copy > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  & .om-command-row-meta { display: none; }
+  & .om-search-results > .om-muted, & .om-command-empty { padding: var(--motion-space-12) var(--motion-space-8); }
+}
+
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-head-actions :is(.motion-icon-button, .om-header-icon),
 :root[data-motion-ui][data-motion-studio] .om-app-collapsed-bar :is(.motion-icon-button, .om-header-icon) {
   width: var(--motion-control-sm);
@@ -124,41 +194,55 @@
   padding: var(--motion-space-8) var(--motion-space-8) var(--motion-space-4);
 }
 
-.om-app-sidebar-head-workspace {
-  padding: 0 var(--motion-space-8) 0 var(--motion-space-14);
+.om-app-sidebar-head-workspace .om-app-sidebar-back-explore .motion-brand-lockup {
+  height: var(--motion-space-20);
 }
 
-.om-app-sidebar-drawer-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--motion-text-md);
-  font-weight: var(--motion-weight-semibold);
-  color: var(--motion-strong);
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar-head-workspace .om-app-sidebar-head-actions :is(.motion-icon-button, .om-header-icon) {
+  border: 0;
+  border-radius: var(--motion-radius-full);
+  background-color: transparent;
+  color: var(--motion-chrome-icon);
+
+  & > svg {
+    width: var(--motion-space-16);
+    height: var(--motion-space-16);
+  }
+
+  &:not(:disabled, [aria-disabled='true'], [data-disabled]):is(:hover, :focus-visible) {
+    color: var(--motion-strong);
+    background-color: var(--motion-hover);
+  }
+}
+
+.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-item-icon > svg {
+  width: var(--motion-space-18);
+  height: var(--motion-space-18);
+}
+
+.om-app-sidebar[data-workspace-only='true'] {
+  --workspace-sidebar-row-height: calc(var(--motion-control) + var(--motion-space-2));
+  --workspace-sidebar-item-gap: calc(var(--motion-space-14) / 2);
+  --workspace-sidebar-group-inset: calc(var(--motion-space-18) / 2);
+  --workspace-sidebar-title-gap: calc(var(--motion-space-6) / 2);
 }
 
 .om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-primary {
-  padding-top: var(--motion-space-4);
-}
-
-.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-upgrade {
-  padding-bottom: var(--motion-space-12);
+  padding-top: var(--workspace-sidebar-title-gap);
 }
 
 /* Scrollable nav + tasks body */
 .om-app-sidebar-scroll {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-4);
   padding: 0 var(--motion-space-8) var(--motion-space-12);
-  scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
 
@@ -181,6 +265,15 @@
 
 .om-app-sidebar-scroll[data-scrolling='true']::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--motion-text) 28%, transparent);
+}
+
+.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-scroll {
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+
+.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .om-app-sidebar-scroll[data-fade-bottom='true'] {
@@ -219,6 +312,23 @@
   letter-spacing: 0.01em;
 }
 
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] :is(
+  .om-app-sidebar-section-title,
+  .om-app-sidebar-task-title,
+  .om-sa-chat-row:not([data-active='true']) .om-sa-chat-title
+) {
+  color: light-dark(var(--motion-muted), var(--motion-neutral-n6));
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] :is(.om-app-sidebar-section-title, .om-sa-chat-group-title) {
+  padding-block: var(--workspace-sidebar-group-inset) var(--workspace-sidebar-title-gap);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] :is(.om-app-sidebar-section-title, .om-app-sidebar-task-title) {
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-regular);
+}
+
 .om-app-sidebar-divider {
   height: 1px;
   flex-shrink: 0;
@@ -251,14 +361,27 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-item:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-item[data-active='true'] {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
   font-weight: var(--motion-weight-medium);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] :is(.om-app-sidebar-item, .om-sa-chat-row, .om-sa-chat-skeleton-row) {
+  height: var(--workspace-sidebar-row-height);
+  min-height: var(--workspace-sidebar-row-height);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] :is(.om-app-sidebar-item, .om-sa-chat-row-btn, .om-sa-chat-skeleton-row) {
+  gap: var(--workspace-sidebar-item-gap);
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-item {
+  padding-block: var(--workspace-sidebar-item-gap);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-item:focus-visible,
@@ -272,12 +395,23 @@
   background: color-mix(in srgb, var(--motion-text) 5%, transparent);
 }
 
+.om-app-sidebar-hover-icon > [data-variant='fill'] {
+  display: none;
+}
+
+.om-app-sidebar-hover-icon[data-filled='true'],
+.om-app-sidebar-new-task:hover .om-app-sidebar-hover-icon,
+.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-item:hover .om-app-sidebar-hover-icon {
+  & > [data-variant='line'] { display: none; }
+  & > [data-variant='fill'] { display: block; }
+}
+
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-new-task:hover {
-  background: color-mix(in srgb, var(--motion-text) 9%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 9%, transparent), var(--motion-hover));
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-new-task[data-active='true'] {
-  background: color-mix(in srgb, var(--motion-text) 11%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 11%, transparent), var(--motion-chrome-active));
 }
 
 .om-app-sidebar-item-icon {
@@ -300,6 +434,42 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.om-app-sidebar-item[data-modality] .om-app-sidebar-item-label {
+  flex: none;
+}
+
+.om-app-sidebar-model-slot {
+  container: model-slot / inline-size;
+  flex: 1;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.om-app-sidebar-item .om-badge.om-app-sidebar-model {
+  flex: none;
+  height: var(--motion-space-20);
+  padding-inline: var(--motion-space-6) var(--motion-space-8);
+  border: 0;
+  color: var(--motion-warning);
+  background: var(--motion-warning-soft);
+  font-weight: var(--motion-weight-medium);
+  line-height: 1;
+}
+
+/* Long translations take priority over the decorative mark. */
+@container model-slot (max-width: 112px) {
+  .om-app-sidebar-item .om-badge.om-app-sidebar-model {
+    padding-inline: var(--motion-space-4);
+    font-size: var(--motion-text-step-10);
+  }
+}
+
+@container model-slot (max-width: 100px) {
+  .om-app-sidebar-model svg {
+    display: none;
+  }
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-external {
@@ -379,13 +549,18 @@
   padding-top: var(--motion-space-2);
 }
 
+.om-app-sidebar[data-workspace-only='true'] .om-app-sidebar-tasks {
+  gap: var(--workspace-sidebar-item-gap);
+  padding-top: calc(var(--motion-space-2) / 2);
+}
+
 /* Sidebar monetization safe-zone pinned above the account footer */
 .om-app-sidebar-upgrade {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   padding: var(--motion-space-8) var(--motion-space-8) var(--motion-space-4);
-  background: var(--motion-panel);
+  background: var(--design-shell);
 }
 
 .om-app-sidebar-foot {
@@ -399,7 +574,7 @@
   justify-content: space-between;
   gap: var(--motion-space-4);
   padding: 0 var(--motion-space-8);
-  background: var(--motion-panel);
+  background: var(--design-shell);
 }
 
 .om-app-sidebar-foot-account {
@@ -441,7 +616,7 @@
 }
 
 :is(.om-app-sidebar-links, .om-app-header-links) .motion-github-link:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -497,7 +672,7 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar-account-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
 }
 
 .om-app-sidebar-account-copy {
@@ -707,7 +882,7 @@
 }
 
 /* Desktop titlebar drag regions & macOS traffic-light inset alignment */
-[data-desktop='true'] .om-app-sidebar-head:not(.om-app-sidebar-head-workspace) {
+[data-desktop='true'] .om-app-sidebar-head {
   -webkit-app-region: drag;
   user-select: none;
   padding-inline-start: calc(var(--motion-space-12) + var(--om-desktop-inset-left, 0px));
@@ -775,9 +950,13 @@
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar .om-sa-chat-empty {
   padding: var(--motion-space-10) var(--motion-space-10);
   font-size: var(--motion-text-sm);
-  color: var(--motion-muted);
+  color: var(--motion-dim);
   margin: 0;
   line-height: 1.45;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] .om-sa-chat-empty {
+  padding: var(--workspace-sidebar-group-inset) var(--motion-space-8);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar .om-sa-chat-skeletons {
@@ -828,11 +1007,24 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar .om-sa-chat-row:is(:hover, :has(> .om-sa-chat-more[data-popup-open])) {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar .om-sa-chat-row[data-active] {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-chrome-active));
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] :is(.om-app-sidebar-item, .om-sa-chat-row) {
+  border-radius: var(--motion-radius-xl);
+  background-color: transparent;
+
+  &:not([data-active='true']):is(:hover, :has(> .om-sa-chat-more[data-popup-open])) {
+    background-color: var(--motion-hover);
+  }
+
+  &[data-active='true'] {
+    background-color: light-dark(var(--motion-hover), var(--motion-chrome-active));
+  }
 }
 
 :root[data-motion-ui][data-motion-studio] .om-app-sidebar .om-sa-chat-row-btn {
@@ -853,6 +1045,10 @@
   font-size: var(--motion-text-sm);
   font-weight: var(--motion-weight-regular);
   cursor: pointer;
+}
+
+:root[data-motion-ui][data-motion-studio] .om-app-sidebar[data-workspace-only='true'] .om-sa-chat-row-btn {
+  border-radius: inherit;
 }
 
 .om-app-sidebar .om-sa-chat-row-btn:hover,
@@ -1021,11 +1217,11 @@
 }
 
 .om-app-sidebar-split:is(:hover, [data-open='true']) {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
 }
 
 .om-app-sidebar-split[data-active='true'] {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-chrome-active));
 }
 
 .om-app-sidebar-new-task-wrap {
@@ -1033,11 +1229,11 @@
 }
 
 .om-app-sidebar-new-task-wrap:is(:hover, [data-open='true']) {
-  background: color-mix(in srgb, var(--motion-text) 9%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 9%, transparent), var(--motion-hover));
 }
 
 .om-app-sidebar-new-task-wrap[data-active='true'] {
-  background: color-mix(in srgb, var(--motion-text) 11%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 11%, transparent), var(--motion-chrome-active));
 }
 
 .om-app-sidebar-split:has(.om-app-sidebar-subitem) {
@@ -1224,12 +1420,12 @@
 }
 
 :root[data-motion-ui][data-motion-studio] .om-sidebar-studio-card:hover {
-  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 6%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
 :root[data-motion-ui][data-motion-studio] .om-sidebar-studio-card[aria-current='page'] {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-chrome-active));
   color: var(--motion-strong);
 }
 

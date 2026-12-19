@@ -174,7 +174,7 @@ export function GameAssetsGrid({ data, query }: { data: MyGames; query: string }
 export function estimateGameRowColumns(): number {
   if (typeof window === 'undefined') return 4;
   // Approximate .om-assets-host (workspace) and .om-assets-main (gallery) content widths.
-  const sidebarWidth = window.innerWidth >= 768 ? 248 : 0;
+  const sidebarWidth = window.innerWidth >= 768 ? 232 : 0;
   const workspaceWidth = Math.max(0, window.innerWidth - sidebarWidth);
   const galleryPadding = workspaceWidth <= ASSET_WORKSPACE_NARROW_MAX_WIDTH ? 32 : 48;
   const galleryWidth = Math.max(1, workspaceWidth - galleryPadding);

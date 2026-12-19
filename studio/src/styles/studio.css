@@ -1,4 +1,6 @@
 @import "tailwindcss" source(none);
+/* Supply the new tab tokens below the existing Studio and ODUI theme overrides. */
+@import "open-design-ui-tabs/tokens.css" layer(theme);
 @import "../../../packages/design-system/tailwind.css";
 @import "open-design-ui/tokens.css";
 @import "./shellPrimitives.css";
@@ -8,6 +10,7 @@
 @source "../**/*.{ts,tsx}";
 @source not "../**/*.test.{ts,tsx}";
 @source "../../../node_modules/open-design-ui/dist/chunks/*.js";
+@source "../../../node_modules/open-design-ui-tabs/dist/chunks/chunk-262S4MWX.js";
 @source "../../index.html";
 
 /* Tailwind v4 preflight no longer gives enabled buttons a pointer cursor. */

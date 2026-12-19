@@ -5,6 +5,7 @@ import { ensureActiveLocaleNamespaces, useI18n, type I18nNamespace } from '../i1
 import { RemixIcon } from '../icons/RemixIcons';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
+import { SidebarSearch, type SidebarSearchOptions } from './SidebarSearch';
 
 const WORKSPACE_SEARCH_I18N_NAMESPACES: readonly I18nNamespace[] = [
   'skills', 'scenario', 'design', 'game', 'assets', 'settings', 'super-agent', 'model-hub',
@@ -44,32 +45,45 @@ class SearchTriggerErrorBoundary extends Component<
 }
 
 /**
- * Lightweight sidebar trigger for the global command palette.
+ * The sidebar opens a search field in place. Other hosts use the global command palette.
  * Keeps `WorkspaceSearch`, `skillCatalog`, `scenarios`, and `workspace-search.css`
  * out of the initial entry bundle until the user hovers, clicks, or presses Cmd/Ctrl+K.
  */
-export function WorkspaceSearchTrigger(props: WorkspaceSearchProps) {
+export function WorkspaceSearchTrigger({ sidebar, ...props }: WorkspaceSearchProps & { sidebar?: SidebarSearchOptions }) {
   const { onChoose } = props;
   const { t } = useI18n();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const [activatedMethod, setActivatedMethod] = useState<'pointer' | 'keyboard' | null>(null);
   const [chunkReady, setChunkReady] = useState(false);
   const shortcutLabel = useMemo(() => shortcutKeyLabel(), []);
+  const inline = Boolean(sidebar);
+  const onOpen = sidebar?.onOpen;
 
   const preload = useCallback(() => {
     void ensureActiveLocaleNamespaces(WORKSPACE_SEARCH_I18N_NAMESPACES).catch(() => {});
+    if (inline) return;
     void LazyWorkspaceSearch.preload()
       .then(() => setChunkReady(true))
       .catch(() => {});
-  }, []);
+  }, [inline]);
 
   const activate = useCallback((method: 'pointer' | 'keyboard') => {
     preload();
+    onOpen?.();
     setActivatedMethod(method);
-  }, [preload]);
+  }, [preload, onOpen]);
+
+  const close = useCallback((restoreFocus = false) => {
+    setActivatedMethod(null);
+    if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+  }, []);
 
   useEffect(() => {
-    if (onChoose || (activatedMethod && chunkReady)) return;
+    if (sidebar?.visible === false) close();
+  }, [sidebar?.visible, close]);
+
+  useEffect(() => {
+    if (onChoose || (activatedMethod && (inline || chunkReady))) return;
     const onGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
       if (event.key.toLowerCase() !== 'k' || event.defaultPrevented) return;
@@ -80,7 +94,7 @@ export function WorkspaceSearchTrigger(props: WorkspaceSearchProps) {
     };
     window.addEventListener('keydown', onGlobalKeyDown);
     return () => window.removeEventListener('keydown', onGlobalKeyDown);
-  }, [onChoose, activatedMethod, chunkReady, activate]);
+  }, [onChoose, activatedMethod, inline, chunkReady, activate]);
 
   const triggerButton = (
     <Button
@@ -105,6 +119,14 @@ export function WorkspaceSearchTrigger(props: WorkspaceSearchProps) {
   );
 
   if (!activatedMethod) return fallbackTrigger;
+
+  if (sidebar) {
+    return (
+      <SearchTriggerErrorBoundary fallback={fallbackTrigger}>
+        <SidebarSearch {...props} sidebar={sidebar} close={close} initialOpenMethod={activatedMethod} />
+      </SearchTriggerErrorBoundary>
+    );
+  }
 
   return (
     <SearchTriggerErrorBoundary fallback={fallbackTrigger}>

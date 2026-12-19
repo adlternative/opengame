@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NEW_VIEWER_TAB_ID, type SuperAgentArtifact } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
+import type { MotionToolbarHost } from '../motion/superAgentMotionBridge';
 import * as diagnostics from '../motion/diagnostics';
 import {
   ArtifactBrowserPane,
@@ -102,18 +103,25 @@ vi.mock('../motion/WebBrowser', async () => {
   return { WebBrowser };
 });
 
+const selectMotionPreset = vi.fn();
+
 vi.mock('./MotionProjectArtifactView', async () => {
   const React = await import('react');
   const MotionProjectArtifactView = React.forwardRef(function MockMotionProjectArtifactView(
-    _props: any,
+    { onToolbarHostChange }: { onToolbarHostChange?: (host: MotionToolbarHost | null) => void },
     ref: React.ForwardedRef<any>,
   ) {
     React.useImperativeHandle(ref, () => ({
-      attachSelection: vi.fn(),
       captureFrame: vi.fn().mockResolvedValue(undefined),
       attachConsoleErrors: vi.fn(),
     }));
-    return <div data-testid="mock-motion-view">Motion Preview</div>;
+    const attachToolbar = React.useCallback((slot: HTMLDivElement | null) => {
+      onToolbarHostChange?.(slot ? {
+        slot,
+        layout: { disabled: false, selectedPreset: 'edit', selectPreset: selectMotionPreset },
+      } : null);
+    }, [onToolbarHostChange]);
+    return <div data-testid="mock-motion-view">Motion Preview<div ref={attachToolbar} /></div>;
   });
   return { MotionProjectArtifactView };
 });
@@ -508,6 +516,19 @@ it('waits for the isolated trial origin before navigating the game iframe', asyn
   expect(iframe.getAttribute('src')).toContain(previewUrl + '?');
   expect(iframe.getAttribute('src')).toContain('gameStartup=1');
   expect(iframe.getAttribute('sandbox')?.split(' ')).toContain('allow-same-origin');
+});
+
+it('mounts design tools in the viewer toolbar without a duplicate title or annotation trigger', async () => {
+  const { DesignProjectEditor } = await import('../design/DesignProjectEditor');
+  await renderViewer([{
+    id: 'design:landing', projectId: 'landing', kind: 'design-project', title: 'Landing', createdAt: 1, updatedAt: 1,
+  }]);
+  const toolbar = vi.mocked(DesignProjectEditor).mock.lastCall![0].toolbar;
+  const row = container.querySelector('.om-sa-viewer-toolbar')!;
+  expect(row.querySelector('.om-sa-address-form')).toBeNull();
+  expect(toolbar?.panel).toBe(row.querySelector('.om-sa-design-panel-slot'));
+  expect(toolbar?.actions).toBe(row.querySelector('.om-sa-design-tools-slot'));
+  expect(row.querySelector('.om-sa-annotate-btn')).toBeNull();
 });
 
 it('clears the console and disables Fix with Agent when a design preview reloads', async () => {
@@ -1329,6 +1350,47 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(endpointAfter).toBe('/cloud-api/super-agent/browser/preview-session-1/web-ref-1');
   });
 
+  it('shows the address input on web and new tabs without repeating the active Motion project name', async () => {
+    const motion: SuperAgentArtifact = {
+      id: 'motion:m1', kind: 'motion-project', projectId: 'm1', title: 'Intro Trailer', updatedAt: 1005,
+    };
+    const { selectTab } = await renderViewer([motion, WEB_REF_ARTIFACT], motion.id);
+    const address = () => container.querySelector<HTMLInputElement>('.om-sa-address-form input');
+    const expectSharedToolbar = () => {
+      const editor = container.querySelector('[data-testid="mock-motion-view"]')!;
+      expect(container.querySelector('.om-sa-viewer-toolbar')).toBeNull();
+      expect(editor.querySelector('button[aria-label="Attach selection"]')).toBeNull();
+      for (const action of ['Reload', 'Capture frame', 'Browser options']) {
+        expect(editor.querySelector(`button[aria-label="${action}"]`)).not.toBeNull();
+      }
+      expect(address()).toBeNull();
+    };
+    expectSharedToolbar();
+    await selectTab(WEB_REF_ARTIFACT.id);
+    expect(address()?.value).toBe(WEB_REF_ARTIFACT.url);
+    await selectTab(NEW_VIEWER_TAB_ID);
+    expect(address()?.value).toBe('');
+    await selectTab(motion.id);
+    expectSharedToolbar();
+  });
+
+  it('keeps Motion layout presets in More and applies the choice to the embedded editor', async () => {
+    const motion: SuperAgentArtifact = {
+      id: 'motion:m1', kind: 'motion-project', projectId: 'm1', title: 'Intro Trailer', updatedAt: 1005,
+    };
+    await renderViewer([motion], motion.id);
+    const more = container.querySelector<HTMLButtonElement>('button[aria-label="Browser options"]')!;
+    await act(async () => more.click());
+    const menu = document.querySelector<HTMLElement>('.om-sa-browser-menu')!;
+    expect(menu.textContent).toContain('Panels and layout');
+    const options = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+    expect(options.map(option => option.textContent)).toEqual(['Fit timeline to content', 'Focus preview', 'Restore default layout']);
+    expect(options.map(option => option.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true']);
+    await act(async () => options[1].click());
+    expect(selectMotionPreset).toHaveBeenCalledWith('preview');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('exposes Motion project toolbar actions cleanly and dismisses open topbar popovers on tab switch', async () => {
     const motionArtifact: SuperAgentArtifact = {
       id: 'motion:m1',
@@ -1347,7 +1409,7 @@ describe('ArtifactBrowserPane Game Studio mode', () => {
     expect(switcher.getAttribute('aria-expanded')).toBe('false');
     expect(container.querySelector('[data-testid="mock-motion-view"]')).not.toBeNull();
     expect(container.querySelector('button[aria-label="Capture frame"]')).not.toBeNull();
-    expect(container.querySelector('button[aria-label="Attach selection"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Attach selection"]')).toBeNull();
   });
 
   it('reloads the current page on unchanged address submit and opens a search tab for new non-URL queries', async () => {

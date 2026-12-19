@@ -14,10 +14,12 @@ import authRecoveryUi from './auth-recovery-ui.json';
 import { mcpFaq } from '../motion/mcpCapabilities';
 import { cloudMcpCapabilities, cloudMcpFaq } from '../motion/mcpCloudGuide';
 import { creativeStudios } from '../../../shared/studio-catalog';
+import { designScenarios } from '../../../shared/design-project';
 import { errorNoticeMessage } from '../components/ui/errorNoticeMessage';
 import { historyEntryLabel } from './historyMessages';
 
 const superAgentUi = import.meta.glob<Record<string, string>>('./super-agent-ui/*.json', { eager: true, import: 'default' });
+const scenarioUi = import.meta.glob<Record<string, string>>('./scenario-ui/*.json', { eager: true, import: 'default' });
 
 describe('editor language resources', () => {
   it('localizes all authentication recovery and embedded sign-in messages in every supported locale', () => {
@@ -94,7 +96,7 @@ describe('editor language resources', () => {
       for (const label of [...creativeStudios.map(studio => studio.title), 'More Studio']) {
         const translated = translate(locale, label);
         expect(translated.trim(), `${locale}: ${label}`).not.toBe('');
-        // Brand proper noun OpenAds stays "OpenAds" in non-Chinese locales and localizes to "宣发工作室" in zh-CN.
+        // Brand proper noun OpenAds stays "OpenAds" in non-Chinese locales and localizes to "广告工作室" in zh-CN.
         if (label !== 'OpenAds' || locale === 'zh-CN') {
           expect(translated, `${locale}: ${label}`).not.toBe(label);
         }
@@ -107,7 +109,7 @@ describe('editor language resources', () => {
     const allowedIdentical: Record<string, Set<string>> = {
       '*': new Set(['OpenDesign API Key', 'OpenAds']),
       de: new Set(['Studios', 'Transparent', 'Details', 'Workflows', 'Inpaint']),
-      fr: new Set(['Studios', 'Transparent', 'Documentation']),
+      fr: new Set(['Studios', 'Transparent', 'Documentation', 'FAQ']),
       es: new Set(['Popular', 'Roles']),
       'pt-BR': new Set(['Popular', 'Zoom 100%']),
     };
@@ -215,7 +217,12 @@ it('keeps Chinese additions interpolated and preserves fallback for unexposed ad
   const otherLocales = languages.filter(language => language.locale !== 'zh-CN').map(({ locale }) => {
     const entries = [errorUi, templateUi, settingsUi].map(resource =>
       resource[locale as keyof typeof resource]);
-    const additions: Record<string, string> = Object.assign({}, ...entries, superAgentUi[`./super-agent-ui/${locale}.json`]);
+    const additions: Record<string, string> = Object.assign(
+      {},
+      ...entries,
+      scenarioUi[`./scenario-ui/${locale}.json`],
+      superAgentUi[`./super-agent-ui/${locale}.json`],
+    );
     return { locale, additions };
   });
   for (const [source, translated] of Object.entries(mvpMessages['zh-CN']!)) {
@@ -356,6 +363,19 @@ it('localizes the game, design and workflow browsing entry points', () => {
       const translated = (entries as Record<string, string>)[label];
       expect(translated?.trim(), `${locale}: ${label}`).toBeTruthy();
       expect(translate(locale, label), `${locale}: ${label}`).toBe(translated);
+    }
+  }
+});
+
+it('localizes all Design Studio quick-example prompts in every supported locale', () => {
+  const examples = designScenarios.flatMap(scenario => scenario.examples);
+  expect(examples.length).toBeGreaterThanOrEqual(14);
+  for (const { locale } of languages) {
+    if (locale === 'en') continue;
+    for (const example of examples) {
+      const translated = translate(locale, example);
+      expect(translated.trim(), `${locale}: ${example}`).not.toBe('');
+      expect(translated, `${locale}: ${example}`).not.toBe(example);
     }
   }
 });

@@ -4,6 +4,12 @@
 .git
 .github
 .agents
+.claude
+.codex
+.harness
+.oxlintrc.json
+oxlint-suppressions.json
+knip.json
 .codex-plugin
 .vscode
 .idea
@@ -14,6 +20,7 @@ node_modules
 
 # Generated build outputs (produced in the deps-build stage)
 studio/build
+packages/game/locale-assets
 mcp-ui/template-recommendations/build
 web/inline-video.html
 tracking/dist
@@ -46,9 +53,10 @@ skills/openmotion-game/cinematic-scene-rendering/scripts
 skills/openmotion-game/cinematic-scene-rendering/web
 docs-site
 
-# Prism delivers playable templates. Studio imports these four showcase covers during its build.
+# Prism delivers playable templates. Studio imports only these showcase and starter covers.
 templates/games/**
 !templates/games/*/game.json
+!templates/games/apex-drift-3d/cover.webp
 !templates/games/ball-match/cover.webp
 !templates/games/catch-fish/cover.webp
 !templates/games/catch-piggy/cover.webp

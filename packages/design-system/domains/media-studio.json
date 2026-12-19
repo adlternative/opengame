@@ -7,10 +7,6 @@
   ],
   "tokens": {
     "--domain-media-studio-featured-card-outline": "color-mix(in srgb, var(--motion-creation-home-accent) 42%, var(--ea-border-strong, var(--motion-border)))",
-    "--domain-media-studio-corner-violet": "color-mix(in srgb, var(--guide-reflection) 26%, transparent)",
-    "--domain-media-studio-edge-violet": "color-mix(in srgb, var(--guide-reflection) 21%, transparent)",
-    "--domain-media-studio-edge-violet-fade": "color-mix(in srgb, var(--guide-reflection) 11%, transparent)",
-    "--domain-media-studio-overhead-silver": "color-mix(in srgb, var(--motion-creation-home-video-glow) 28%, transparent)",
     "--domain-media-studio-dock-blue": "color-mix(in srgb, var(--guide-blue) 44%, transparent)",
     "--domain-media-studio-dock-blue-fade": "color-mix(in srgb, var(--guide-blue) 22%, transparent)",
     "--domain-media-studio-video-sidebar-card": "color-mix(in srgb, var(--motion-neutral-n0) 5%, transparent)",

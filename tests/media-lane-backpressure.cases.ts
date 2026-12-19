@@ -385,6 +385,8 @@ test('per-lane backpressure throttles overloaded image lane while audio runs fre
     assert.notEqual(busySubmits[1].idempotencyKey, busyJob.id);
     assert.equal(busySubmits[1].jobId, busyJob.id);
 
+    // A completed job is visible on disk before its worker queues the final tracking event.
+    await Promise.all([...gateway.active.values()].map(task => task.done));
     // Telemetry must emit exactly ONE final completed result per job (no premature failure events)
     // and record the auto-requeue recovery count on reconnected_count.
     while (tracking.pending() > 0) await tracking.flush();

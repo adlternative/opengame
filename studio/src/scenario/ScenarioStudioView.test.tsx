@@ -29,13 +29,16 @@ describe('scene studios', () => {
   it('reads each deliverable as waiting, making, ready or failed', () => {
     expect(deliverableState(undefined)).toBe('waiting');
     expect(deliverableState(step({ status: 'in-progress' }))).toBe('making');
-    const job = (state: 'running' | 'failed' | 'completed') => ({ jobId: 'j', state, modality: 'image' as const, model: 'm' });
-    const iteration = (state: 'running' | 'failed' | 'completed', outputs: { type: 'pool'; poolItemId: string }[] = []) =>
+    const job = (state: 'running' | 'failed' | 'completed' | 'cancelled') => ({ jobId: 'j', state, modality: 'image' as const, model: 'm' });
+    const iteration = (state: 'running' | 'failed' | 'completed' | 'cancelled', outputs: { type: 'pool'; poolItemId: string }[] = []) =>
       ({ id: 'i', number: 1, createdAt: 0, source: 'generated' as const, inputs: [], outputs, job: job(state) });
     expect(deliverableState(step({ iterations: [iteration('running')], activeIterationId: 'i' }))).toBe('making');
     expect(deliverableState(step({ iterations: [iteration('failed')], activeIterationId: 'i' }))).toBe('failed');
     expect(deliverableState(step({ iterations: [iteration('completed', [{ type: 'pool', poolItemId: 'p' }])] }))).toBe('ready');
-    expect(deliverableState(step({ status: 'done' }))).toBe('ready');
+    expect(deliverableState(step({ status: 'done' }))).toBe('waiting');
+    expect(deliverableState(step({ status: 'done', links: { designProjectId: 'saved-page' } }))).toBe('ready');
+    expect(deliverableState(step({ status: 'done', iterations: [{ ...iteration('completed'), outputs: [{ type: 'script', text: '   ' }] }] }))).toBe('waiting');
+    expect(deliverableState(step({ status: 'in-progress', iterations: [iteration('cancelled')], activeIterationId: 'i' }))).toBe('cancelled');
   });
 });
 

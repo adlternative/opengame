@@ -4,6 +4,7 @@
  * Gateway tuning draft/commit endpoints, and the live game preview iframe via omBridge.
  */
 import { useSyncExternalStore } from 'react';
+import { gameFetch, onGameApiDispose } from '../gameHostBoundary/api';
 import {
   computeTuningDiffs,
   deriveTuningStep,
@@ -51,15 +52,15 @@ const inflightLoads = new Map<string, Promise<GameTuningState | null>>();
 /** Last started load/commit per game, so a superseded response never clears a newer operation's flags. */
 const loadTokens = new Map<string, number>();
 const saveTokens = new Map<string, number>();
+let cleanupRegistered = false;
+let nextOperation = 0;
 
 function nextSeq(gameId: string): number {
-  const next = (mutationSeq.get(gameId) ?? 0) + 1;
-  mutationSeq.set(gameId, next);
-  return next;
+  return claimToken(mutationSeq, gameId);
 }
 
 function claimToken(tokens: Map<string, number>, gameId: string): number {
-  const next = (tokens.get(gameId) ?? 0) + 1;
+  const next = ++nextOperation;
   tokens.set(gameId, next);
   return next;
 }
@@ -90,6 +91,7 @@ function subscribe(listener: () => void) {
 }
 
 function getOrCreateSession(gameId: string): GameTuningSession {
+  ensureTuningCleanup();
   let existing = sessions.get(gameId);
   if (!existing) {
     existing = {
@@ -138,8 +140,19 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function ensureTuningCleanup() {
+  if (!cleanupRegistered) {
+    cleanupRegistered = true;
+    onGameApiDispose(() => {
+      cleanupRegistered = false;
+      clearTuningSessions();
+    });
+  }
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  ensureTuningCleanup();
+  const res = await gameFetch(url, init);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error((body as { error?: string })?.error || `Request failed (${res.status})`);
@@ -199,6 +212,7 @@ export const gameTuningActions = {
     updateSession(gameId, prev => ({ ...prev, loading: true, error: undefined }));
     const task = fetchJson<GameTuningState>(`/motion-api/games/${encodeURIComponent(gameId)}/tuning`)
       .then(state => {
+        if (!ownsToken(loadTokens, gameId, loadToken)) return null;
         applyServerState(gameId, state, options?.pushToIframe !== false, { expectedSeq: loadSeq });
         return sessions.get(gameId)?.state ?? state;
       })
@@ -367,7 +381,7 @@ export const gameTuningActions = {
       flashTimers.set(gameId, timer);
 
       if (options?.persistDraft && !current.shelfRevision) {
-        const seq = mutationSeq.get(gameId) ?? 0;
+        const seq = nextSeq(gameId);
         void fetchJson<GameTuningState>(
           `/motion-api/games/${encodeURIComponent(gameId)}/tuning/draft`,
           {
@@ -548,7 +562,9 @@ export const gameTuningActions = {
       return { ok: true, state: applied ? nextState : (sessions.get(gameId)?.state ?? nextState) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      updateSession(gameId, prev => ({ ...prev, error: message }));
+      if (ownsToken(saveTokens, gameId, saveToken)) {
+        updateSession(gameId, prev => ({ ...prev, error: message }));
+      }
       return { ok: false, error: message };
     } finally {
       // Only the newest commit owns `saving`; an older overlapping commit must not re-enable Save early.
@@ -601,25 +617,27 @@ export const gameTuningActions = {
   },
 
   /** Test-only helper to clear in-memory sessions cleanly between isolated unit tests. */
-  _resetForTest() {
-    for (const raf of animFrames.values()) {
-      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
-    }
-    for (const timer of flashTimers.values()) clearTimeout(timer);
-    animFrames.clear();
-    pendingAnimTargets.clear();
-    flashTimers.clear();
-    animTokens.clear();
-    mutationSeq.clear();
-    syncedAgentCards.clear();
-    inflightLoads.clear();
-    loadTokens.clear();
-    saveTokens.clear();
-    sessions.clear();
-    bridges.clear();
-    emit();
-  },
+  _resetForTest: clearTuningSessions,
 };
+
+function clearTuningSessions() {
+  for (const raf of animFrames.values()) {
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+  }
+  for (const timer of flashTimers.values()) clearTimeout(timer);
+  animFrames.clear();
+  pendingAnimTargets.clear();
+  flashTimers.clear();
+  animTokens.clear();
+  mutationSeq.clear();
+  syncedAgentCards.clear();
+  inflightLoads.clear();
+  loadTokens.clear();
+  saveTokens.clear();
+  sessions.clear();
+  bridges.clear();
+  emit();
+}
 
 export function gameTuningSession(gameId: string | null | undefined): GameTuningSession | null {
   return gameId ? (sessions.get(gameId) ?? null) : null;

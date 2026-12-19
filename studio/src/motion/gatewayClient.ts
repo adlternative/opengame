@@ -106,7 +106,7 @@ export async function gatewayRequest<T>(
       ? data.error
       : data.error && typeof data.error === 'object' && typeof (data.error as { message?: unknown }).message === 'string'
         ? String((data.error as { message: string }).message)
-        : `Model gateway request failed (${response.status})`;
+        : `Model request failed (${response.status})`;
     const code = typeof data.code === 'string'
       ? data.code
       : data.error && typeof data.error === 'object' && typeof (data.error as { code?: unknown }).code === 'string'

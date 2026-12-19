@@ -269,13 +269,11 @@ export function useDomEditNudge(params: UseDomEditNudgeParams): { flushNudge: ()
   // flush a burst that's still in progress for the same element.
   const selectionKey = selectionIdentityKey(params.selection);
   const groupSelectionsKey = groupSelectionsIdentityKey(params.groupSelections);
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => () => void commitSessionRef.current(), [selectionKey, groupSelectionsKey]);
 
   // Claim the arrow keys from the playback frame-step while the selection is
   // nudgeable (see canvasNudgeGate — listener order is mount-dependent, so
   // preventDefault alone can't arbitrate).
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     const targets =
       params.groupSelections.length > 1

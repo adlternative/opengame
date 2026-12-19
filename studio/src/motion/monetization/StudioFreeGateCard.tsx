@@ -194,7 +194,9 @@ export function StudioFreeGateCard({
         <p className={styles.copy}>
           {campaign
             ? t('Unlock AI creation with Plus · 10 flagships unlimited up to 365 days')
-            : t('Unlock AI image, audio & 3D generation with Plus')}
+            : studioId === 'cinema' && modality === 'video'
+              ? t('Upgrade to Plus to unlock hosted image, video & audio generation')
+              : t('Unlock AI image, audio & 3D generation with Plus')}
         </p>
         {campaign && (
           <span className={styles.discount} aria-hidden="true" lang="en">

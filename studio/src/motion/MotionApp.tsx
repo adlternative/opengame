@@ -1,3 +1,4 @@
+import { reportSignInClick } from './pageTracking';
 import { buildLoginUrl } from './AccountSettings';
 import { type AuthRecoveryDetail } from './authRecoveryStore';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
@@ -243,7 +244,7 @@ function MotionAppContent() {
 function ProjectAuthRequiredScreen({ sessionExpired }: { sessionExpired: boolean }) {
   const { t } = useI18n();
   const handleSignIn = () => {
-    const loginUrl = buildLoginUrl();
+    const loginUrl = buildLoginUrl(undefined, reportSignInClick(sessionExpired ? 'session_expired_401' : 'onboarding_signin', 'entitlement_gate'));
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl });
       return;

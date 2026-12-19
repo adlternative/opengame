@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { MotionStudioPage } from './MotionStudioPage';
 import { TemplateLibraryDialog } from './TemplateLibraryDialog';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { preloadEntitlementPromoModal } from './EntitlementModalHost';
+import * as trackingV2 from './trackingV2';
 import { WorkspaceFrame } from './WorkspaceFrame';
+import { subscribeEntitlementModal, type EntitlementModalRequest } from './entitlementModalBus';
 import { WorkspaceChromeContext, type WorkspaceChrome } from './WorkspaceChromeContext';
 import {
   clearAuthPendingDraft,
@@ -385,7 +388,11 @@ describe('Guest creation entry points (OPEND-5648)', () => {
     expect(readAuthPendingDraft()).toBeNull();
   });
 
-  it('renders a guest project-list state instead of endless skeletons when workspace reads return 401', async () => {
+  it('keeps the project drawer sign-in entry through the modal, CTA click and hosted handoff', async () => {
+    await preloadEntitlementPromoModal();
+    const viewed = vi.spyOn(trackingV2, 'trackV2ElementViewedWithEntryId');
+    const clicked = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
     window.history.replaceState(null, '', '/?project=proj-1');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -415,5 +422,47 @@ describe('Guest creation entry points (OPEND-5648)', () => {
     const guestState = host.querySelector('[data-testid="project-list-guest"]');
     expect(guestState).not.toBeNull();
     expect(guestState?.textContent).toContain('使用 OpenDesign 登录以查看你的项目');
+    await act(async () => guestState!.querySelector<HTMLButtonElement>('button')!.click());
+    const gate = viewed.mock.calls.find(([event]) => event.area === 'entitlement_gate')?.[0];
+    expect(gate).toMatchObject({ hook_id: 'other_hook', entry_id: expect.any(String) });
+    await act(async () => host.querySelector<HTMLButtonElement>('.om-epm-cta')!.click());
+    expect(clicked).toHaveBeenCalledWith(expect.objectContaining({
+      element: 'sign_in', hook_id: gate!.hook_id, entry_id: gate!.entry_id,
+    }), expect.anything());
+    const login = new URL(String(assign.mock.calls[0]?.[0]), window.location.origin);
+    expect(login.pathname).toBe('/auth/login');
+    expect(login.searchParams.get('hook_id')).toBe(gate!.hook_id);
+    expect(login.searchParams.get('entry_id')).toBe(gate!.entry_id);
+  });
+
+  it('reports the button that started guest sign-in: viewing projects is not generation', async () => {
+    window.history.replaceState(null, '', '/?project=proj-1');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/motion-api/project/status') || url.endsWith('/motion-api/projects')) {
+        return new Response(
+          JSON.stringify({ error: 'Authentication required', code: 'UNAUTHORIZED', errorCode: 'auth_required', sessionExpired: false }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    const requests: EntitlementModalRequest[] = [];
+    onTestFinished(subscribeEntitlementModal(request => { requests.push(request); }));
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <WorkspaceFrame projectId="proj-1" waitForSaves={async () => {}} onNavigate={vi.fn()}>
+            <div>Editor</div>
+          </WorkspaceFrame>
+        </I18nProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 40));
+    });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="project-list-guest"] button')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="新建项目"]')!.click());
+    expect(requests.map(request => request.hookId)).toEqual(['other_hook', 'studio_generate']);
   });
 });

@@ -261,6 +261,7 @@ export function useTimelineTrackLayout(
   selectedElementIds: ReadonlySet<string>,
   trackPadding?: TimelineTrackPadding,
   viewportHeight = 0,
+  autoFitRows?: number,
 ) {
   const mvp = useMvpEditor();
   const { tracks, trackStyles, trackOrder, groups, trackGroupOf } =
@@ -296,7 +297,10 @@ export function useTimelineTrackLayout(
     rowGeometry,
     rowGeometryRef,
     rowHeights: rowGeometry.rowHeights,
-    intrinsicHeight: naturalGeometry.canvasHeight,
+    // Measure before centering so resizing the panel cannot feed back into its preferred height.
+    intrinsicHeight: autoFitRows && autoFitRows > 0
+      ? Math.min(naturalGeometry.canvasHeight, naturalGeometry.getRowTop(autoFitRows))
+      : naturalGeometry.canvasHeight,
     groups,
     trackGroupOf,
   };

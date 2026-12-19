@@ -26,9 +26,9 @@ afterEach(() => {
 });
 
 it.each([
-  { locale: 'zh-CN', heading: '社群', labels: ['Discord'], document: chineseReadme },
-  { locale: 'en', heading: 'Community', labels: ['Discord'], document: readme },
-] as const)('offers the Discord invitation from Help in $locale', ({ locale, heading, labels, document }) => {
+  { locale: 'zh-CN', heading: '社群', labels: ['飞书群', 'Discord'], document: chineseReadme },
+  { locale: 'en', heading: 'Community', labels: ['Discord', 'Feishu group'], document: readme },
+] as const)('offers both README invitations in locale order from Help in $locale', ({ locale, heading, labels, document }) => {
   const html = renderToStaticMarkup(
     <I18nProvider initialLocale={locale}>
       <SettingsCenter section="help" onSection={() => {}} openConnections={() => {}} />
@@ -210,6 +210,20 @@ it('ignores a slow mount GET response that arrives after the user toggles Auto-g
     act(() => root.unmount());
     container.remove();
   }
+});
+
+it.each([
+  [true, 'OpenDesign'], [false, 'OpenMotion'],
+] as const)('uses the correct About identity in cloud mode %s', (cloud, product) => {
+  setCachedCloudDisklessMode(cloud);
+  const html = renderToStaticMarkup(
+    <I18nProvider initialLocale="zh-CN">
+      <SettingsCenter section="about" onSection={() => {}} openConnections={() => {}} />
+    </I18nProvider>,
+  );
+  expect(html).toContain(`aria-label="关于 ${product}"`);
+  expect(html).toContain(`<h1 class="om-title">关于 ${product}</h1>`);
+  expect(html).toContain(`aria-label="${product}"`);
 });
 
 it('falls back to the liveness probe version when the readiness health check fails in cloud mode (OPEND-6661)', async () => {

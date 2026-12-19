@@ -64,7 +64,7 @@
 
 :root .om-chip-rail > .om-chip-rail-track > button:hover {
   border-color: color-mix(in srgb, var(--motion-text) 30%, transparent);
-  background: color-mix(in srgb, var(--motion-text) 5%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 5%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }
 
@@ -102,6 +102,6 @@
 }
 
 :root .om-chip-rail-arrow:hover {
-  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-text);
 }

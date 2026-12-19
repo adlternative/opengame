@@ -13,6 +13,7 @@ import { isStudioSaveErrorAlreadyToasted } from '../utils/studioSaveDiagnostics'
 import { TimelineMediaActionError, timelineMediaActionOutcome } from '../utils/timelineMediaActionError';
 import { handleMonetizationGateError } from './monetization/monetizationGateBus';
 import { FailureCardGateButton } from './monetization/FailureCardGateButton';
+import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -275,8 +276,21 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
         onSettings();
       }}>{t('Connect a provider to generate this media')}</Button>
     )}
+    {visibleJobs.length > 0 && (
+      <ConcurrencyQueueUpgradeBar
+        jobs={visibleJobs.map(job => ({
+          state: job.state,
+          phase: job.phase,
+          queueReason: job.queueReason,
+          concurrencyLimit: job.concurrencyLimit,
+          provider: job.model.provider,
+        }))}
+        pageName="studio"
+        studioId="motion"
+      />
+    )}
     {visibleJobs.length > 0 && <div className="motion-generation-results" aria-live="polite">{visibleJobs.slice(0, 8).map(job => <article key={job.id}>
-      <div className="motion-media-row"><span title={job.prompt}>{job.model.label} <small>{t(job.state === 'queued' && job.phase === 'queued_busy' ? 'Service busy · retrying automatically…' : job.state)}</small></span>{['queued', 'running'].includes(job.state) && <Button variant="plain" disabled={cancelling.includes(job.id)} aria-busy={cancelling.includes(job.id)} onClick={() => void cancel(job)}>{t('Cancel')}</Button>}</div>
+      <div className="motion-media-row"><span title={job.prompt}>{job.model.label} <small>{t(job.state === 'queued' && job.queueReason === 'concurrency_limit' ? 'Queued · waiting for slot…' : job.state === 'queued' && job.phase === 'queued_busy' ? 'Service busy · retrying automatically…' : job.state)}</small></span>{['queued', 'running'].includes(job.state) && <Button variant="plain" disabled={cancelling.includes(job.id)} aria-busy={cancelling.includes(job.id)} onClick={() => void cancel(job)}>{t('Cancel')}</Button>}</div>
       {job.error && (
         <>
           <p className="motion-media-error">{t(job.error)}</p>

@@ -33,7 +33,6 @@ export function useCaptionDetection({
   // stale model + full-canvas overlay otherwise blocks normal element editing
   // on the new composition (and edit mode could never be exited).
   const prevCompPathRef = useRef<string | null>(activeCompPath);
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     if (prevCompPathRef.current !== activeCompPath) {
       prevCompPathRef.current = activeCompPath;
@@ -47,7 +46,6 @@ export function useCaptionDetection({
     }
   }, [activeCompPath]);
 
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     if (!projectId) return;
 
@@ -150,7 +148,6 @@ export function useCaptionDetection({
     };
   }, [activeCompPath, projectId, compIdToSrc, captionSync, previewIframeRef, livePreviewIframe]);
 
-  // eslint-disable-next-line no-restricted-syntax
   useEffect(() => {
     if (captionEditMode) {
       setRightCollapsed(!captionHasSelection);

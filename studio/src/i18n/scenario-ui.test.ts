@@ -3,7 +3,10 @@ import { scenarioPromptLocales } from '../../../shared/scenario-prompt-locales';
 import scenarioMediaTitles from '../../../shared/scenario-media-titles.json';
 import { scenarioCategories, scenarioDefinitions, socialPlatforms } from '../../../shared/scenarios';
 import { isKnownMessage, languages, translate } from './messages';
-import scenarioUi from './scenario-ui.json';
+const scenarioUiModules = import.meta.glob<Record<string, string>>('./scenario-ui/*.json', { eager: true, import: 'default' });
+const scenarioUi = Object.fromEntries(
+  Object.entries(scenarioUiModules).map(([path, entries]) => [path.replace(/^\.\/scenario-ui\/|\.json$/g, ''), entries]),
+);
 import studioNavigationUi from './studio-navigation-ui.json';
 import mcpUi from './mcp-ui';
 
@@ -28,11 +31,15 @@ describe('scenario workflow i18n resources', () => {
 
   it('localizes every automatically seeded media prompt and its brief terms', () => {
     expect(Object.keys(scenarioPromptLocales).sort()).toEqual(languages.map(({ locale }) => locale).sort());
+    const appendedContextFieldIds = ['idea', 'tone', 'visualStyle', 'brandTone', 'commerceGoal', 'aspect', 'buyerReviews', 'reviewSourceUrl'];
     for (const scenario of scenarioDefinitions) {
       for (const step of scenario.steps) {
         if (!('promptTemplate' in step)) continue;
-        const fieldIds = Array.from(step.promptTemplate.matchAll(/\{(\w+)\}/g), match => match[1]);
-        const fields = scenario.briefFields.filter(field => fieldIds.includes(field.id));
+        const fieldIds = new Set([
+          ...Array.from(step.promptTemplate.matchAll(/\{(\w+)\}/g), match => match[1]),
+          ...(scenario.id === 'black-friday' ? appendedContextFieldIds : []),
+        ]);
+        const fields = scenario.briefFields.filter(field => fieldIds.has(field.id));
         for (const { locale } of languages) {
           const { actions, terms } = scenarioPromptLocales[locale];
           expect(actions[step.id]?.trim(), `${locale}: ${step.id}`).toBeTruthy();
@@ -66,7 +73,7 @@ describe('scenario workflow i18n resources', () => {
 
   it('forbids 工程 in zh-CN scenario translations and new navigation/MCP entries', () => {
     for (const [source, value] of Object.entries(scenarioUi['zh-CN'])) {
-      expect(value, `scenario-ui.json: ${source}`).not.toContain('工程');
+      expect(value, `scenario-ui/zh-CN.json: ${source}`).not.toContain('工程');
     }
     const navKeys = [
       'Workflows', 'Topics', 'Campaigns', 'Roles', 'All workflows', 'Topics, campaigns and roles',

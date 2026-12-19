@@ -61,7 +61,7 @@ function ActiveReviewAnnotationOverlay() {
     viewBox={`0 0 ${annotation.width} ${annotation.height}`} preserveAspectRatio="none"
     onPointerDown={event => {
       if (!active || active.locked || event.button !== 0 || stroke.current) return;
-      event.preventDefault(); event.stopPropagation(); event.currentTarget.focus();
+      event.preventDefault(); event.stopPropagation(); event.currentTarget.focus({ preventScroll: true });
       useReviewPresentationStore.setState({ composerOpen: false });
       if (active.tool === 'text') {
         if (!active.label.trim()) { showToast(t('Enter a label, then click the frame to place it.'), 'info'); return; }

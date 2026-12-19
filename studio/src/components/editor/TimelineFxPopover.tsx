@@ -142,7 +142,7 @@ export function TimelineFxPopover({
       ref={rootRef}
       role="dialog"
       aria-label={t("Effects")}
-      className="z-200 flex flex-col overflow-hidden rounded-md border border-border bg-raised p-2 shadow-xl"
+      className="motion-floating-panel z-200 flex flex-col overflow-hidden rounded-md border border-border bg-raised p-2 shadow-xl"
       style={clampedStyle(anchorRect)}
       onKeyDown={onKeyDown}
       onPointerDown={(event) => event.stopPropagation()}

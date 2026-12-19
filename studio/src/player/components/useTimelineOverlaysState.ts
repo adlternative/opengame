@@ -62,7 +62,7 @@ export function useTimelineOverlaysState({
     handlePointerCancel,
   } = useTimelineRangeSelection(rangeSelectionInputs);
   usePublishRangeSelection(rangeSelection, rangeSelectionInputs.onRangeSelect);
-  setRangeSelectionRef.current = () => setRangeSelection(null); // oxlint-disable-line react/refs -- stable ref consumed by useTimelineClipDrag
+  setRangeSelectionRef.current = () => setRangeSelection(null);
   useTimelineSelectionLifecycle(state.elements, selectedElementId, state.setShowPopover, () =>
     setRangeSelection(null),
   );

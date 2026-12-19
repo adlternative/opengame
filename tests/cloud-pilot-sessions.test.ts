@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { SessionConfig } from '@powerformer-internal/pilot-sdk';
+import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
+import { PILOT_MESSAGES, runPilotTurn } from '../gateway/cloud/pilot/run.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_MAX_BYTES, PILOT_INSTRUCTIONS_VERSION } from '../gateway/cloud/pilot/instructions.ts';
 import {
   configuredPilotSkills,
@@ -48,7 +52,7 @@ function fakePilot() {
   const sessions = new Map<string, { id: string; config: MountConfig; mounts?: ProjectInput[] }>();
   const calls: CreateCall[] = [];
   const mountCalls: { sessionId: string; input: ProjectInput }[] = [];
-  const failures: (string | 'hang')[] = [];
+  const failures: (string | Error)[] = [];
   const mountFailures: string[] = [];
   const find = (sessionId: string) => [...sessions.values()].find(entry => entry.id === sessionId);
   let chat: SuperAgentChat | undefined;
@@ -60,6 +64,7 @@ function fakePilot() {
         execute: async (signal?: AbortSignal) => {
           calls.push({ requestId: id, config, recorded: chat?.remote?.session?.pendingRequestId, threadIdAtCall: chat?.threadId });
           const failure = failures.shift();
+          if (failure instanceof Error) throw failure;
           if (failure === 'hang') {
             await new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new SdkLikeError('aborted'))));
           }
@@ -537,16 +542,106 @@ describe('Pilot session management', () => {
     assert.equal(chat.threadId, undefined);
   });
 
-  for (const code of ['model_not_entitled', 'quota_exceeded'] as const) {
+  it('preserves explicit mount rejections without discarding the existing session', async () => {
+    const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-' + gameId }) });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a'));
+    pilot.mountFailures.push('rate_limited', 'model_not_entitled');
+    await rejectsWith(sessions.ensureSession(userTurn(chat, 'm2', 'Other', 'game-b')), 'rate_limited');
+    await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm3', ''), session, 'shelf-chat'), 'model_not_entitled');
+    assert.equal(chat.threadId, session.sessionId);
+  });
+
+  for (const code of ['model_not_entitled', 'quota_exceeded', 'insufficient_balance'] as const) {
     it(`reports a create refusal with ${code} and persists the cleared pending request`, async () => {
       const { pilot, chat, sessions, persisted } = setup();
       pilot.failures.push(code);
-      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), code);
+      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), code === 'insufficient_balance' ? 'quota_exceeded' : code);
       assert.equal(chat.remote?.session?.pendingRequestId, undefined);
       assert.equal(JSON.parse(persisted.at(-1)!).session.pendingRequestId, undefined);
       assert.equal(chat.threadId, undefined);
       await sessions.ensureSession(userTurn(chat, 'm2', 'Try again after recovery'));
       assert.deepEqual(pilot.calls.map(call => call.requestId), ['og-chat:chat-1:1', 'og-chat:chat-1:2']);
+    });
+  }
+
+  it('uses the SDK throttle hint for guidance and keeps the same create ID for recovery', async () => {
+    const { pilot, chat, sessions, persisted } = setup();
+    const error = Object.assign(new SdkLikeError('result_uncertain'), {
+      uncertain: true, rejectionCode: 'rate_limited', requestId: 'og-chat:chat-1:1',
+    });
+    pilot.failures.push(error);
+    await assert.rejects(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), (failure: unknown) => {
+      assert.ok(failure instanceof PilotSessionError);
+      assert.equal(failure.code, 'rate_limited');
+      assert.equal(failure.cause, error);
+      return true;
+    });
+    assert.equal(JSON.parse(persisted.at(-1)!).session.pendingRequestId, error.requestId);
+    await sessions.ensureSession(userTurn(chat, 'm2', 'Retry'));
+    assert.deepEqual(pilot.calls.map(call => call.requestId), [error.requestId, error.requestId]);
+  });
+
+  it('keeps the original create ID if a replay is rejected after a lost receipt', async () => {
+    const { pilot, chat, sessions, persisted } = setup();
+    pilot.failures.push('lost', 'quota_exceeded');
+    await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), 'pilot_unavailable');
+    await rejectsWith(sessions.ensureSession(userTurn(chat, 'm2', 'Retry')), 'quota_exceeded');
+    assert.equal(JSON.parse(persisted.at(-1)!).session.pendingRequestId, pilot.calls[0].requestId);
+    await sessions.ensureSession(userTurn(chat, 'm3', 'Try again after recovery'));
+    assert.equal(new Set(pilot.calls.map(call => call.requestId)).size, 1);
+  });
+
+  for (const scenario of ['rejected', 'lost then rejected', 'lost then throttled', 'verification rejected'] as const) {
+    it(`handles a real SDK session request over HTTP when ${scenario}`, async t => {
+      const requests: string[] = [];
+      const routes: string[] = [];
+      const server = createServer(async (req, res) => {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const route = `${req.method} ${req.url}`;
+        routes.push(route);
+        if (route === 'POST /v1/sessions') {
+          requests.push(JSON.parse(body).requestId);
+          if (requests.length === 1 && scenario.startsWith('lost')) return req.socket.destroy();
+          if (scenario === 'verification rejected') return res.end(JSON.stringify({ sessionId: 's1' }));
+        } else if (route !== 'GET /v1/sessions/s1' || scenario !== 'verification rejected') {
+          res.writeHead(404);
+          return res.end();
+        }
+        const throttled = scenario === 'lost then throttled';
+        res.writeHead(throttled ? 429 : 402, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: throttled ? 'rate_limited' : 'quota_exceeded' } }));
+      });
+      t.after(() => { server.close(); server.closeAllConnections(); });
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      const address = server.address();
+      assert.ok(address && typeof address !== 'string');
+      const client = createPilotClient({ PILOT_URLS: `http://127.0.0.1:${address.port}`, PILOT_TICKET: 'test' }, {
+        baseDelayMs: 1, maxDelayMs: 2, maxAttempts: 2,
+      });
+      assert.ok(client);
+      const { chat, sessions, persisted } = setup({
+        client: () => client,
+        locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }),
+      });
+      const turn = userTurn(chat, 'm1', 'Hi', scenario === 'verification rejected' ? 'game-a' : undefined);
+      const outcome = await runPilotTurn(turn, { requestId: 'turn', text: 'Hi' }, {
+        sessions, persist: async () => {}, signal: new AbortController().signal,
+      });
+      assert.equal(outcome.state, 'failed');
+      if (scenario === 'lost then throttled') {
+        assert.equal(outcome.error, PILOT_MESSAGES.unavailable);
+      } else {
+        assert.equal(outcome.pilotFailure?.guidance, 'top_up');
+      }
+      const id = 'og-chat:chat-1:1';
+      const expectedRoutes = ['POST /v1/sessions'];
+      if (scenario.startsWith('lost')) expectedRoutes.push('POST /v1/sessions');
+      if (scenario === 'verification rejected') expectedRoutes.push('GET /v1/sessions/s1');
+      assert.deepEqual(routes, expectedRoutes);
+      assert.deepEqual(requests, scenario.startsWith('lost') ? [id, id] : [id]);
+      assert.equal(JSON.parse(persisted.at(-1)!).session.pendingRequestId, scenario === 'rejected' ? undefined : id);
     });
   }
 

@@ -38,7 +38,7 @@ export function StepMediaOutputs({
   fallback?: string;
 }) {
   const { t } = useI18n();
-  if (iteration.job && (iteration.job.state === 'queued' || iteration.job.state === 'running')) {
+  if (iteration.job && (iteration.job.state === 'queued' || iteration.job.state === 'running' || iteration.job.state === 'cancelling')) {
     return <Skeleton className="om-step-iter-skeleton" />;
   }
   if (iteration.job && (iteration.job.state === 'failed' || iteration.job.state === 'cancelled')) {

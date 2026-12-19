@@ -95,5 +95,16 @@ it('renders queued_busy with reassuring localized copy in both AssetGenerationCa
   ));
   expect(container.querySelector('.om-placeholder-status-line')?.textContent).toBe('Service busy · retrying automatically…');
 
+  const concurrencyQueued: GenerationJob = { ...baseJob, queueReason: 'concurrency_limit' };
+  await act(async () => root.render(
+    <I18nProvider key="zh-concurrency" initialLocale="zh-CN">
+      <AssetGenerationCard job={concurrencyQueued} onCancel={() => {}} onView={() => {}} />
+      <AssetGenerationPlaceholder job={concurrencyQueued} onCancel={() => {}} onView={() => {}} />
+    </I18nProvider>,
+  ));
+  expect(container.querySelector('.om-creation-status')?.textContent).toBe('并发排队中，等待空闲槽位…');
+  expect(container.querySelector('.om-placeholder-status-line')?.textContent).toBe('并发排队中，等待空闲槽位…');
+  expect(container.querySelector('.om-placeholder-stage')?.getAttribute('data-phase')).toBe('queued_busy');
+
   await act(async () => root.unmount()); container.remove();
 });

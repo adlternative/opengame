@@ -93,7 +93,7 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
     expect(validProperties(omEvents, 'entitlement_refresh_result', payload)).toBe(true);
   });
 
-  it.each(['bf_hero', 'bf_hub'] as const)('emits valid entitlement_refresh_result for %s checkout returns', async hookId => {
+  it.each(['bf_hero', 'bf_hub', 'model_hub_bf_pill'] as const)('emits valid entitlement_refresh_result for %s checkout returns', async hookId => {
     const entryId = '33333333-3333-4333-8333-333333333333';
     mocks.gatewayRequest.mockResolvedValueOnce({ billing: { plan: 'Pro', unavailable: false } });
     const host = document.createElement('div');

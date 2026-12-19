@@ -1,3 +1,4 @@
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 // "Draw a theme with AI" in the theme row of the remix panel. The player describes a theme in one sentence;
 // the account's image models draw every picture the template swaps for a theme (motion/game/themeDrawing.ts),
 // charged to the player's own account by the service. The account steps are the hero drawing's own
@@ -9,6 +10,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Popover } from '../components/ui/Popover';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
+import { captureStorageScope } from '../gameHostBoundary/storage';
 import type { AssetReference } from '../../../shared/asset-library';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
@@ -59,6 +61,17 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
 
   const runRef = useRef(0);
   const shownGameRef = useRef(gameId);
+  useEffect(() => subscribePrivateStorageInvalidation(() => {
+    runRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    partialRef.current = null;
+    setDrawing('idle');
+    setProgress(null);
+    setGate(null);
+    setFailure(null);
+    setJustDrawn(null);
+  }), []);
   // Leaving also invalidates an account check still on its way, so nothing is drawn for a panel that is gone.
   useEffect(() => () => { runRef.current += 1; abortRef.current?.abort(); }, []);
   // Moving to another game stops the drawing under way and forgets its card, error and pictures.
@@ -93,7 +106,9 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     setDrawing('checking');
     const askedFor = gameId;
     const run = ++runRef.current;
-    const stale = () => runRef.current !== run;
+    const scope = captureStorageScope();
+    const storageEpoch = getPrivateStorageEpoch();
+    const stale = () => runRef.current !== run || !isCurrentPrivateStorageEpoch(storageEpoch);
     let setup: Awaited<ReturnType<typeof remixDrawGate>>;
     try { setup = await remixDrawGate(); } catch { if (!stale()) { setDrawing('idle'); setFailure('failed'); } return; }
     if (stale()) return;
@@ -123,7 +138,11 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
       partialRef.current = null;
       const id = `${AI_THEME_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       const thumb = await composeThemeThumb(parts, result.assets);
-      setNotStored(!saveAiTheme({ id, templateId: template.id, name: themeName(sentence), prompt: sentence, assets: result.assets, ...(thumb ? { thumb, thumbFrom: 'pictures' as const } : {}), createdAt: Date.now() }));
+      if (controller.signal.aborted || stale() || (scope && !scope.current())) return;
+      const save = () => saveAiTheme({ id, templateId: template.id, name: themeName(sentence), prompt: sentence, assets: result.assets, ...(thumb ? { thumb, thumbFrom: 'pictures' as const } : {}), createdAt: Date.now() });
+      const stored = scope ? await scope.commit(save) : save();
+      if (controller.signal.aborted || stale() || (scope && !scope.current())) return;
+      setNotStored(!stored);
       const { selection: current, onChange: change, gameId: shown } = latest.current;
       if (shown === askedFor) change({ ...current, skinId: id });
       setJustDrawn(themeName(sentence));

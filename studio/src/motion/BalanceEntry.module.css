@@ -35,7 +35,7 @@
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 :global(.om-account-trigger:is(:hover, :focus-visible, [aria-expanded="true"])) .face {
-  background: color-mix(in srgb, var(--motion-text) 18%, var(--motion-panel));
+  background: light-dark(color-mix(in srgb, var(--motion-text) 18%, var(--motion-panel)), var(--motion-hover));
 }
 :global([data-theme="paper"]) .face {
   background: color-mix(in srgb, var(--motion-text) 9%, var(--motion-bg));

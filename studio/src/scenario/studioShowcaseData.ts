@@ -684,7 +684,7 @@ export function parseQuickProductUrl(
   isZh: boolean,
 ): { patch: Record<string, string>; isSample: boolean } | null {
   const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.length > 2000) return null;
   const matchedSample = (quickUrlSamples[scenarioId] ?? []).find(
     sample => sample.url.toLowerCase() === trimmed.toLowerCase(),
   );
@@ -696,7 +696,7 @@ export function parseQuickProductUrl(
   if (!/^https?:\/\//i.test(normalized)) normalized = `https://${normalized}`;
   try {
     const parsed = new URL(normalized);
-    if (!parsed.hostname.includes('.')) return null;
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || !parsed.hostname.includes('.')) return null;
     return {
       patch: { pageUrl: parsed.href },
       isSample: false,
