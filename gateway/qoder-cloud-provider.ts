@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type {
-  AgentDynamicToolDef,
   AgentRunDispatch,
   AgentRunEvent,
   AgentServiceProbeResult,
@@ -41,11 +40,8 @@ function isRetryableStatus(status: unknown): boolean {
   return status === 408 || status === 429 || status >= 500;
 }
 
-const SYSTEM_PROMPT_PREFIX = [
-  'You are Qoder Cloud Agent operating inside OpenGame Studio.',
-  'Always use the provided custom tools (such as opendesign_*) to inspect, create, edit, verify, and present projects.',
-  'When finishing a game project, call opendesign_project_write(action="set_status", studio="game", status="ready") and opendesign_present so the Studio preview opens automatically.',
-].join('\n');
+const MAX_SYSTEM_CHARS = 100_000;
+const MIB = 1024 * 1024;
 
 // Per-process cache keyed by `${endpoint}|${authHash}` so repeated turns reuse
 // the same QCA agent & environment without redundant list/create calls, and
@@ -192,36 +188,26 @@ async function ensureEnvironment(
   return envId;
 }
 
-function filterRegistrableTools(dynamicTools: AgentDynamicToolDef[]): AgentDynamicToolDef[] {
-  return (dynamicTools || []).filter(t => Boolean(t?.name) && !t.name.startsWith('mcp__'));
-}
-
-function buildQcaTools(dynamicTools: AgentDynamicToolDef[]): any[] {
-  const custom = filterRegistrableTools(dynamicTools).map(t => ({
-    type: 'custom',
-    name: t.name,
-    description: truncateRunes(t.description || t.name, 4000),
-    input_schema: t.inputSchema && Object.keys(t.inputSchema).length
-      ? t.inputSchema
-      : { type: 'object', properties: {} },
-  }));
-  if (custom.length > 0) return custom;
-  return [{ type: 'agent_toolset_20260401' }];
-}
-
-function computeAgentSpec(
-  scope: string,
-  model: string,
-  dynamicTools: AgentDynamicToolDef[],
-): { effectiveModel: string; name: string; signature: string } {
-  const effectiveModel = (model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
-  const registrable = filterRegistrableTools(dynamicTools);
-  const toolSig = createHash('sha256')
-    .update(JSON.stringify(registrable.map(t => [t.name, t.inputSchema])))
-    .digest('hex')
-    .slice(0, 10);
-  const name = `opengame-${effectiveModel.replace(/[^a-z0-9._-]/gi, '-').slice(0, 24)}-${toolSig}`;
-  return { effectiveModel, name, signature: `${scope}|${name}` };
+function computeAgentSpec(scope: string, dispatch: AgentRunDispatch) {
+  const model = dispatch.model?.trim() || DEFAULT_MODEL;
+  const system = dispatch.instructions?.trim() || '';
+  if (Array.from(system).length > MAX_SYSTEM_CHARS) {
+    throw new Error('Qoder Cloud system instructions exceed the 100,000 character limit');
+  }
+  const tools = (dispatch.dynamicTools || [])
+    .filter(t => t?.name && !t.name.startsWith('mcp__'))
+    .map(t => ({
+      type: 'custom',
+      name: t.name,
+      description: truncateRunes(t.description || t.name, 4000),
+      input_schema: t.inputSchema && Object.keys(t.inputSchema).length
+        ? t.inputSchema
+        : { type: 'object', properties: {} },
+    }));
+  const spec = { model, system, tools };
+  const digest = createHash('sha256').update(JSON.stringify(spec)).digest('hex').slice(0, 24);
+  const name = `opengame-${model.replace(/[^a-z0-9._-]/gi, '-').slice(0, 24)}-${digest}`;
+  return { body: { name, ...spec }, signature: `${scope}|${name}` };
 }
 
 async function postToolResultsWithRetry(
@@ -256,39 +242,35 @@ async function postToolResultsWithRetry(
 
 async function ensureAgent(
   endpoint: string,
-  scope: string,
   headers: Record<string, string>,
-  model: string,
-  dynamicTools: AgentDynamicToolDef[],
+  spec: ReturnType<typeof computeAgentSpec>,
   signal: AbortSignal,
 ): Promise<string> {
-  const { effectiveModel, name, signature: cacheKey } = computeAgentSpec(scope, model, dynamicTools);
+  const { signature: cacheKey, body } = spec;
   const cached = agentCache.get(cacheKey);
   if (cached) return cached;
 
-  try {
-    const list = await qcaJson<any>(`${endpoint}/agents?limit=50`, { headers, signal });
-    const existing = (Array.isArray(list?.data) ? list.data : []).find((a: any) => a?.name === name);
+  const seen = new Set<string>();
+  let page = '';
+  for (;;) {
+    const query = page ? '&page=' + encodeURIComponent(page) : '';
+    const list = await qcaJson<any>(endpoint + '/agents?limit=50' + query, { headers, signal });
+    if (!Array.isArray(list?.data)) throw new Error('Invalid Qoder Cloud agent list');
+    const existing = list.data.find((a: any) => a?.name === body.name);
     if (existing?.id) {
       const id = String(existing.id);
       agentCache.set(cacheKey, id);
       return id;
     }
-  } catch {
-    // Fall through to creation if listing fails.
+    if (!list.has_more) break;
+    page = list.next_page;
+    if (typeof page !== 'string' || !page || seen.has(page) || seen.size >= 100) {
+      throw new Error('Invalid or excessive Qoder Cloud agent pagination');
+    }
+    seen.add(page);
   }
 
-  const created = await qcaJson<any>(`${endpoint}/agents`, {
-    method: 'POST',
-    headers,
-    signal,
-    body: {
-      name,
-      model: effectiveModel,
-      system: SYSTEM_PROMPT_PREFIX,
-      tools: buildQcaTools(dynamicTools),
-    },
-  });
+  const created = await qcaJson<any>(endpoint + '/agents', { method: 'POST', headers, signal, body });
   const agentId = String(created?.id || '');
   if (!agentId) throw new Error('Failed to create Qoder Cloud agent');
   agentCache.set(cacheKey, agentId);
@@ -319,51 +301,105 @@ function extractEventText(ev: any): { priorHistory: string; body: string } {
   return { priorHistory, body };
 }
 
+// Only retain short, structured identifiers. Tool bodies can contain files or credentials.
+function toolContext(value: any): string {
+  const fields = ['action', 'projectId', 'project_id', 'assetId', 'asset_id', 'status'];
+  return fields.flatMap(key => {
+    const item = value?.[key];
+    return typeof item === 'string' && /^[a-zA-Z0-9._-]{1,100}$/.test(item) ? [key + '=' + item] : [];
+  }).join(' ');
+}
+
 async function fetchSessionHistoryDigest(
   endpoint: string,
   previousSessionId: string,
   headers: Record<string, string>,
   signal: AbortSignal,
 ): Promise<string> {
-  try {
-    const res = await qcaJson<any>(
-      `${endpoint}/sessions/${encodeURIComponent(previousSessionId)}/events?limit=50&order=desc`,
-      { headers, signal },
-    );
-    const items: any[] = Array.isArray(res?.data) ? [...res.data].reverse() : [];
-    const chunks: string[] = [];
-    for (const ev of items) {
-      if (ev?.type === 'user.message') {
-        const { priorHistory, body } = extractEventText(ev);
-        if (priorHistory) chunks.push(priorHistory);
-        if (body) chunks.push(`User: ${truncateRunes(body, 1200)}`);
-      } else if (ev?.type === 'agent.message') {
-        const { body } = extractEventText(ev);
-        if (body) chunks.push(`Assistant: ${truncateRunes(body, 1200)}`);
+  const res = await qcaJson<any>(
+    `${endpoint}/sessions/${encodeURIComponent(previousSessionId)}/events?limit=50&order=desc`,
+    { headers, signal },
+  );
+  if (!Array.isArray(res?.data) || !res.data.length) throw new Error('Missing Qoder Cloud session history');
+  const chunks: string[] = [];
+  for (const ev of res.data.reverse()) {
+    if (ev?.type === 'user.message') {
+      const { priorHistory, body } = extractEventText(ev);
+      if (priorHistory) chunks.push(priorHistory);
+      if (body) chunks.push(`User: ${truncateRunes(body, 1200)}`);
+    } else if (ev?.type === 'agent.message') {
+      const { body } = extractEventText(ev);
+      if (body) chunks.push(`Assistant: ${truncateRunes(body, 1200)}`);
+    } else if (ev?.type === 'agent.custom_tool_use' || ev?.type === 'agent.tool_use') {
+      const name = String(ev.name || '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 100);
+      chunks.push(['tool', name, toolContext(ev.input)].filter(Boolean).join(' '));
+    } else if (ev?.type === 'user.custom_tool_result' || ev?.type === 'agent.tool_result') {
+      const text = ev.content?.find?.((block: any) => block?.type === 'text')?.text;
+      let summary = '';
+      if (typeof text === 'string' && text.length <= 32_768 && text.trimStart().startsWith('{')) {
+        try { summary = toolContext(JSON.parse(text)); } catch { /* Free-form results stay out of history. */ }
       }
+      chunks.push(['tool_result', ev.is_error ? 'error' : 'ok', summary].filter(Boolean).join(' '));
     }
-    if (!chunks.length) return '';
-    // Keep the most recent turns when the accumulated history exceeds the budget.
-    return truncateTailRunes(chunks.join('\n\n'), 12_000);
-  } catch {
-    return '';
   }
+  if (!chunks.length) throw new Error('No usable Qoder Cloud session history');
+  return truncateTailRunes(chunks.join('\n\n'), 12_000);
 }
 
-function buildPromptText(dispatch: AgentRunDispatch, isFresh: boolean, historyDigest = ''): string {
-  const parts: string[] = [];
-  if (isFresh && dispatch.instructions?.trim()) {
-    parts.push(`<instructions>\n${dispatch.instructions.trim()}\n</instructions>`);
+function buildPromptText(dispatch: AgentRunDispatch, historyDigest: string): string {
+  const prompt = dispatch.prompt?.trim() || '<continue/>';
+  return historyDigest ? `<conversation-history>\n${historyDigest}\n</conversation-history>\n\n${prompt}` : prompt;
+}
+
+// Qoder tool results use typed content blocks. Never turn a data URL into prompt text.
+type MediaBudget = { images: number; imageBytes: number; audioBytes: number };
+
+function mediaBlock(type: 'image' | 'audio', url: string | undefined, available: MediaBudget) {
+  const omitted = { type: 'text', text: '[' + type + ' omitted]' };
+  if (!url || (type === 'image' && !available.images)) return omitted;
+  if (url.startsWith('https://') && URL.canParse(url)) {
+    const parsed = new URL(url);
+    if (parsed.username || parsed.password) return omitted;
+    if (type === 'image') available.images--;
+    return { type, source: { type: 'url', url } };
   }
-  if (isFresh && historyDigest.trim()) {
-    parts.push(
-      `<conversation-history>\nThis conversation continues in a new Qoder Cloud session after a model or tool configuration change. Earlier messages:\n${historyDigest.trim()}\n</conversation-history>`,
-    );
+  const prefix = /^data:([\w/-]+);base64,/i.exec(url);
+  if (!prefix) return omitted;
+  const mediaType = prefix[1].toLowerCase();
+  const supported = type === 'image'
+    ? /^image\/(png|jpeg|webp|gif)$/
+    : /^audio\/(wav|mpeg|mp4|m4a|aac|flac|ogg|opus|amr|webm|x-ms-wma)$/;
+  const data = url.slice(prefix[0].length);
+  const limit = type === 'image' ? 10 * MIB : available.audioBytes;
+  if (!supported.test(mediaType) || !data || data.length > limit || data.length % 4 === 1
+    || (data.endsWith('=') && data.length % 4 !== 0) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return omitted;
+  if (type === 'image') {
+    const bytes = Buffer.byteLength(data, 'base64');
+    if (bytes > available.imageBytes) return omitted;
+    available.images--;
+    available.imageBytes -= bytes;
+  } else {
+    available.audioBytes -= data.length;
   }
-  if (dispatch.prompt?.trim()) {
-    parts.push(dispatch.prompt.trim());
+  return { type, source: { type: 'base64', media_type: mediaType, data } };
+}
+
+function toolResultContent(res: AgentToolCallResponse, available: MediaBudget) {
+  const content = [];
+  for (const item of res.contentItems || []) {
+    if (item.type === 'inputText' && item.text) {
+      content.push({ type: 'text', text: item.text });
+    } else if (item.type === 'inputImage') {
+      content.push(mediaBlock('image', item.imageUrl, available));
+    } else if (item.type === 'inputAudio') {
+      content.push(mediaBlock('audio', item.audioUrl, available));
+    }
   }
-  return parts.join('\n\n') || 'Continue.';
+  if (!content.length) {
+    const fallback = res.structuredContent ?? (res.ok ? { ok: true } : { ok: false, error: res.error || 'Tool call failed' });
+    content.push({ type: 'text', text: JSON.stringify(fallback) });
+  }
+  return content;
 }
 
 async function consumeResumableQcaSse(
@@ -473,22 +509,28 @@ export async function executeQoderCloudRun(
     let isFresh = false;
     let historyDigest = '';
     const scope = cacheScope(endpoint, config.secret);
-    const desiredSpec = computeAgentSpec(scope, dispatch.model || DEFAULT_MODEL, dispatch.dynamicTools || []);
+    const desiredSpec = computeAgentSpec(scope, dispatch);
     if (sessionId) {
       const existingSig = sessionConfigCache.get(sessionId);
-      if (existingSig && existingSig !== desiredSpec.signature) {
-        // Model or dynamic tools changed mid-conversation: carry prior turns into
-        // a fresh QCA session so the updated agent configuration takes effect
-        // without losing conversation context.
-        const previousSessionId = sessionId;
-        historyDigest = await fetchSessionHistoryDigest(endpoint, previousSessionId, jsonHeaders, controller.signal);
+      let matches = existingSig === desiredSpec.signature;
+      if (!existingSig) {
+        // A persisted thread can outlive the gateway. Never assume it has the current tools.
+        const session = await qcaJson<any>(endpoint + '/sessions/' + encodeURIComponent(sessionId), {
+          headers: jsonHeaders, signal: controller.signal,
+        });
+        if (!session?.agent?.id) throw new Error('Could not verify Qoder Cloud session agent');
+        const agentId = await ensureAgent(endpoint, jsonHeaders, desiredSpec, controller.signal);
+        matches = session.agent.id === agentId && (!session.agent.name || session.agent.name === desiredSpec.body.name);
+      }
+      if (!matches) {
+        historyDigest = await fetchSessionHistoryDigest(endpoint, sessionId, jsonHeaders, controller.signal);
         sessionId = '';
       }
     }
     if (!sessionId) {
       const [envId, agentId] = await Promise.all([
         ensureEnvironment(endpoint, scope, jsonHeaders, controller.signal),
-        ensureAgent(endpoint, scope, jsonHeaders, dispatch.model || DEFAULT_MODEL, dispatch.dynamicTools || [], controller.signal),
+        ensureAgent(endpoint, jsonHeaders, desiredSpec, controller.signal),
       ]);
       const title = `OpenGame - ${truncateRunes((dispatch.prompt || 'turn').trim(), 40)}`;
       const created = await qcaJson<any>(`${endpoint}/sessions`, {
@@ -519,16 +561,15 @@ export async function executeQoderCloudRun(
     // stream events belonging to this turn (even on multi-turn sessions).
     let lastEventId = '';
     if (!isFresh) {
-      try {
-        const recent = await qcaJson<any>(
-          `${endpoint}/sessions/${encodeURIComponent(sessionId)}/events?limit=1&order=desc`,
-          { headers: jsonHeaders, signal: controller.signal },
-        );
-        const top = Array.isArray(recent?.data) ? recent.data[0] : null;
-        if (top?.id) lastEventId = String(top.id);
-      } catch {
-        // Proceed from stream start if lookup fails.
+      const recent = await qcaJson<any>(
+        `${endpoint}/sessions/${encodeURIComponent(sessionId)}/events?limit=1&order=desc`,
+        { headers: jsonHeaders, signal: controller.signal },
+      );
+      const cursor = Array.isArray(recent?.data) ? recent.data[0]?.id : undefined;
+      if (typeof cursor !== 'string' || !cursor.trim()) {
+        throw new Error('Cannot resume Qoder Cloud session without an event cursor');
       }
+      lastEventId = cursor;
     }
 
     await qcaJson(`${endpoint}/sessions/${encodeURIComponent(sessionId)}/events`, {
@@ -539,7 +580,7 @@ export async function executeQoderCloudRun(
         events: [
           {
             type: 'user.message',
-            content: [{ type: 'text', text: buildPromptText(dispatch, isFresh, historyDigest) }],
+            content: [{ type: 'text', text: buildPromptText(dispatch, historyDigest) }],
           },
         ],
       },
@@ -694,6 +735,7 @@ export async function executeQoderCloudRun(
                 }
 
                 const resultEvents: any[] = [];
+                const media = { images: 60, imageBytes: 32 * MIB, audioBytes: 20 * MIB };
                 for (const useId of unprocessed) {
                   const use = customUses.get(useId)!;
                   const callId = `qca_${randomUUID().slice(0, 8)}`;
@@ -706,30 +748,13 @@ export async function executeQoderCloudRun(
                       arguments: use.input,
                     });
                   } catch (toolErr) {
-                    const msg = toolErr instanceof Error ? toolErr.message : String(toolErr || 'Tool execution failed');
-                    throw new FatalRunError(`Tool "${use.name}" execution failed: ${msg}`, { cause: toolErr });
-                  }
-                  const content: any[] = [];
-                  for (const item of res.contentItems || []) {
-                    if (item.type === 'inputText' && item.text) {
-                      content.push({ type: 'text', text: item.text });
-                    } else if (item.type === 'inputImage' && item.imageUrl) {
-                      content.push({ type: 'text', text: `[image] ${item.imageUrl}` });
-                    }
-                  }
-                  if (!content.length) {
-                    const fallback =
-                      res.structuredContent !== undefined
-                        ? JSON.stringify(res.structuredContent)
-                        : res.ok
-                          ? JSON.stringify({ ok: true })
-                          : JSON.stringify({ ok: false, error: res.error || 'Tool call failed' });
-                    content.push({ type: 'text', text: fallback });
+                    if (handlers.signal.aborted) throw toolErr;
+                    res = { ok: false, error: 'Tool execution failed' };
                   }
                   resultEvents.push({
                     type: 'user.custom_tool_result',
                     custom_tool_use_id: useId,
-                    content,
+                    content: toolResultContent(res, media),
                     ...(!res.ok ? { is_error: true } : {}),
                   });
                 }

@@ -10,10 +10,13 @@ import {
   isQoderCloudEndpoint,
   resolveQoderCloudEndpoint,
 } from '../gateway/qoder-cloud-provider.ts';
-import type { AgentRunEvent } from '../shared/agent-runtimes.ts';
+import type { AgentRunEvent, AgentToolCallResponse } from '../shared/agent-runtimes.ts';
 
 type MockOptions = {
   oversizedModels?: boolean;
+  eventsFailure?: 'http' | 'empty' | 'missing-id';
+  secondAgentPage?: boolean;
+  assistantReply?: string;
   failToolResultPosts?: number;
   toolResultFailStatus?: number;
   failSseStatuses?: number[];
@@ -24,7 +27,8 @@ function startMockQcaServer(options: MockOptions = {}) {
   const postedEvents: Array<{ sessionId: string; event: any }> = [];
   const sessionEvents = new Map<string, any[]>();
   const createdSessions: Array<{ id: string; agentId: string }> = [];
-  const createdAgents: Array<{ id: string; model: string }> = [];
+  const createdAgents: Array<{ id: string; model: string; name: string; tools: any[]; system: string }> = [];
+  let sessionLookups = 0;
   let sseConnections = 0;
   let toolResultPostAttempts = 0;
   let lastEventIdSeen = '';
@@ -67,13 +71,14 @@ function startMockQcaServer(options: MockOptions = {}) {
     }
     if (req.method === 'GET' && url.pathname === '/api/v1/cloud/agents') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ data: [] }));
+      const first = options.secondAgentPage && url.searchParams.get('page') !== 'next';
+      res.end(JSON.stringify(first ? { data: [], has_more: true, next_page: 'next' } : { data: createdAgents }));
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/v1/cloud/agents') {
       agentSeq += 1;
       const id = `agent_mock_${agentSeq}`;
-      createdAgents.push({ id, model: String(body.model || '') });
+      createdAgents.push({ ...body, id });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ id, name: body.name }));
       return;
@@ -87,6 +92,13 @@ function startMockQcaServer(options: MockOptions = {}) {
       return;
     }
 
+    if (req.method === 'GET' && url.pathname.match(/\/sessions\/sess_mock_\d+$/)) {
+      sessionLookups++;
+      const session = createdSessions.find(s => url.pathname.endsWith('/' + s.id));
+      const agent = createdAgents.find(a => a.id === session?.agentId);
+      res.end(JSON.stringify({ id: session?.id, agent }));
+      return;
+    }
     const eventsMatch = url.pathname.match(/^\/api\/v1\/cloud\/sessions\/(sess_mock_\d+)\/events$/);
     if (req.method === 'POST' && eventsMatch) {
       const targetSessionId = eventsMatch[1];
@@ -112,7 +124,7 @@ function startMockQcaServer(options: MockOptions = {}) {
 
       if (toolResult && activeRes && !activeRes.writableEnded) {
         const text = toolResult.content?.[0]?.text || '';
-        const assistantEv = { id: 'evt_30', type: 'agent.message', content: [{ type: 'text', text: `GOT:${text}` }] };
+        const assistantEv = { id: 'evt_30', type: 'agent.message', content: [{ type: 'text', text: options.assistantReply ?? `GOT:${text}` }] };
         list.push(assistantEv);
         activeRes.write(`id: 30\nevent: agent.message\ndata: ${JSON.stringify(assistantEv)}\n\n`);
         activeRes.write(`id: 31\nevent: session.status_idle\ndata: ${JSON.stringify({ id: 'evt_31', type: 'session.status_idle', stop_reason: { type: 'end_turn' } })}\n\n`);
@@ -123,6 +135,11 @@ function startMockQcaServer(options: MockOptions = {}) {
     if (req.method === 'GET' && eventsMatch) {
       const targetSessionId = eventsMatch[1];
       if (url.searchParams.get('order') === 'desc') {
+        if (options.eventsFailure) {
+          if (options.eventsFailure === 'http') res.statusCode = 503;
+          res.end(JSON.stringify({ data: options.eventsFailure === 'missing-id' ? [{}] : [] }));
+          return;
+        }
         const history = [...(sessionEvents.get(targetSessionId) || [])].reverse();
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ data: history }));
@@ -157,8 +174,16 @@ function startMockQcaServer(options: MockOptions = {}) {
         return;
       }
 
+      const agentId = createdSessions.find(s => s.id === targetSessionId)?.agentId;
+      const tools = createdAgents.find(a => a.id === agentId)?.tools;
+      if (!tools?.length) {
+        res.end('id: 31\nevent: session.status_idle\ndata: {"id":"evt_31","type":"session.status_idle","stop_reason":{"type":"end_turn"}}\n\n');
+        return;
+      }
       activeRes = res;
-      res.write(`id: 20\nevent: agent.custom_tool_use\ndata: ${JSON.stringify({ id: 'evt_20', type: 'agent.custom_tool_use', name: 'opendesign_project_write', input: { action: 'create', title: 'Neon' } })}\n\n`);
+      const use = { id: 'evt_20', type: 'agent.custom_tool_use', name: 'opendesign_project_write', input: { action: 'create', title: 'Neon' } };
+      sessionEvents.get(targetSessionId)?.push(use);
+      res.write(`id: 20\nevent: agent.custom_tool_use\ndata: ${JSON.stringify(use)}\n\n`);
       res.write(`id: 21\nevent: session.status_idle\ndata: ${JSON.stringify({ id: 'evt_21', type: 'session.status_idle', stop_reason: { type: 'requires_action', event_ids: ['evt_20'] } })}\n\n`);
       return;
     }
@@ -167,32 +192,17 @@ function startMockQcaServer(options: MockOptions = {}) {
     res.end();
   });
 
-  return new Promise<{
-    endpoint: string;
-    close: () => Promise<void>;
-    stats: () => {
-      sseConnections: number;
-      toolResultPostAttempts: number;
-      lastEventIdSeen: string;
-      postedEvents: any[];
-      createdSessions: Array<{ id: string; agentId: string }>;
-      createdAgents: Array<{ id: string; model: string }>;
-    };
-  }>(resolve => {
+  const stats = () => ({
+    sseConnections, toolResultPostAttempts, lastEventIdSeen, postedEvents, createdSessions, createdAgents, sessionLookups,
+  });
+  return new Promise<{ endpoint: string; close: () => Promise<void>; stats: typeof stats }>(resolve => {
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
       const port = typeof addr === 'object' && addr ? addr.port : 0;
       resolve({
         endpoint: `http://127.0.0.1:${port}/api/v1/cloud`,
         close: () => new Promise(r => server.close(() => r())),
-        stats: () => ({
-          sseConnections,
-          toolResultPostAttempts,
-          lastEventIdSeen,
-          postedEvents,
-          createdSessions,
-          createdAgents,
-        }),
+        stats,
       });
     });
   });
@@ -218,6 +228,138 @@ function sampleDispatch(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+type MockServer = Awaited<ReturnType<typeof startMockQcaServer>>;
+
+async function runMockTurn(
+  mock: MockServer,
+  overrides: Record<string, unknown> = {},
+  onToolCall: () => Promise<AgentToolCallResponse> = async () => ({ ok: true, structuredContent: { projectId: 'demo-42' } }),
+  restart = false,
+) {
+  const events: AgentRunEvent[] = [];
+  // A fresh module instance drops the gateway caches while the mock service keeps its sessions.
+  const run = restart
+    ? (await import(new URL(`../gateway/qoder-cloud-provider.ts?restart=${crypto.randomUUID()}`, import.meta.url).href)).executeQoderCloudRun
+    : executeRemoteServiceRun;
+  await run(
+    { endpoint: mock.endpoint, authType: 'bearer', secret: 'pt-test-secret', protocol: QODER_CLOUD_PROTOCOL },
+    sampleDispatch(overrides),
+    { onEvent: (event: AgentRunEvent) => { events.push(event); }, onToolCall, signal: AbortSignal.timeout(5000) },
+  );
+  assert.equal(events.at(-1)?.type, 'turn.completed');
+  assert.equal(events.filter(ev => ev.type === 'turn.completed').length, 1);
+  const started = events.find(ev => ev.type === 'thread.started');
+  assert.ok(started);
+  return started.threadId;
+}
+
+test('tool results separate images and audio from text and omit invalid binary data', async t => {
+  const mock = await startMockQcaServer();
+  t.after(mock.close);
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  await runMockTurn(mock, {}, async () => ({ ok: true, contentItems: [
+    { type: 'inputText', text: 'preview' },
+    { type: 'inputImage', imageUrl: `data:image/png;base64,${png}` },
+    { type: 'inputAudio', audioUrl: 'data:audio/wav;base64,UklGRg==' },
+    { type: 'inputImage', imageUrl: 'https://example.org/preview.png' },
+    { type: 'inputImage', imageUrl: 'data:image/svg+xml;base64,PHN2Zz4=' },
+    { type: 'inputImage', imageUrl: 'data:image/png;base64,invalid!' },
+  ] }));
+  const content = mock.stats().postedEvents.at(-1).event.content;
+  assert.deepEqual(content.slice(0, 4), [
+    { type: 'text', text: 'preview' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
+    { type: 'audio', source: { type: 'base64', media_type: 'audio/wav', data: 'UklGRg==' } },
+    { type: 'image', source: { type: 'url', url: 'https://example.org/preview.png' } },
+  ]);
+  assert.equal(content.length, 6);
+  assert.doesNotMatch(JSON.stringify(content.filter((c: any) => c.type === 'text')), /base64|iVBOR|PHN2|invalid!/);
+});
+
+test('oversized and excess media are omitted without echoing binary payloads', async t => {
+  const mock = await startMockQcaServer();
+  t.after(mock.close);
+  await runMockTurn(mock, {}, async () => ({ ok: true, contentItems: [
+    { type: 'inputImage', imageUrl: 'data:image/png;base64,' + 'A'.repeat(10 * 1024 * 1024 + 4) },
+    ...Array.from({ length: 61 }, () => ({ type: 'inputImage', imageUrl: 'https://example.org/a.png' })),
+  ] }));
+  const content = mock.stats().postedEvents.at(-1).event.content;
+  assert.equal(content[0].text, '[image omitted]');
+  assert.equal(content.filter((b: any) => b.type === 'image').length, 60);
+  assert.equal(content.at(-1).text, '[image omitted]');
+});
+
+test('cold resume checks the bound agent, reuses a match and rotates on a model or tool change', async t => {
+  const mock = await startMockQcaServer({ secondAgentPage: true, assistantReply: '操作完成' });
+  t.after(mock.close);
+  const first = await runMockTurn(mock, { prompt: '创建项目' }, async () => ({
+    ok: true, structuredContent: { projectId: 'demo-42', details: 'transient tool output' },
+  }));
+  assert.equal(await runMockTurn(mock, { threadId: first, prompt: '调整颜色' }, undefined, true), first);
+  assert.equal(mock.stats().sessionLookups, 1);
+  assert.equal(mock.stats().lastEventIdSeen, 'evt_30');
+  const next = await runMockTurn(mock, { threadId: first, model: 'auto', prompt: '检查预览' }, undefined, true);
+  assert.notEqual(next, first);
+  const tools = sampleDispatch().dynamicTools;
+  const changed = [{ ...tools[0], description: 'New tool guidance' }];
+  const last = await runMockTurn(mock, { threadId: next, model: 'auto', dynamicTools: changed, prompt: '完成' }, undefined, true);
+  assert.notEqual(last, next);
+  const { createdAgents, postedEvents } = mock.stats();
+  assert.deepEqual(createdAgents.map(a => a.model), ['fast', 'auto', 'auto']);
+  assert.equal(createdAgents.at(-1)?.tools[0].description, 'New tool guidance');
+  const prompt = postedEvents.find(p => p.sessionId === last).event.content[0].text;
+  assert.match(prompt, /创建项目[\s\S]*调整颜色[\s\S]*检查预览[\s\S]*完成/);
+  assert.match(prompt, /opendesign_project_write/);
+  assert.match(prompt, /tool_result ok projectId=demo-42/);
+  assert.doesNotMatch(prompt, /This conversation continues|<instructions>|Continue\./);
+  assert.match(prompt, /Assistant: 操作完成/);
+  assert.doesNotMatch(prompt, /transient tool output/);
+});
+
+test('coding instructions determine agent identity without game tools or a default toolset', async t => {
+  const mock = await startMockQcaServer();
+  t.after(mock.close);
+  const config = { dynamicTools: [], instructions: 'Review code only.', prompt: 'Review the change.' };
+  const first = await runMockTurn(mock, config);
+  const { createdAgents, postedEvents } = mock.stats();
+  assert.deepEqual(createdAgents[0].tools, []);
+  assert.equal(createdAgents[0].system, config.instructions);
+  assert.equal(postedEvents[0].event.content[0].text, config.prompt);
+  const next = await runMockTurn(mock, { ...config, threadId: first, instructions: 'Write tests only.' });
+  assert.notEqual(next, first);
+  assert.equal(createdAgents[1].system, 'Write tests only.');
+});
+
+for (const failure of ['http', 'empty', 'missing-id'] as const) {
+  test(`cursor lookup failure (${failure}) prevents replay and posting a new turn`, async t => {
+    const mock = await startMockQcaServer({ eventsFailure: failure });
+    t.after(mock.close);
+    const threadId = await runMockTurn(mock);
+    const before = mock.stats().postedEvents.length;
+    await assert.rejects(runMockTurn(mock, { threadId }), /cursor|HTTP 503/i);
+    assert.equal(mock.stats().postedEvents.length, before);
+    assert.equal(mock.stats().sseConnections, 2);
+  });
+}
+
+test('failed history transfer stops rotation before creating a blank session', async t => {
+  const mock = await startMockQcaServer({ eventsFailure: 'http' });
+  t.after(mock.close);
+  const threadId = await runMockTurn(mock);
+  await assert.rejects(runMockTurn(mock, { threadId, model: 'auto' }), /history|HTTP 503/i);
+  assert.equal(mock.stats().createdSessions.length, 1);
+});
+
+test('a thrown tool handler returns a correlated error without leaking exception details', async t => {
+  const mock = await startMockQcaServer();
+  t.after(mock.close);
+  await runMockTurn(mock, {}, async () => { throw new Error('local failure detail'); });
+  const result = mock.stats().postedEvents.at(-1).event;
+  assert.equal(result.is_error, true);
+  assert.equal(result.custom_tool_use_id, 'evt_20');
+  assert.doesNotMatch(JSON.stringify(result), /local failure detail/);
+});
 
 test('Qoder Cloud endpoint detection supports both Global and CN origins with or without /api/v1/cloud', () => {
   assert.equal(isQoderCloudEndpoint('https://openapi.qoder.sh'), true);
