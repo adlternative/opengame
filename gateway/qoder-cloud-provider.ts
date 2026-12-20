@@ -548,15 +548,6 @@ export async function executeQoderCloudRun(
       if (!sessionId) throw new Error('Failed to create Qoder Cloud session');
       isFresh = true;
     }
-    sessionConfigCache.set(sessionId, desiredSpec.signature);
-
-    await handlers.onEvent({ type: 'thread.started', threadId: sessionId });
-    await handlers.onEvent({
-      type: 'status.update',
-      phase: 'thinking',
-      label: 'Qoder Cloud Agent is running',
-    });
-
     // Record the latest event id before posting our user message so we only
     // stream events belonging to this turn (even on multi-turn sessions).
     let lastEventId = '';
@@ -586,10 +577,21 @@ export async function executeQoderCloudRun(
       },
     });
 
+    // Publish the thread only after the first prompt has been accepted. This
+    // prevents a failed initial POST from persisting an unusable empty session.
+    sessionConfigCache.set(sessionId, desiredSpec.signature);
+    await handlers.onEvent({ type: 'thread.started', threadId: sessionId });
+    await handlers.onEvent({
+      type: 'status.update',
+      phase: 'thinking',
+      label: 'Qoder Cloud Agent is running',
+    });
+
     const customUses = new Map<string, { name: string; input: Record<string, unknown> }>();
     const processedUseIds = new Set<string>();
     const seenEventIds = new Set<string>();
     const internalTools = new Map<string, { name: string; args: Record<string, unknown>; startedAt: number }>();
+    const registeredTools = new Set(desiredSpec.body.tools.map(tool => tool.name));
 
     let sawTerminal = false;
     let resumes = 0;
@@ -708,9 +710,24 @@ export async function executeQoderCloudRun(
               break;
             }
             case 'session.error': {
-              sawTerminal = true;
               const msg = ev?.error?.message || ev?.message || truncateRunes(dataText, 400);
+              const retryType = ev?.error?.retry_status?.type;
+              if (retryType === 'retrying') {
+                await handlers.onEvent({
+                  type: 'status.update',
+                  phase: 'thinking',
+                  label: 'Qoder Cloud Agent is retrying',
+                });
+                break;
+              }
+              sawTerminal = true;
               await handlers.onEvent({ type: 'turn.failed', error: String(msg) });
+              stopStream = true;
+              break;
+            }
+            case 'session.status_terminated': {
+              sawTerminal = true;
+              await handlers.onEvent({ type: 'turn.failed', error: 'Qoder Cloud session terminated' });
               stopStream = true;
               break;
             }
@@ -740,16 +757,20 @@ export async function executeQoderCloudRun(
                   const use = customUses.get(useId)!;
                   const callId = `qca_${randomUUID().slice(0, 8)}`;
                   let res: AgentToolCallResponse;
-                  try {
-                    res = await handlers.onToolCall({
-                      runId: dispatch.runId,
-                      callId,
-                      tool: use.name,
-                      arguments: use.input,
-                    });
-                  } catch (toolErr) {
-                    if (handlers.signal.aborted) throw toolErr;
-                    res = { ok: false, error: 'Tool execution failed' };
+                  if (!registeredTools.has(use.name)) {
+                    res = { ok: false, error: 'Tool is not registered for this turn' };
+                  } else {
+                    try {
+                      res = await handlers.onToolCall({
+                        runId: dispatch.runId,
+                        callId,
+                        tool: use.name,
+                        arguments: use.input,
+                      });
+                    } catch (toolErr) {
+                      if (handlers.signal.aborted) throw toolErr;
+                      res = { ok: false, error: 'Tool execution failed' };
+                    }
                   }
                   resultEvents.push({
                     type: 'user.custom_tool_result',
@@ -773,8 +794,15 @@ export async function executeQoderCloudRun(
                 break;
               }
 
-              sawTerminal = true;
-              await handlers.onEvent({ type: 'turn.completed' });
+              const terminalStopType = ev?.stop_reason?.type || '';
+              if (terminalStopType === 'end_turn') {
+                sawTerminal = true;
+                await handlers.onEvent({ type: 'turn.completed' });
+              } else {
+                sawTerminal = true;
+                const label = terminalStopType || 'unknown';
+                await handlers.onEvent({ type: 'turn.failed', error: `Qoder Cloud turn stopped (${label})` });
+              }
               stopStream = true;
               break;
             }

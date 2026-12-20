@@ -21,6 +21,9 @@ type MockOptions = {
   toolResultFailStatus?: number;
   failSseStatuses?: number[];
   emitEmptyRequiresAction?: boolean;
+  failUserMessagePosts?: number;
+  forceToolUse?: boolean;
+  lifecycleEvents?: any[];
 };
 
 function startMockQcaServer(options: MockOptions = {}) {
@@ -31,6 +34,7 @@ function startMockQcaServer(options: MockOptions = {}) {
   let sessionLookups = 0;
   let sseConnections = 0;
   let toolResultPostAttempts = 0;
+  let userMessagePostAttempts = 0;
   let lastEventIdSeen = '';
   let activeRes: http.ServerResponse | null = null;
   let sessionSeq = 0;
@@ -102,6 +106,15 @@ function startMockQcaServer(options: MockOptions = {}) {
     const eventsMatch = url.pathname.match(/^\/api\/v1\/cloud\/sessions\/(sess_mock_\d+)\/events$/);
     if (req.method === 'POST' && eventsMatch) {
       const targetSessionId = eventsMatch[1];
+      const userMessage = (body.events || []).find((e: any) => e.type === 'user.message');
+      if (userMessage) {
+        userMessagePostAttempts += 1;
+        if (userMessagePostAttempts <= (options.failUserMessagePosts ?? 0)) {
+          res.writeHead(503, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'simulated initial prompt failure' } }));
+          return;
+        }
+      }
       const toolResult = (body.events || []).find((e: any) => e.type === 'user.custom_tool_result');
       if (toolResult) {
         toolResultPostAttempts += 1;
@@ -167,6 +180,16 @@ function startMockQcaServer(options: MockOptions = {}) {
         return;
       }
 
+      if (options.lifecycleEvents) {
+        for (const [index, event] of options.lifecycleEvents.entries()) {
+          const id = event.id || `evt_lifecycle_${index + 1}`;
+          const payload = { ...event, id };
+          res.write(`id: ${index + 1}\nevent: ${payload.type}\ndata: ${JSON.stringify(payload)}\n\n`);
+        }
+        res.end();
+        return;
+      }
+
       if (sseConnections === 1 && !options.failSseStatuses?.length) {
         // Emit thinking then prematurely close to simulate a gateway cutoff.
         res.write(`id: 10\nevent: agent.thinking\ndata: ${JSON.stringify({ id: 'evt_10', type: 'agent.thinking', thinking: 'planning...' })}\n\n`);
@@ -176,7 +199,7 @@ function startMockQcaServer(options: MockOptions = {}) {
 
       const agentId = createdSessions.find(s => s.id === targetSessionId)?.agentId;
       const tools = createdAgents.find(a => a.id === agentId)?.tools;
-      if (!tools?.length) {
+      if (!tools?.length && !options.forceToolUse) {
         res.end('id: 31\nevent: session.status_idle\ndata: {"id":"evt_31","type":"session.status_idle","stop_reason":{"type":"end_turn"}}\n\n');
         return;
       }
@@ -193,7 +216,7 @@ function startMockQcaServer(options: MockOptions = {}) {
   });
 
   const stats = () => ({
-    sseConnections, toolResultPostAttempts, lastEventIdSeen, postedEvents, createdSessions, createdAgents, sessionLookups,
+    sseConnections, toolResultPostAttempts, userMessagePostAttempts, lastEventIdSeen, postedEvents, createdSessions, createdAgents, sessionLookups,
   });
   return new Promise<{ endpoint: string; close: () => Promise<void>; stats: typeof stats }>(resolve => {
     server.listen(0, '127.0.0.1', () => {
@@ -602,4 +625,98 @@ test('Qoder Cloud provider carries conversation history on model switch and igno
   } finally {
     await mock.close();
   }
+});
+
+test('failed initial prompt POST does not persist an empty chat thread', async t => {
+  const mock = await startMockQcaServer({ failUserMessagePosts: 1 });
+  t.after(mock.close);
+  const firstEvents: AgentRunEvent[] = [];
+  await assert.rejects(
+    executeRemoteServiceRun(
+      { endpoint: mock.endpoint, authType: 'bearer', secret: 'pt-test-secret', protocol: QODER_CLOUD_PROTOCOL },
+      sampleDispatch({ runId: 'run_initial_prompt_failure' }),
+      {
+        onEvent: event => firstEvents.push(event),
+        onToolCall: async () => ({ ok: true, contentItems: [{ type: 'inputText', text: 'OK' }] }),
+        signal: new AbortController().signal,
+      },
+    ),
+    /503|initial prompt failure/i,
+  );
+  assert.equal(firstEvents.some(event => event.type === 'thread.started'), false);
+
+  const retryEvents: AgentRunEvent[] = [];
+  await executeRemoteServiceRun(
+    { endpoint: mock.endpoint, authType: 'bearer', secret: 'pt-test-secret', protocol: QODER_CLOUD_PROTOCOL },
+    sampleDispatch({ runId: 'run_initial_prompt_retry' }),
+    {
+      onEvent: event => retryEvents.push(event),
+      onToolCall: async () => ({ ok: true, contentItems: [{ type: 'inputText', text: 'OK' }] }),
+      signal: new AbortController().signal,
+    },
+  );
+  assert.equal(retryEvents.find(event => event.type === 'thread.started')?.threadId, 'sess_mock_2');
+  assert.equal(retryEvents.at(-1)?.type, 'turn.completed');
+});
+
+test('session retrying errors wait for a final reply and non-success stop reasons fail the turn', async t => {
+  const recovering = await startMockQcaServer({ lifecycleEvents: [
+    { type: 'session.error', error: { message: 'temporary model outage', retry_status: { type: 'retrying' } } },
+    { type: 'agent.message', content: [{ type: 'text', text: 'Recovered reply' }] },
+    { type: 'session.status_idle', stop_reason: { type: 'end_turn' } },
+  ] });
+  t.after(recovering.close);
+  const recoveredEvents: AgentRunEvent[] = [];
+  await executeRemoteServiceRun(
+    { endpoint: recovering.endpoint, authType: 'bearer', secret: 'pt-test-secret', protocol: QODER_CLOUD_PROTOCOL },
+    sampleDispatch({ runId: 'run_retrying_lifecycle' }),
+    {
+      onEvent: event => recoveredEvents.push(event),
+      onToolCall: async () => ({ ok: true, contentItems: [] }),
+      signal: new AbortController().signal,
+    },
+  );
+  assert.ok(recoveredEvents.some(event => event.type === 'message.complete' && event.text === 'Recovered reply'));
+  assert.equal(recoveredEvents.at(-1)?.type, 'turn.completed');
+  assert.equal(recoveredEvents.some(event => event.type === 'turn.failed'), false);
+
+  const budget = await startMockQcaServer({ lifecycleEvents: [
+    { type: 'session.status_idle', stop_reason: { type: 'budget_reached' } },
+  ] });
+  t.after(budget.close);
+  const budgetEvents: AgentRunEvent[] = [];
+  await executeRemoteServiceRun(
+    { endpoint: budget.endpoint, authType: 'bearer', secret: 'pt-test-secret', protocol: QODER_CLOUD_PROTOCOL },
+    sampleDispatch({ runId: 'run_budget_stop' }),
+    {
+      onEvent: event => budgetEvents.push(event),
+      onToolCall: async () => ({ ok: true, contentItems: [] }),
+      signal: new AbortController().signal,
+    },
+  );
+  assert.deepEqual(budgetEvents.filter(event => event.type === 'turn.completed'), []);
+  assert.match(budgetEvents.find(event => event.type === 'turn.failed')?.error || '', /budget_reached/);
+});
+
+test('custom tool calls must belong to the current agent tool list', async t => {
+  const mock = await startMockQcaServer({ forceToolUse: true });
+  t.after(mock.close);
+  let callbacks = 0;
+  await executeRemoteServiceRun(
+    { endpoint: mock.endpoint, authType: 'bearer', secret: 'pt-test-secret', protocol: QODER_CLOUD_PROTOCOL },
+    sampleDispatch({ runId: 'run_unregistered_tool', dynamicTools: [] }),
+    {
+      onEvent: () => {},
+      onToolCall: async () => {
+        callbacks += 1;
+        return { ok: true, contentItems: [{ type: 'inputText', text: 'SHOULD_NOT_RUN' }] };
+      },
+      signal: new AbortController().signal,
+    },
+  );
+  assert.equal(callbacks, 0);
+  const result = mock.stats().postedEvents.at(-1).event;
+  assert.equal(result.custom_tool_use_id, 'evt_20');
+  assert.equal(result.is_error, true);
+  assert.doesNotMatch(JSON.stringify(result), /SHOULD_NOT_RUN/);
 });
